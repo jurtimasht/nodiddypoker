@@ -142,6 +142,17 @@ function amtNode(n, prefix = "") {
   box.append(prefix + Number((n / state.bb).toFixed(2)).toLocaleString("en-US"), el("small", "u", "BB"));
   return box;
 }
+// Та же сумма, но место под неё — сразу на оба вида (фишки и BB): невидимый второй вариант лежит в той же клетке.
+// Переключил фишки ↔ BB — ставка, банк и фишки рядом не меняют размер и не прыгают.
+function amtIn(u, n, prefix) { const keep = units; units = u; try { return amtNode(n, prefix); } finally { units = keep; } }
+function amtSteady(n, prefix = "") {
+  const box = el("span", "steady");
+  const alt = amtIn(units === "bb" ? "chips" : "bb", n, prefix);
+  alt.classList.add("alt");
+  alt.setAttribute("aria-hidden", "true");
+  box.append(amtNode(n, prefix), alt);
+  return box;
+}
 // Длинное число в стеке — шрифт поменьше, чтобы влезло в плашку одной строкой (BB считаем как 2,5 знака)
 function stackSize(n) {
   const len = (units === "bb" && state ? Number((n / state.bb).toFixed(2)).toLocaleString("en-US").length + 2.5 : fmt(n).length);
@@ -425,7 +436,7 @@ function render() {
     const box = el("div", "potstack" + (k ? " side" : multi ? " main" : ""));
     if (multi) box.append(el("small", "potlabel", k ? (pots.length > 2 ? `Side ${k}` : "Side") : "Main"));
     const value = el("b");
-    value.append(amtNode(amount));
+    value.append(amtSteady(amount));
     if (pots.length <= 1) play(value, `pot:${amount}`, "bump", 320);   // банк вырос — число «подпрыгивает»
     box.append(chipStack(amount), value);
     box.title = pots.length <= 1 ? "Pot" : k ? `Side pot ${k}` : "Main pot";
@@ -726,7 +737,7 @@ function render() {
       let betRect = null;
       if (p.bet > 0) {
         const bet = el("div", "bet");
-        bet.append(chipStack(p.bet), amtNode(p.bet));
+        bet.append(chipStack(p.bet), amtSteady(p.bet));
         seats.append(bet);
         // телефон вертикально: стол узкий — пробуем и в стороны от прямой к центру, берём ближайшее свободное место
         const turns = portrait ? [0, 0.45, -0.45, 0.9, -0.9, 1.3, -1.3] : [0];
@@ -761,7 +772,7 @@ function render() {
         const own = (() => {
           const ph = el("div", "bet");
           ph.style.visibility = "hidden";
-          ph.append(chipStack(s.bb * 1000), amtNode(s.bb * 8888.88));
+          ph.append(chipStack(s.bb * 1000), amtSteady(s.bb * 8888.88));
           seats.append(ph);
           const turns = portrait ? [0, 0.45, -0.45, 0.9, -0.9, 1.3, -1.3] : [0];
           const tries = turns.map((a) => clearSpot(pos, ph, [...body, ...placedBets.filter((r) => r !== betRect)], isMe ? 14 : 6, a));

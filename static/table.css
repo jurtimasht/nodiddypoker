@@ -2301,3 +2301,12 @@ body.portrait .ps-in { width: auto; zoom: 1.1; }
 body.portrait .seat:not(.me) .tchip.r { left: auto; right: -8px; }
 /* bad beat: пока картинка на экране, она ловит щелчки — щелчок или Esc её убирает, кнопки под ней не нажимаются */
 .badbeat.play { pointer-events: auto; cursor: pointer; }
+/* сумма с местом под оба вида (фишки и BB): второй вариант невидим, но держит ширину — переключение без скачков */
+.steady { display: inline-grid; justify-items: start; }
+.steady > * { grid-area: 1 / 1; }
+.steady > .alt { visibility: hidden; }
+/* высота строки стека не зависит от размера шрифта (длинные суммы мельче) — плашка не меняет высоту при переключении */
+.plate .stack { line-height: 23px; }
+body.portrait .plate .stack { line-height: 18px; }
+body.portrait .seat.me .plate .stack { line-height: 21px; }
+.plate .stack .u { line-height: 0; }                /* мелкое «BB» не раздувает строку */
