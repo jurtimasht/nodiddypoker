@@ -234,6 +234,9 @@
     "Lobby: profile, photo, leaderboard": "Лобби: профиль, фото, рейтинг", "Who is up and who is down": "Кто в плюсе, кто в минусе",
     "Hand history: pick any hand and replay it": "История раздач: выбери любую и посмотри повтор", "Copy the link": "Скопировать ссылку",
     "Check / Fold": "Check / Fold", "Call any": "Call любую",            // «any» — не покерное слово
+    // All-in or Fold (стол, где ходы — только All-in и Fold; покерные слова — по-английски)
+    "All-in or Fold": "All-in или Fold", "Folded to you": "Все сбросили до тебя", "Nothing to pay": "Платить нечего",
+    "F — fold · A — all-in": "F — Fold · A — All-in", "All-in or Fold: only All-in or Fold.": "All-in или Fold: только All-in или Fold.",
     "Bet amount": "Сумма ставки", "Max": "Макс", "Pot": "Банк", "All": "Всё",
     "Main": "Основной", "Side": "Побочный",            // плашки банков на столе (есть побочные)
     "Waiting for players…": "Ждём игроков…", "Hand history": "История раздач", "Chat message": "Сообщение в чат",
@@ -699,6 +702,11 @@
     [/^(.+) closed the table window and leaves the table\.$/, (m) => `${m[1]} закрыл окно стола и вышел из-за стола.`],
     [/^(.+) closed the table window and sits out\.$/, (m) => `${m[1]} закрыл окно стола и пропускает раздачи.`],
     [/^(.+) \(time\)$/, (m) => `${T(m[1])} (время)`],
+    // All-in or Fold: метка стола, строка над кнопками, автодокупка
+    [/^(\S+) · stack (\S+) \((\S+) BB\) · auto rebuy$/, (m) => `${m[1]} · стек ${m[2]} (${m[3]} BB) · автодокупка`],
+    [/^is all-in: (\S+) \((\S+) BB\)$/, (m) => `— All-in ${m[1]} (${m[2]} BB)`],
+    [/^Rebuy \+(\S+)$/, (m) => `Докупка +${m[1]}`],
+    [/^(.+) tops up (.+) to (.+)\.$/, (m) => `${m[1]}: докупка ${m[2]} до ${m[3]}.`],
     [/^(.+ \/ .+)$/, (m) => (m[1].split(" / ").every((x) => RU[x]) ? hand(m[1]) : null)],   // «Two pair / Pair» — и из нескольких слов   // «Flush / Two pair»
   ];
 

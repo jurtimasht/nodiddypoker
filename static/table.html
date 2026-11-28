@@ -63,6 +63,8 @@
     <!-- «Сцена» 1280×760: всё на ней рисуется в одном размере, а потом целиком
          уменьшается или увеличивается под окно браузера (table.js → fit) -->
     <div class="stage" id="stage">
+    <!-- All-in or Fold: метка стола слева вверху (на кэш-столе это место свободно) -->
+    <div class="aofbadge" id="aofbadge" hidden></div>
     <!-- Стол: зелёное сукно в тёмной рамке, вокруг 7 мест. Всё внутри рисует table.js -->
     <div class="table" id="table">
       <div class="rim">
@@ -99,6 +101,16 @@
           <button type="button" data-kind="xf">Check / Fold</button>
           <button type="button" data-kind="any">Call any</button>
           <button type="button" data-kind="call">Call</button>
+          <!-- All-in or Fold: только эти два (остальные три на AoF-столе спрятаны) -->
+          <button type="button" data-kind="aoffold">Fold</button>
+          <button type="button" data-kind="aofshove">All-in / Call</button>
+        </div>
+        <!-- All-in or Fold: две большие кнопки вместо ползунка и трёх кнопок -->
+        <div class="aofbtns" id="aofbtns" hidden>
+          <div class="aof-info" id="aofinfo"></div>
+          <button type="button" id="aoffold" class="act aof-fold"><span class="l">Fold</span></button>
+          <button type="button" id="aofshove" class="act aof-shove-btn"><span class="l">All-in</span><span class="v"></span></button>
+          <div class="aof-keys">F — fold · A — all-in</div>
         </div>
         <div class="actions" id="actions" hidden>
           <div class="sizing" id="raisebox">

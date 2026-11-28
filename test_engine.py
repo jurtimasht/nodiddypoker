@@ -1391,6 +1391,8 @@ def check_aof_topup():
     assert t.start_hand()
     assert a.stack + a.total == 10_000 and b.stack + b.total == 24_000 and c.stack + c.total == 10_000
     assert a.bought == 10_000 and c.bought == 10_000          # долив записан как докупка: 0 + 10 000, 6 000 + 4 000
+    assert t.topup == {"id": 1, "seats": {a.seat: 10_000, c.seat: 4_000}}       # браузеру: «↻ Rebuy +N» над местом
+    assert t.view(a)["topup"] == t.topup
     assert t.ledger["p0"]["bought"] == 10_000 and t.ledger["p2"]["bought"] == 10_000 and books_balance(t)
     stacks = [p.stack for p in t.players()]
     t.auto_topup()                                          # посреди раздачи — ничего не меняется

@@ -2310,3 +2310,65 @@ body.portrait .seat.me .plate .stack { line-height: 21px; }
 .plate .stack .u { line-height: 0; }                /* мелкое «BB» не раздувает строку */
 /* полоска хода сжимается к левому краю (table.js → updateTimer, каждый кадр) */
 .timer i { transform-origin: 0 50%; will-change: transform; }
+
+/* ===================== All-in or Fold (AoF): стол на 5 мест, вид «Gold» ===================== */
+/* Цвет стола — переменные; места, карты, фишки — как на обычных столах */
+html.aof { --aof: #ffd27a; --aof2: #d9962b; --aof-ink: #2a1800; --aof-glow: #e8b54a; }
+/* сукно почти чёрное, край золотой */
+html.aof .rim { background: linear-gradient(170deg, #2e2618 0%, #15110a 35%, #0b0906 70%, #262016 100%) padding-box,
+  linear-gradient(110deg, #ffe2a0 0%, #e8b54a 40%, #9a6a1c 75%, #e8b54a 100%) border-box;
+  box-shadow: 0 0 0 1.5px #e8b54a99, 0 0 80px #e8b54a2e, 0 36px 80px #000e, inset 0 1px 0 #ffe7a833; }
+html.aof .felt { background: radial-gradient(ellipse at 50% 36%, #2c2742 0%, #1a1630 38%, #0f0c1d 72%, #08070f 100%); }
+html.aof .felt::after { border-color: #e8b54a55; }
+
+/* метка стола слева вверху (внутри картинки стола, масштабируется вместе с ней) */
+.aofbadge { position: absolute; left: 18px; top: 18px; z-index: 20; display: flex; align-items: center; gap: 12px;
+  padding: 10px 18px 10px 10px; border-radius: 16px; background: #0d0916e6; border: 1px solid color-mix(in srgb, var(--aof) 45%, transparent);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--aof-glow) 25%, transparent); pointer-events: none; }
+.aofbadge[hidden] { display: none; }
+.aofbadge .aof-mark { height: 44px; font-size: 24px; padding: 0 12px; border-radius: 10px; }
+.aof-mark { display: inline-grid; place-items: center; padding: 0 8px; height: 30px; border-radius: 8px; font: 800 italic 17px/1 var(--font-display);
+  letter-spacing: .03em; color: var(--aof-ink); background: linear-gradient(135deg, var(--aof), var(--aof2)); box-shadow: 0 2px 0 #0008; }
+.aof-txt { display: grid; gap: 2px; }
+.aof-txt b { font: 800 24px/1.1 var(--font-display); text-transform: uppercase; letter-spacing: .04em; color: #fff; }
+.aof-txt span { font: 500 17px/1.25 var(--font-ui, Inter); color: var(--muted); }
+body.portrait .aofbadge { display: none; }
+#blinds .aof-mark { height: 22px; font-size: 13px; padding: 0 6px; margin-right: 6px; vertical-align: 2px; }
+body.portrait #blinds .aof-mark { font-size: 13px; }               /* в шапке телефона font-size: 0 у строки — вернуть */
+
+/* олл-ин: плашка места в цвет стола, значок ALL-IN крупнее; в первый миг — короткая вспышка */
+.seat.aof-shove .plate { border-color: var(--aof); box-shadow: 0 0 0 2px var(--aof), 0 0 34px var(--aof-glow); }
+.seat.aof-shove .actbadge.allin { background: linear-gradient(135deg, var(--aof), var(--aof2)); color: var(--aof-ink); box-shadow: 0 0 18px var(--aof-glow); }
+.plate.aofFlash { animation: aofFlash .45s ease-out; }
+@keyframes aofFlash { 0% { box-shadow: 0 0 0 2px var(--aof), 0 0 0 0 var(--aof-glow); } 40% { box-shadow: 0 0 0 6px var(--aof), 0 0 60px 18px var(--aof-glow); } }
+@media (prefers-reduced-motion: reduce) { .plate.aofFlash { animation: none; } }
+
+/* автодокупка: зелёная плашка над местом */
+.aof-rebuy { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); z-index: 6; white-space: nowrap; pointer-events: none;
+  padding: 4px 10px; border-radius: 999px; font: 700 14px/1 var(--font-display); color: #c9ffe0;
+  background: #0f2a1ce8; border: 1px solid #3ee08a88; box-shadow: 0 0 16px #3ee08a40; }
+.aof-rebuy span { color: #3ee08a; }
+
+/* ходы: две большие кнопки вместо ползунка и трёх кнопок */
+#aofbtns { display: grid; grid-template-columns: 1fr 1.55fr; gap: 10px; }
+#aofbtns[hidden] { display: none; }
+#aofbtns .act { min-height: 92px; display: grid; place-content: center; gap: 6px; }
+#aofbtns .aof-fold { background: linear-gradient(#3a2f52, #241c38); border: 1px solid #5c4d80; box-shadow: 0 4px 0 #000a, inset 0 1px 0 #ffffff22; }
+#aofbtns .aof-fold .l { color: #ff8a95; font-size: 24px; }
+#aofbtns .aof-shove-btn { background: linear-gradient(135deg, var(--aof), var(--aof2)); color: var(--aof-ink);
+  box-shadow: 0 4px 0 #000a, 0 0 30px color-mix(in srgb, var(--aof-glow) 55%, transparent), inset 0 1px 0 #ffffff55; }
+#aofbtns .aof-shove-btn .l { font-size: 28px; font-weight: 800; color: var(--aof-ink); }
+#aofbtns .aof-shove-btn .v { font-size: 17px; color: var(--aof-ink); opacity: .92; }
+.aof-info { grid-column: 1 / -1; text-align: center; font: 600 15px var(--font-ui, Inter); color: #d9d0ef; }
+.aof-info b { color: #ffd27a; font-weight: 800; }
+.aof-keys { grid-column: 1 / -1; text-align: right; font-size: 12px; color: var(--muted); opacity: .8; }
+#pre button[hidden] { display: none; }
+html.aof #pre { grid-template-columns: 1fr 1fr; }
+body.portrait #aofbtns { gap: 8px; }
+body.portrait #aofbtns .act { min-height: 72px; }
+body.portrait #aofbtns .aof-shove-btn .l { font-size: 24px; }
+body.portrait .aof-keys { display: none; }
+body.portrait .aof-info { font-size: 16px; padding: 4px 0 2px; }
+.aof-rebuy.below { top: auto; bottom: -32px; }
+body.portrait .aof-rebuy.l { left: 0; transform: none; }
+body.portrait .aof-rebuy.r { left: auto; right: 0; transform: none; }

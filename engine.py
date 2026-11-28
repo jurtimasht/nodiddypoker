@@ -308,6 +308,8 @@ class Table:
             if self.aof_stack < 2 * big_blind:
                 raise ValueError("All-in or Fold: aof_stack must be at least 2 big blinds")
         self.pay_topup = lambda p, amount: True   # долив AoF: откуда берутся фишки (пока бесплатно; потом — кошелёк)
+        self.topup = None           # последний долив {"id", "seats": {место: сколько}} — браузер показывает «↻ Rebuy +N»
+        self.topup_seq = 0
         # Стол турнира (MTT): им управляет директор турнира (tournament.py) — уровни блайндов, пересадки, вылеты.
         # Отличия от кэша: карты получают все, у кого есть фишки (даже офлайн — тогда авто-check/fold за 1 с),
         # никого не выкидывают за уход с сайта, докупку стол не ждёт, итоги вечера и статистика не ведутся.
@@ -437,18 +439,23 @@ class Table:
     def auto_topup(self):
         """AoF, только между раздачами: каждому, у кого меньше aof_stack, — долить до aof_stack. Выигранное сверху
         остаётся. Долив считается докупкой: растут «взял» игрока и итоги вечера (фишки не берутся из воздуха)."""
+        done = {}
         for p in self.players():
             if not self.topup_due(p):
                 continue
             amount = self.aof_stack - p.stack
             if not self.pay_topup(p, amount):
                 continue
+            done[p.seat] = amount
             p.stack += amount
             p.bought += amount
             p.rebuy_from = p.rebuy_until = None
             p.broke_since = None
             self.book(p.name)["bought"] += amount
             self.say(f"{p.name} tops up {chips(amount)} to {chips(p.stack)}.")
+        if done:
+            self.topup_seq += 1
+            self.topup = {"id": self.topup_seq, "seats": done}
 
     def can_play(self, p):
         if self.mtt:
@@ -1503,7 +1510,7 @@ class Table:
                 you["hand"] = self.hand_label(viewer.cards)
         return {
             "type": "state",
-            "code": self.code, "running": self.running, "runout": self.runout, "aof": self.aof, "aof_stack": self.aof_stack,
+            "code": self.code, "running": self.running, "runout": self.runout, "aof": self.aof, "aof_stack": self.aof_stack, "topup": self.topup,
             "next_in": max(0, self.next_hand_at - time.time()) if self.next_hand_at and not self.running else None,
             "hand_no": self.hand_no, "street": self.street, "board": self.board,
             "board2": self.board2 if self.double_board else None, "double_board": self.double_board,
