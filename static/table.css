@@ -2310,3 +2310,5 @@ body.portrait .seat:not(.me) .tchip.r { left: auto; right: -8px; }
 body.portrait .plate .stack { line-height: 18px; }
 body.portrait .seat.me .plate .stack { line-height: 21px; }
 .plate .stack .u { line-height: 0; }                /* мелкое «BB» не раздувает строку */
+/* полоска хода сжимается к левому краю (table.js → updateTimer, каждый кадр) */
+.timer i { transform-origin: 0 50%; will-change: transform; }

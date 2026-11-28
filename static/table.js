@@ -27,6 +27,7 @@ let retry = 1000;
 let retryTimer = null;          // следующая попытка переподключения
 let stopped = false;            // сервер попросил не переподключаться (слишком много вкладок)
 let deadline = null;            // когда закончится время хода (по часам браузера)
+let deadlineKey = "";           // чей ход и какая улица — срок пересчитываем, только когда это сменилось
 let lastActionKey = "";
 let wasMyTurn = false;
 let units = load(KEY_UNITS) === "bb" ? "bb" : "chips";
@@ -55,6 +56,7 @@ function connect() {
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     if (msg.type === "state") {
+      msg.recvAt = performance.now();      // когда пришло: срок хода считаем от этого, а не от момента перерисовки
       state = msg;
       $("actions").classList.remove("waiting");
       // Отсчёт докупки: запоминаем, когда он кончится, по часам браузера
@@ -830,7 +832,13 @@ function render() {
   checkThrowbox();
 
   // Таймер
-  deadline = s.time_left != null ? performance.now() + s.time_left * 1000 : null;
+  // Срок — от момента, когда состояние пришло с сервера (перерисовка без нового состояния, например фишки ↔ BB,
+  // его не сдвигает). Пересчитываем, только когда сменился ход (или начался тайм-банк) либо срок сдвинулся
+  // заметно (> 0,3 с): иначе разная задержка сети каждый раз чуть дёргала бы полоску.
+  const fresh = s.time_left != null ? (s.recvAt ?? performance.now()) + s.time_left * 1000 : null;
+  const turnKey = `${s.hand_no}:${s.street}:${s.actor}:${s.timebank ? s.timebank.id : ""}`;
+  if (fresh == null || turnKey !== deadlineKey || deadline == null || Math.abs(fresh - deadline) > 300) deadline = fresh;
+  deadlineKey = turnKey;
   updateTimer();
 
   // Твой ход и заранее выбран ход серой кнопкой — делаем его сразу, без кнопок и сигнала
@@ -1746,14 +1754,17 @@ function closeReplay() { stopReplay(); replay = null; $("replay").hidden = true;
 $("replayclose").onclick = closeReplay;
 $("replay").onclick = (e) => { if (e.target === $("replay")) closeReplay(); };
 
+// Полоска хода тает плавно: каждый кадр экрана (requestAnimationFrame) считаем остаток от одного и того же
+// срока хода (deadline) и сжимаем полоску через transform — без «ступенек». Стол перерисовался — новая полоска
+// сразу получает ту же долю, поэтому не прыгает.
 function updateTimer() {
   const bar = document.querySelector(".seat.actor .timer i");
   if (!bar || deadline == null || !state) return;
   const left = Math.max(0, deadline - performance.now()) / 1000;
-  bar.style.width = (100 * left / state.turn_seconds) + "%";
+  bar.style.transform = `scaleX(${Math.min(1, left / state.turn_seconds)})`;
   bar.style.background = state.timebank ? "#3d82ea" : left < 3 ? "var(--red)" : "var(--gold)";
 }
-setInterval(updateTimer, 100);
+(function timerFrame() { updateTimer(); requestAnimationFrame(timerFrame); })();
 
 // Отсчёт докупки: над именем «rebuying… 7s» и в окне докупки
 function updateRebuy() {
