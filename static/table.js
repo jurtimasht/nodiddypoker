@@ -743,7 +743,22 @@ function render() {
         seats.append(d);
         // пробуем чуть влево и чуть вправо от линии к центру — берём ближайшее свободное место
         const side = pos[0] <= 50 ? -1 : 1;
-        const dtries = [0.35, -0.35, 0.6, -0.6, 0.9, -0.9].map((a) => clearSpot(pos, d, [...body, ...placedBets], 5, a * side));
+        // место под ставку (с запасом на длинную сумму) держим всегда, даже когда её нет: иначе «D» лежит на месте ставки и отпрыгивает в сторону,
+        // как только дилер ставит. Пустая «ставка» с длинной суммой ставится так же, как настоящая, и сразу убирается.
+        const own = (() => {
+          const ph = el("div", "bet");
+          ph.style.visibility = "hidden";
+          ph.append(chipStack(s.bb * 1000), amtNode(s.bb * 8888.88));
+          seats.append(ph);
+          const turns = portrait ? [0, 0.45, -0.45, 0.9, -0.9, 1.3, -1.3] : [0];
+          const tries = turns.map((a) => clearSpot(pos, ph, [...body, ...placedBets.filter((r) => r !== betRect)], isMe ? 14 : 6, a));
+          const free = tries.filter((t) => t.ok);
+          const at = (free.length ? free : tries).reduce((a, b) => (b.dist < a.dist ? b : a));
+          const w = ph.offsetWidth / 2, h = ph.offsetHeight / 2, cx = at[0] / 100 * TW, cy = at[1] / 100 * TH;
+          ph.remove();
+          return { l: cx - w, r: cx + w, t: cy - h, b: cy + h };
+        })();
+        const dtries = [0.35, -0.35, 0.6, -0.6, 0.9, -0.9].map((a) => clearSpot(pos, d, [...body, ...placedBets, own], 5, a * side));
         const dfree = portrait ? dtries.filter((t) => t.ok) : [];
         const dspot = (dfree.length ? dfree : dtries).reduce((a, b) => (b.dist < a.dist ? b : a));
         place(d, dspot);
@@ -1836,6 +1851,20 @@ $("chatform").onsubmit = (event) => {
   $("chatinput").value = "";
 };
 showChat(!portrait && load(KEY_CHAT) === "1");
+// Чат и история закрываются щелчком мимо них (на телефоне это делает затемнение под шторкой).
+// Щелчок по самой панели, по её значку (он и так открывает/закрывает) и по окнам поверх (повтор раздачи) — не закрывает.
+document.addEventListener("pointerdown", (e) => {
+  if (portrait || e.button > 0) return;
+  const t = e.target;
+  if (t.closest && t.closest(".dialog, .overlay")) return;
+  if (!$("chatpanel").hidden && !$("chatpanel").contains(t) && !$("chatbtn").contains(t)) showChat(false);
+  if (!$("logpanel").hidden && !$("logpanel").contains(t) && !$("logbtn").contains(t)) showHist(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || portrait) return;
+  if (!$("chatpanel").hidden) showChat(false);
+  if (!$("logpanel").hidden) showHist(false);
+});
 
 // ---------- броски: предмет летит в соперника (сами предметы и анимации — в throwables.js) ----------
 let throwAt = null;             // в кого сейчас выбираем: {seat, name}

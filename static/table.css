@@ -2284,3 +2284,11 @@ body.portrait .ps-in { width: auto; zoom: 1.1; }
 :where(html.z43) .wonamt.side.r { left: auto; right: calc(100% + 10px); }
 :where(html.z43) .wonamt.side.wonUp { animation-name: wonSide; }
 @keyframes wonSide { from { opacity: 0; transform: translateY(-50%) scale(.8); } }
+/* чат в окне стола — крупный: почти вся высота справа, над кнопками хода; шрифт крупнее */
+:where(html.z43) .chat { width: 520px; height: 640px; padding: 14px 16px; }
+:where(html.z43) .chat h3 { font-size: 19px; margin-bottom: 10px; }
+:where(html.z43) #chatlist { font-size: 19px; line-height: 1.35; }
+:where(html.z43) #chatlist li { padding: 5px 0; }
+:where(html.z43) #chatinput { padding: 12px 14px; font-size: 18px; }
+:where(html.z43) #chatform { gap: 8px; margin-top: 12px; }
+:where(html.z43) #chatform button { padding: 0 18px; font-size: 17px; }
