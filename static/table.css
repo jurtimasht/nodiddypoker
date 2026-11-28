@@ -1955,7 +1955,7 @@ html.z43 body {
 :where(html.z43) .status { top: 862px; font-size: 24px; }
 /* банк и общие карты чуть ниже: ставки верхних мест не встают в одну строку с банком.
    Банки — вариант A, в конце файла */
-:where(html.z43) .center { top: calc(48% + 8px); }
+:where(html.z43) .center { top: calc(48% + 5px); }
 /* табло турнира — часть картинки: в углу сцены, масштаб вместе с ней (--k стоит на .room) */
 :where(html.z43) .mttpanel {
   transform-origin: 0 0; transform: scale(var(--k, 1)); max-width: none;
@@ -2276,14 +2276,12 @@ body.portrait .ps-in { width: auto; zoom: 1.1; }
 :where(html.z43) .mp-bar.rd { padding: 4px 12px 4px 6px; }
 /* банк к победителю: летят только фишки, без золотой плашки с числом (сумма — в «+прибыли» над плашкой) */
 .bet.ghost.win.pchips { background: none; box-shadow: none; border: 0; padding: 0; min-width: 0; min-height: 0; filter: drop-shadow(0 0 10px #ffcf5c99); }
-/* место победителя — поверх соседних мест: «+прибыль» не прячется под чужую плашку */
-#seats > .seat.winner { z-index: 6; }
-/* «+сумма» у нижних боковых мест — сбоку от плашки, со стороны центра стола (над плашкой там сосед) */
-:where(html.z43) .wonamt.side { bottom: auto; top: 62%; margin: 0; transform: translateY(-50%); }
-:where(html.z43) .wonamt.side.l { left: calc(100% + 10px); }
-:where(html.z43) .wonamt.side.r { left: auto; right: calc(100% + 10px); }
-:where(html.z43) .wonamt.side.wonUp { animation-name: wonSide; }
-@keyframes wonSide { from { opacity: 0; transform: translateY(-50%) scale(.8); } }
+/* место победителя — самый верхний слой (над соседними местами, картами, значками и ставками):
+   «+прибыль» всегда видна, даже если чуть закрывает соседа */
+#seats > .seat.winner { z-index: 8; }
+/* «+прибыль» поменьше (~85%) */
+.wonamt { font-size: 19px; padding: 1px 9px; }
+body.portrait .wonamt { font-size: 15px; padding: 1px 8px; }
 /* чат в окне стола — крупный: почти вся высота справа, над кнопками хода; шрифт крупнее */
 :where(html.z43) .chat { width: 520px; height: 640px; padding: 14px 16px; }
 :where(html.z43) .chat h3 { font-size: 19px; margin-bottom: 10px; }
