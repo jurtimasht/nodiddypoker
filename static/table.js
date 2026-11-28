@@ -379,7 +379,8 @@ function render() {
     }
     if (!s.running && s.result) {
       s.seats.forEach((p, w) => {
-        if (p && p.won > 0) ghosts.push({ text: amt(p.won), from: POT_POS, to: spot(w), start: now + 380, ms: 600, win: p.net > 0 });
+        // банк едет к победителю одними фишками, без числа: сумма — только «+прибыль» над его плашкой
+        if (p && p.won > 0) ghosts.push({ chips: p.won, from: POT_POS, to: spot(w), start: now + 380, ms: 600, win: true });
       });
     }
   }
@@ -693,8 +694,11 @@ function render() {
     if (profit) {                                        // «+сумма» над плашкой (все банки вместе; при сплите — у каждого своя)
       // у верхних мест над плашкой — край стола и шапка, поэтому там «+сумма» под плашкой
       // «+сумма» — прибыль за раздачу (net), а не всё, что забрал: пошёл олл-ин на 200 и выиграл ещё 200 — «+200».
-      // Фишки к нему при этом едут полной суммой (призрак с p.won выше).
-      const plus = el("div", "wonamt" + (pos[1] < 30 ? " below" : ""));
+      // Фишки банка к нему при этом летят без числа (призрак с p.won выше).
+      // в окне стола на компьютере нижние боковые места стоят прямо под верхними боковыми: «+сумма» над плашкой легла бы
+      // на соседа — там она сбоку, со стороны центра стола
+      const sideCls = document.documentElement.classList.contains("z43") && seatCount() > 2 && pos[1] > 60 && (pos[0] < 25 || pos[0] > 75) ? (pos[0] < 50 ? " side l" : " side r") : "";
+      const plus = el("div", "wonamt" + (pos[1] < 30 ? " below" : "") + sideCls);
       plus.append(amtNode(p.net, "+"));
       play(plus, `won:${s.hand_no}:${i}`, "wonUp", 400, 700);
       box.append(plus);
@@ -766,7 +770,8 @@ function render() {
   // Летящие фишки (поверх всего)
   ghosts = ghosts.filter((g) => now - g.start < g.ms);
   for (const g of ghosts) {
-    const node = el("div", "bet ghost" + (g.win ? " win" : "") + (g.back ? " back" : ""), g.text);
+    const node = el("div", "bet ghost" + (g.win ? " win" : "") + (g.back ? " back" : "") + (g.chips ? " pchips" : ""), g.chips ? "" : g.text);
+    if (g.chips) node.append(chipStack(g.chips));
     place(node, g.from);
     const [tx, ty] = px(g.from, g.to);
     node.style.setProperty("--tx", tx);
