@@ -309,6 +309,18 @@ function showBadbeat(bb) {
   }, QUAKE_MS);
 }
 
+// Картинку можно убрать сразу: щелчок/касание в любом месте или Esc. Картинка на это время ловит щелчки сама,
+// поэтому кнопка под ней (например, FOLD) не нажмётся.
+function hideBadbeat() {
+  const box = $("badbeat");
+  if (box.hidden) return;
+  clearTimeout(badbeatTimer);
+  box.hidden = true;
+  box.classList.remove("play");
+}
+$("badbeat").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); hideBadbeat(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideBadbeat(); });
+
 // ---------- анимации ----------
 // Стол перерисовывается при каждом событии. Чтобы анимация не начиналась заново при каждой
 // перерисовке, запоминаем, КОГДА она началась (по ключу), и продолжаем с того же места.
@@ -605,7 +617,8 @@ function render() {
       plate.title = bankLeft > 0 ? `Time bank: ${bankLeft}s left${s.street === "preflop" ? " (preflop)" : " for the flop, turn and river"}` : "Time bank used up";
     }
     if (s.running && !s.runout && s.timebank && s.actor === i) {
-      const cls = "tchip ticking";
+      // у мест левой половины стола значок справа от плашки (слева он уходил за край картинки), у правой — слева
+      const cls = "tchip ticking" + (pos[0] < 50 ? " r" : "");
       const tchip = el("div", cls, clockText(bankLeft));
       tchip.title = "Time bank is running";
       play(tchip, `tchip:${s.timebank.id}`, "tchipIn", 380);

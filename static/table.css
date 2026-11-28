@@ -2292,3 +2292,12 @@ body.portrait .ps-in { width: auto; zoom: 1.1; }
 :where(html.z43) #chatinput { padding: 12px 14px; font-size: 18px; }
 :where(html.z43) #chatform { gap: 8px; margin-top: 12px; }
 :where(html.z43) #chatform button { padding: 0 18px; font-size: 17px; }
+/* банк крупнее: цифры 18 → 21 px картинки, фишки чуть больше (замер: до верхних ставок ≥ 12 px в окне 960, 7 мест и два побочных банка) */
+:where(html.z43) .potstack b { font-size: 21px; }
+:where(html.z43) .pots .potlabel, :where(html.z43) .pots.multi .potstack .potlabel { font-size: 12.5px; }
+:where(html.z43) .potstack .chips { scale: .8; margin: -3px -3px; }
+/* значок запаса времени у мест левой половины — справа от плашки, к центру стола (не за краем картинки) */
+.seat .tchip.r { right: auto; left: calc(100% + 6px); }
+body.portrait .seat:not(.me) .tchip.r { left: auto; right: -8px; }
+/* bad beat: пока картинка на экране, она ловит щелчки — щелчок или Esc её убирает, кнопки под ней не нажимаются */
+.badbeat.play { pointer-events: auto; cursor: pointer; }
