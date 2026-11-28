@@ -589,7 +589,7 @@ let leadersAll = false;
 function renderLeaders(me) {
   $("since").textContent = "since " + new Date(data.since * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const head = el("tr");
-  for (const h of ["#", "Player", "Diddy points", "Bad beats", "Hands", "Sickest"]) head.append(el("th", "", h));
+  for (const h of ["#", "Player", "Points", "Bad beats", "Hands", "Sickest"]) head.append(el("th", "", h));
   $("lbhead").replaceChildren(head);
   const rows = data.leaders;
   const body = $("leaders");
@@ -617,7 +617,9 @@ function renderLeaders(me) {
     // ячейка — обычная ячейка таблицы, а фото и ник — во вложенном блоке (display: flex у самой <td> рвал строку на две)
     const who = el("td", "player");
     const pw = el("div", "pwho");
-    pw.append(avatar(r.name, r.avatar, 30), el("span", "", r.name));
+    const nm = el("span", "", r.name);
+    nm.title = r.name;                                   // длинный ник обрезается «…», полный — в подсказке
+    pw.append(avatar(r.name, r.avatar, 30), nm);
     who.append(pw);
     const f = el("td", "diddy" + (r.diddy > 0 ? "" : " zero"));
     f.append(el("b", "", factor(r.diddy)));

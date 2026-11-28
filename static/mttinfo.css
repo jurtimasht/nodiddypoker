@@ -191,10 +191,6 @@
 @media (max-width: 820px), (max-height: 500px) and (pointer: coarse) { .prow .no .picon { width: 26px; height: 26px; } }
 
 /* законченный турнир: деление фонда одной строкой («1st 50% · 2nd 30% · 3rd 20%»), переносится по пунктам */
-#mttinfo .ti-split { display: flex; flex-wrap: wrap; gap: 4px 0; margin: 0; font-size: 14px; color: var(--muted); }
-#mttinfo .ti-split-i { white-space: nowrap; }
-#mttinfo .ti-split-i b { color: var(--ink); font-family: var(--font-display); font-weight: 800; }
-#mttinfo .ti-split-i + .ti-split-i::before { content: "·"; margin: 0 8px; color: #6f6688; }
 
 /* ===== Редизайн, шаг 4 (макет дизайнера 2026-11-28): вкладки Overview / Players / Prizes / Structure ===== */
 #mttinfo .ti-tabs { display: flex; gap: 22px; padding: 0 22px; border-bottom: 1px solid var(--line); }
@@ -211,7 +207,7 @@
 #ti-body[data-tab="structure"] .tsec:not(.ts-bl) { display: none; }
 #ti-body[data-tab] .tsec { border-bottom: 0; }
 @media (max-width: 820px), (max-height: 500px) and (pointer: coarse) {
-  #mttinfo .ti-tabs { gap: 16px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
+  #mttinfo .ti-tabs { gap: 12px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
   #mttinfo .ti-tabs button { white-space: nowrap; min-height: 44px; }
 }
 /* компьютер: карточка встроена справа от списка турниров (не окно) */
@@ -222,3 +218,12 @@
 #rd-mslot #mttinfo .thead { padding-right: 24px; }
 /* встроенная карточка рядом с меню на 1024: цифры не рвём на две строки */
 @media (max-width: 1180px) { #rd-mslot #mttinfo .kpi b { font-size: 24px; white-space: nowrap; } }
+
+/* ===== Призы по местам — крупная сумма справа, без процентов ===== */
+#mttinfo .pz-amts li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+#mttinfo .pz-amts .pct { display: none; }
+#mttinfo .pz-amts .amt { font: 700 18px var(--font-display); color: #fff; font-variant-numeric: tabular-nums; }
+#mttinfo .pz-amts li.first .amt { color: #ffd27a; font-size: 20px; }
+#mttinfo .pz-state { margin: 2px 0 10px; padding: 6px 10px; border-radius: 9px; font: 600 13px var(--font-ui); }
+#mttinfo .pz-state.grow { background: #3ee08a14; border: 1px solid #3ee08a40; color: #8ff0b8; }
+#mttinfo .pz-state.final { background: #ffffff08; border: 1px solid var(--line); color: var(--muted); }

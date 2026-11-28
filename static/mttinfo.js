@@ -406,52 +406,46 @@ function detailsSec(a) {
 
 // Призы: фонд, места, кто выиграл (или «so far» до старта)
 function prizesSec(a) {
-  const reg = a.status === "registration", done = a.status === "finished";
+  const reg = a.status === "registration", done = a.status === "finished", live = a.status === "running" || a.status === "paused";
   const s = section("pz", "Prize pool");
-  if (!a.buy_in) {
-    s.append(el("p", "pempty", "Free tournament: no prize pool. The winner gets the trophy."));
-    return s;
-  }
+  // суммы — ровно те, что выплатит сервер (a.prizes из tournament.prize_list()); проценты — только в подсказке
+  if (!a.buy_in) { s.append(el("p", "pempty", "Free tournament: no prize pool. The winner gets the trophy.")); return s; }
   const pool = el("div", "pool");
   const players = a.entrants, entries = a.entrants + a.rebuys;
   pool.append(el("b", "", usd(a.prize_pool)),
               el("span", "muted", reg ? `${players} × ${usd(a.buy_in)} so far`
                  : `${entries} entries × ${usd(a.buy_in)} (${players} players + ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"})`));
   s.append(pool);
-  if (!a.prizes.length || !a.prize_pool) {
-    s.append(el("p", "ti-hint", "Prizes appear when players register."));
-    return s;
-  }
-  if (done) {
-    // законченный: имена и суммы уже слева в «Final places» — здесь только деление фонда одной строкой
-    const split = el("p", "ti-split");
-    a.prizes.forEach((amount, i) => {
-      const item = el("span", "ti-split-i");
-      item.append(el("b", "", ordinalEn(i + 1)), " ", `${Math.round(amount * 100 / a.prize_pool)}%`);
-      split.append(item);
-    });
-    s.append(split, el("p", "ti-hint", "Play chips only: the site just keeps score between friends."));
-    return s;
-  }
-  const ol = el("ol", "prizes");
+  // Итог или ещё растёт: регистрация / поздняя регистрация / ребаи открыты — фонд и призы ещё меняются
+  const lateOpen = live && a.late_reg_level && a.level <= a.late_reg_level;
+  const rebuyOpen = live && a.rebuy_level && a.level <= a.rebuy_level;
+  const st = el("p", "pz-state " + (done || (live && !lateOpen && !rebuyOpen) ? "final" : "grow"));
+  if (done) st.textContent = "✓ Final prizes";
+  else if (reg) st.textContent = "Still growing: final when registration closes";
+  else if (lateOpen || rebuyOpen) st.textContent = `Still growing: ${lateOpen && rebuyOpen ? "late reg and rebuys" : lateOpen ? "late reg" : "rebuys"} open until the end of level ${Math.max(lateOpen ? a.late_reg_level : 0, rebuyOpen ? a.rebuy_level : 0)}`;
+  else st.textContent = "✓ Final: late reg and rebuys are closed";
+  s.append(st);
+  if (!a.prizes.length || !a.prize_pool) { s.append(el("p", "ti-hint", "Prizes appear when players register.")); return s; }
+  const ol = el("ol", "prizes pz-amts");
   a.prizes.forEach((amount, i) => {
     const place = i + 1;
-    const next = a.next_prize && a.next_prize.place === place;
+    const next = !done && a.next_prize && a.next_prize.place === place;
     const li = el("li", (place === 1 ? "first" : "") + (next ? " next" : ""));
     const who = el("span", "ti-who");
     if (done) {
       const ws = a.players.filter((p) => p.place === place);
       ws.forEach((p, j) => { if (j) who.append(", "); who.append(nick(p.name)); if (p.me) who.append(" ", el("span", "you", "(you)")); });
     } else if (next) who.append("next prize");
-    li.append(el("span", "ti-pl", ordinalEn(place)), who,
-              el("span", "pct", `${Math.round(amount * 100 / a.prize_pool)}%`), el("span", "amt", usd(amount)));
+    const amt = el("span", "amt", usd(amount));
+    amt.title = `${Math.round(amount * 100 / a.prize_pool)}% of the pool`;
+    li.append(el("span", "ti-pl", ordinalEn(place)), who, amt);
     ol.append(li);
   });
   s.append(ol);
   let hint = "";
   if (reg && a.next_payout) {
     const np = a.next_payout;
-    hint = `Changes as people join: ${np.from}${np.to ? "–" + np.to : "+"} entries pay ${np.pct.length} places (${np.pct.join(" / ")}%).`;
+    hint = `More players — more paid places: from ${np.from} entries ${np.pct.length} places are paid.`;
   } else if (!done && a.prizes.length < players) {
     hint = `${ordinalEn(a.prizes.length + 1)}–${ordinalEn(players)} get nothing. Shared places split their prizes.`;
   } else if (done) hint = "Play chips only: the site just keeps score between friends.";

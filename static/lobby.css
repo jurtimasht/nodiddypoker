@@ -947,11 +947,12 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .rd-chip.diddy b { color: #ff8f9b; }
 .rd-greet #editprofile { margin: 0; }
 .rd-now { display: grid; align-content: start; gap: 14px; }
-.rd-nowtop { display: flex; align-items: center; gap: 14px; }
-.rd-nowtop > div { display: grid; gap: 4px; min-width: 0; }
-.rd-nowtop .go { margin: 0 0 0 auto; flex: none; padding: 11px 20px; font-size: 18px; }
+/* кнопка справа от названия; если места мало (1280 по-русски), переносится под название, а не сжимает его */
+.rd-nowtop { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; }
+.rd-nowtop > div { display: grid; gap: 4px; min-width: 0; flex: 1 1 210px; }
+.rd-nowtop .go { margin: 0; flex: none; padding: 11px 20px; font-size: 18px; }
 .rd-nowtop .go.ghost { background: none; border: 1px solid #9d6bff88; box-shadow: none; color: var(--accent-2); }
-.rd-nowtop .youin { margin-left: auto; flex: none; }
+.rd-nowtop .youin { flex: none; }
 .rd-nonow { margin: 0; }
 .rd-big { font: 800 26px/1.1 var(--font-display); overflow-wrap: anywhere; }
 .rd-big a { color: #fff; text-decoration: none; }
@@ -1055,3 +1056,22 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
   .top .nav .n, .top .nav .navlive { position: absolute; top: 3px; right: 10%; min-width: 0; font-size: 10px; line-height: 16px; padding: 0 5px; }
   .top .nav .navlive::before { content: ""; }
 }
+
+/* ===== Рейтинг Diddy без прокрутки вбок ===== */
+/* Причина: у ячейки ника max-width: none — таблица растягивается под самый длинный ник и вылезает из карточки,
+   у обёртки .tscroll появляется полоса прокрутки и обрезает столбец очков. «max-width: 0» + «width: 100%» — классический
+   приём: ячейка ника берёт всё оставшееся место и сжимается, ник обрезается «…», цифры всегда видны целиком. */
+.leaders td.player { max-width: 0; width: 100%; }
+.a-leaders .tscroll { overflow-x: visible; }
+.leaders th:nth-child(n+3), .leaders td:nth-child(n+3) { padding-left: 10px; }
+.a-leaders .diddy b { font-size: 18px; }
+.a-leaders .pwho { gap: 8px; }
+.a-leaders .pwho span:not(.ava) { display: block; }       /* полный ник — в подсказке (title) */
+/* на Home — только #, игрок, очки (Bad beats, Hands, Sickest — в «Full table») */
+.a-leaders:not(.all) th:nth-child(n+4), .a-leaders:not(.all) td:nth-child(n+4) { display: none; }
+.a-leaders .pwho .ava { flex: none; }
+/* «Full table» в узкой колонке: столбцы плотнее, в узкой карточке (до 480 px) — #, игрок, очки, Bad beats; Hands и Sickest — когда шире */
+.a-leaders.all th, .a-leaders.all td { padding-left: 5px; padding-right: 5px; }
+.a-leaders.all th:nth-child(n+3), .a-leaders.all td:nth-child(n+3) { padding-left: 8px; }
+@container lb (max-width: 480px) { .a-leaders.all th:nth-child(n+5), .a-leaders.all td:nth-child(n+5) { display: none; } }
+.a-leaders { container: lb / inline-size; }
