@@ -395,7 +395,9 @@ function render() {
   if (!s.mtt) blinds.title = blinds.textContent;
   // All-in or Fold: свой вид стола (золотой край, тёмное сукно), метка слева вверху; на телефоне — «AoF» перед названием
   document.documentElement.classList.toggle("aof", Boolean(s.aof));
+  document.documentElement.classList.toggle("vipt", Boolean(s.vip && !s.aof));   // VIP: сукно Ember, ходы обычные
   if (s.aof) blinds.prepend(el("span", "aof-mark", "AoF"));
+  else if (s.vip) blinds.prepend(el("span", "aof-mark", "👑"));
   renderAofBadge(s);
   if (s.aof) aofSeen(s);
 
@@ -1200,13 +1202,24 @@ let foldAsking = null;               // открыто окно «Fold anyway?»
 // Метка стола слева вверху: «AoF · All-in or Fold» и строка с блайндами, стеком и автодокупкой
 function renderAofBadge(s) {
   const b = $("aofbadge");
-  b.hidden = !s.aof;
-  if (!s.aof) return;
+  b.hidden = !s.aof && !(s.vip && !s.mtt);
+  if (b.hidden) return;
+  if (!s.aof) {                                       // VIP-стол: «👑 VIP», название и бай-ины
+    const txt = el("div", "aof-txt");
+    const name = el("b", "", s.table_name || "");
+    name.dataset.notr = "";
+    const buy = s.buyins ? `${short(s.buyins[0])}–${short(s.buyins[s.buyins.length - 1])}` : `from ${short(s.min_buyin)}`;
+    txt.append(name, el("span", "", `${fmt(s.sb)}/${fmt(s.bb)} · buy-in ${buy}`));
+    b.replaceChildren(el("span", "aof-mark", "👑 VIP"), txt);
+    return;
+  }
   const txt = el("div", "aof-txt");
   txt.append(el("b", "", "All-in or Fold"),
     el("span", "", `${fmt(s.sb)}/${fmt(s.bb)} · stack ${fmt(s.aof_stack)} (${s.aof_stack / s.bb} BB) · auto rebuy`));
   b.replaceChildren(el("span", "aof-mark", "AoF"), txt);
 }
+
+const short = (n) => n >= 1000 && n % 1000 === 0 ? `${n / 1000}k` : fmt(n);   // 100000 → 100k
 
 // Кто только что пошёл олл-ин (для звука «шух», если окно не в фокусе) и кому долили (плашка «↻ Rebuy +N»)
 let aofShoves = { hand: -1, seats: new Set() };

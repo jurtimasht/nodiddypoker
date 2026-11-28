@@ -75,6 +75,42 @@ const KINDS = [
 ];
 function kindOf(t) { return t.bomb ? "bomb" : (t.game === "plo4" || t.game === "plo5") ? "omaha" : "holdem"; }
 const isHU = (t) => t.seats === 2;
+// All-in or Fold — своя страница (#aof); в Cash его нет. VIP — крупные ставки, своя группа в Cash
+const cashTables = () => data.tables.filter((t) => !t.aof);
+const aofTables = () => data.tables.filter((t) => t.aof)
+  .sort((a, b) => (b.seated.length > 0) - (a.seated.length > 0) || b.seated.length - a.seated.length);
+// Ставки в Cash: «All stakes», каждая ставка обычных столов (50/100, 100/200, …) и «👑 VIP»
+function stakeList() {
+  const sbs = [...new Set(cashTables().filter((t) => !t.vip).map((t) => t.sb))].sort((a, b) => a - b);
+  return [["all", "All stakes"], ...sbs.map((sb) => [String(sb), `${fmt(sb)}/${fmt(sb * 2)}`]),
+          ...(cashTables().some((t) => t.vip) ? [["vip", "VIP"]] : [])];
+}
+const stakePass = (t, st) => st === "all" || (st === "vip" ? Boolean(t.vip) : !t.vip && String(t.sb) === st);
+function selectedStake() {
+  const st = load("poker-stake") || "all";
+  return stakeList().some(([id]) => id === st) ? st : "all";
+}
+// кнопки ставок (компьютер — в таблице Cash, телефон — над списком столов)
+function stakeChips(onPick) {
+  const st = selectedStake();
+  const box = el("div", "rd-filter stakes");
+  box.setAttribute("role", "tablist");
+  for (const [id, title] of stakeList()) {
+    const n = cashTables().filter((t) => stakePass(t, id)).reduce((s, t) => s + t.seated.length, 0);
+    const b = el("button", "rd-f" + (id === st ? " on" : "") + (id === "vip" ? " vipf" : ""));
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", id === st ? "true" : "false");
+    if (id === "vip") b.append(el("span", "crown", "👑"), " ");
+    b.append(title);
+    if (n) b.append(el("span", "n", String(n)));
+    b.onclick = () => { save("poker-stake", id); onPick(); };
+    box.append(b);
+  }
+  return box;
+}
+// бай-ин в BB: «100–200 BB»
+const buyBB = (t) => t.buyins ? `${t.buyins[0] / t.bb}–${t.buyins[t.buyins.length - 1] / t.bb} BB` : `from ${t.min_buyin / t.bb} BB`;
 const freeSeats = (t) => t.seats - t.seated.length;
 
 // Название стола: «Hold'em #1» → «Hold'em» + серое «#1»; heads-up → красная метка
@@ -87,6 +123,8 @@ function tableName(t) {
   box.append(name);
   if (num) box.append(el("span", "num", num));
   if (isHU(t)) box.append(el("span", "hu", "Heads-up"));
+  if (t.vip) box.append(el("span", "vipb", "👑 VIP"));
+  if (t.aof) box.append(el("span", "aofb", "AoF"));
   return box;
 }
 
@@ -100,10 +138,12 @@ function tableState(t) {
 }
 
 // Самый людный обычный стол со свободным местом (не heads-up): сначала выбранной игры, иначе любой
-function quickTable(kind) {
+function quickTable(kind, aof = false, stake = "all") {
   const pick = (list) => list.filter((t) => !isHU(t) && freeSeats(t) > 0 && !seatedAt(t.id))
     .sort((a, b) => b.seated.length - a.seated.length)[0];
-  return (kind && pick(data.tables.filter((t) => kindOf(t) === kind))) || pick(data.tables);
+  if (aof) return pick(aofTables());
+  const pool = cashTables().filter((t) => stakePass(t, stake));
+  return (kind && pick(pool.filter((t) => kindOf(t) === kind))) || pick(pool) || pick(cashTables());
 }
 
 const tableLink = (t) => `table?t=${encodeURIComponent(t.id)}`;
@@ -111,12 +151,14 @@ const tableLink = (t) => `table?t=${encodeURIComponent(t.id)}`;
 // Строка стола: название, правила, кто сидит, Join / Back
 function tableRow(t, opts = {}) {
   const here = seatedAt(t.id);
-  const row = el("div", "trow" + (here ? " mine" : "") + (isHU(t) ? " hu-row" : "") + (t.seated.length ? "" : " is-empty"));
+  const row = el("div", "trow" + (here ? " mine" : "") + (isHU(t) ? " hu-row" : "") + (t.seated.length ? "" : " is-empty")
+    + (t.vip ? " vip" : "") + (t.aof ? " aof" : ""));
   const info = el("div", "tinfo");
   const names = t.seated.map((p) => p.name).join(", ");
   const meta = el("div", "tmeta");
   meta.append(tableState(t), el("span", "mcount", `${t.seated.length}/${t.seats}` + (names ? ` · ${names}` : "")));
-  if (opts.buy) meta.append(el("span", "buy", "· " + (t.buyins ? `buy-in ${t.buyins.map(short).join(" / ")}` : `buy-in from ${short(t.min_buyin)}`)));
+  if (opts.buy) meta.append(el("span", "buy", "· " + (t.aof ? `stack ${fmt(t.min_buyin)} (${t.min_buyin / t.bb} BB) · auto rebuy`
+    : t.buyins ? `buy-in ${t.buyins.map(short).join(" / ")}` : `buy-in from ${short(t.min_buyin)}`)));
   info.append(tableName(t), el("div", "tstakes", gameText(t, opts.short)), meta);
   const who = el("div", "twho");
   const faces = el("div", "faces");
@@ -139,7 +181,7 @@ function tableRow(t, opts = {}) {
 const short = (n) => n >= 1000 && n % 1000 === 0 ? `${n / 1000}k` : fmt(n);
 
 // ---------- вкладки: Home / Cash game / MTT (адрес #home / #cash / #mtt, работает кнопка «назад») ----------
-const VIEWS = ["home", "cash", "mtt"];
+const VIEWS = ["home", "cash", "mtt", "aof"];
 function currentView() {
   const v = location.hash.replace("#", "").split("/")[0];        // #mtt/12 — карточка турнира на вкладке MTT
   return VIEWS.includes(v) ? v : "home";
@@ -177,9 +219,12 @@ function render() {
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  const atTables = data.tables.reduce((s, t) => s + t.seated.length, 0);
+  const atTables = cashTables().reduce((s, t) => s + t.seated.length, 0);   // у Cash — без AoF
   $("navcount").hidden = !atTables;
   $("navcount").textContent = atTables;
+  const atAof = aofTables().reduce((s, t) => s + t.seated.length, 0);
+  $("aofcount").hidden = !atAof;
+  $("aofcount").textContent = atAof;
 
   renderMe(me);
   renderSeatbar();
@@ -190,6 +235,7 @@ function render() {
   if (view === "home") { renderLeaders(me); renderNews(); renderHome(); loadMtt(); }
   if (view === "mtt") { placeMttCard(); if (mtt) renderMtt(); loadMtt(); }
   if (view === "cash") { renderCash(); if (Date.now() - mttAt > 30000) loadMtt(); }
+  if (view === "aof") { renderAof(); if (Date.now() - mttAt > 30000) loadMtt(); }   // и метка LIVE у MTT в меню
   if (window.syncMttCard) syncMttCard();
 }
 
@@ -340,6 +386,7 @@ function renderSeatbar() {
     } else st.textContent = x.away ? "Sitting out" : "Waiting";
     const name = el("span", "mt-name");
     if (x.mtt) name.append(el("span", "mt-mtt", "MTT"));
+    if (x.aof) name.append(el("span", "mt-mtt aofb", "AoF"));
     // «$25 NLH #1 · table 1»: название турнира пишет человек (не переводим), «· table 1» — переводим («· стол 1»)
     const tm = /^(.*) (· table \d+)$/.exec(x.name);
     const nm = el("b", "", tm ? tm[1] : x.name);
@@ -370,9 +417,15 @@ setInterval(() => {                                      // секунды «You
 
 // Quick seat: куда посадит
 function renderQuick() {
-  const kind = currentView() === "cash" ? selectedKind() : null;
-  const t = quickTable(kind);
-  document.querySelectorAll(".quickseat").forEach((a) => {
+  const view = currentView();
+  const kind = view === "cash" ? selectedKind() : null;
+  const t = quickTable(kind, false, view === "cash" ? selectedStake() : "all");
+  const ta = quickTable(null, true);
+  document.querySelectorAll(".aofquick").forEach((a) => {        // страница AoF — только за стол AoF
+    a.hidden = tablesFull() || !ta;
+    if (ta) a.href = tableLink(ta);
+  });
+  document.querySelectorAll(".quickseat:not(.aofquick)").forEach((a) => {
     a.hidden = tablesFull() || !t;
     if (t) a.href = tableLink(t);
   });
@@ -388,12 +441,12 @@ function renderQuick() {
 // ---------- Cash game ----------
 function selectedKind() {
   const saved = load("poker-kind");
-  if (KINDS.some((k) => k.id === saved) && data.tables.some((t) => kindOf(t) === saved)) return saved;
+  if (KINDS.some((k) => k.id === saved) && cashTables().some((t) => kindOf(t) === saved)) return saved;
   // по умолчанию — где больше всего игроков
   let best = KINDS[0].id, most = -1;
   for (const k of KINDS) {
-    const n = data.tables.filter((t) => kindOf(t) === k.id).reduce((s, t) => s + t.seated.length, 0);
-    if (n > most && data.tables.some((t) => kindOf(t) === k.id)) { best = k.id; most = n; }
+    const n = cashTables().filter((t) => kindOf(t) === k.id).reduce((s, t) => s + t.seated.length, 0);
+    if (n > most && cashTables().some((t) => kindOf(t) === k.id)) { best = k.id; most = n; }
   }
   return best;
 }
@@ -404,20 +457,75 @@ const shownEmpty = new Set();            // какие свёрнутые пус
 // из tableRow (Join / Open / Full / Sit first), поэтому окна столов, лимит 4 стола и Quick seat работают как раньше.
 const CASH_FILTERS = [["all", "All tables"], ["holdem", "Hold'em"], ["omaha", "Omaha"], ["bomb", "Bomb Pot"], ["hu", "Heads-up"]];
 const cashPass = (t, f) => f === "all" || (f === "hu" ? isHU(t) : kindOf(t) === f && !isHU(t));
+// строка таблицы стола (компьютер): название, кто сидит, блайнды, бай-ин (или стек у AoF), места, Join
+function cashRow(t) {
+  const go = tableRow(t, { buy: true }).querySelector(".go");
+  const tr = el("tr", (t.vip ? "vip " : "") + (t.aof ? "aof " : "") + (seatedAt(t.id) ? "mine " : "") + (t.seated.length ? "busy" : "empty"));
+  const c1 = el("td");
+  const c1i = el("div", "tcell");
+  const sub = el("span", "muted small", t.aof ? "NL Hold'em · 5 max · 10 s per move"
+    : gameText(t, true).split(" · ")[0] + (t.double_board ? " · 2 boards" : ""));
+  if (t.vip) sub.prepend(el("span", "vipb", "👑 VIP"));       // в таблице метка — во второй строке, чтобы не расширять столбец
+  if (t.aof) sub.prepend(el("span", "aofb", "AoF"));
+  c1i.append(tableName(t), sub);
+  c1.append(c1i);
+  const c2 = el("td", "who");
+  if (t.seated.length) {
+    const f = el("span", "faces");
+    t.seated.slice(0, 5).forEach((p) => f.append(avatar(p.name, p.avatar, 24)));
+    const names = el("span", "names", t.seated.map((p) => p.name).join(", "));
+    names.dataset.notr = "";
+    c2.append(f, names);
+    c2.title = t.seated.map((p) => p.name).join(", ");          // узко — только кружки, ники в подсказке
+    c2.dataset.notr = "";
+  } else c2.append(el("span", "muted", "—"));
+  const c3 = el("td");
+  const c3i = el("div", "tcell");                       // бомб — второй строкой, чтобы таблица не вылезала из карточки
+  c3i.append(el("span", "", `${fmt(t.sb)}/${fmt(t.bb)}`));
+  if (t.bomb) c3i.append(el("span", "muted small", `bomb ${t.bomb / t.bb} BB`));
+  c3.append(c3i);
+  const c4 = el("td");
+  const c4i = el("div", "tcell");
+  if (t.aof) c4i.append(el("span", "", `${fmt(t.min_buyin)} · ${t.min_buyin / t.bb} BB`), el("span", "muted small", "auto rebuy"));
+  else c4i.append(el("span", "", t.buyins ? t.buyins.map(short).join(" / ") : `from ${short(t.min_buyin)}`), el("span", "muted small", buyBB(t)));
+  c4.append(c4i);
+  const c5 = el("td", "fill");
+  const bar = el("span", "rd-bar");
+  const fill = el("i");
+  fill.style.width = `${Math.round((t.seated.length / t.seats) * 100)}%`;
+  bar.append(fill);
+  c5.append(bar, `${t.seated.length}/${t.seats}`);
+  const c6 = el("td", "act");
+  if (go) c6.append(go);
+  tr.title = t.aof ? `stack ${fmt(t.min_buyin)} · auto rebuy` : `buy-in ${c4i.firstChild.textContent}`;   // 1024: столбца бай-ина нет
+  tr.append(c1, c2, c3, c4, c5, c6);
+  return tr;
+}
+function tableHead(cols) {
+  const tb = el("table", "rd-tt");
+  const hr = el("tr");
+  for (const h of cols) hr.append(el("th", "", h));
+  tb.append(hr);
+  return tb;
+}
+const busyFirst = (x, y) => (y.seated.length > 0) - (x.seated.length > 0) || x.bb - y.bb || y.seated.length - x.seated.length;
+
 function renderCashTable() {
   const box = $("rd-cash");
   let filt = load("poker-cashf") || "all";
   if (!CASH_FILTERS.some(([id]) => id === filt)) filt = "all";
-  const players = data.tables.reduce((n, t) => n + t.seated.length, 0);
+  const stake = selectedStake();
+  const cash = cashTables();
+  const players = cash.reduce((n, t) => n + t.seated.length, 0);
   const head = el("div", "rd-chead");
-  head.append(el("h2", "", "Cash tables"), el("span", "muted small", `${data.tables.length} tables · ${players} playing · you pick the buy-in when you sit`));
+  head.append(el("h2", "", "Cash tables"), el("span", "muted small", `${cash.length} tables · ${players} playing · you pick the buy-in when you sit`));
   const quick = el("a", "go quickseat", "Quick seat");
   quick.href = "#";
   head.append(quick);                                   // обработчик — общий для всех .quickseat (document click)
   const chips = el("div", "rd-filter");
   chips.setAttribute("role", "tablist");
   for (const [id, title] of CASH_FILTERS) {
-    const n = data.tables.filter((t) => cashPass(t, id)).reduce((s, t) => s + t.seated.length, 0);
+    const n = cash.filter((t) => cashPass(t, id)).reduce((s, t) => s + t.seated.length, 0);
     const b = el("button", "rd-f" + (id === filt ? " on" : ""));
     b.type = "button";
     b.setAttribute("role", "tab");
@@ -427,54 +535,76 @@ function renderCashTable() {
     b.onclick = () => { save("poker-cashf", id); renderCashTable(); };
     chips.append(b);
   }
-  const tb = el("table", "rd-tt");
-  const hr = el("tr");
-  for (const h of ["Table", "Who sits", "Blinds", "Buy-in", "Seats", ""]) hr.append(el("th", "", h));
-  tb.append(hr);
-  const list = data.tables.filter((t) => cashPass(t, filt))
-    .sort((x, y) => (y.seated.length > 0) - (x.seated.length > 0) || y.seated.length - x.seated.length);
-  for (const t of list) {
-    const go = tableRow(t, { buy: true }).querySelector(".go");
-    const tr = el("tr", (seatedAt(t.id) ? "mine " : "") + (t.seated.length ? "busy" : "empty"));
-    const c1 = el("td");
-    const c1i = el("div", "tcell");
-    c1i.append(tableName(t), el("span", "muted small", gameText(t, true).split(" · ")[0] + (t.double_board ? " · 2 boards" : "")));
-    c1.append(c1i);
-    const c2 = el("td", "who");
-    if (t.seated.length) {
-      const f = el("span", "faces");
-      t.seated.slice(0, 5).forEach((p) => f.append(avatar(p.name, p.avatar, 24)));
-      const names = el("span", "names", t.seated.map((p) => p.name).join(", "));
-      names.dataset.notr = "";
-      c2.append(f, names);
-    } else c2.append(el("span", "muted", "—"));
-    const c3 = el("td");
-    const c3i = el("div", "tcell");                       // бомб — второй строкой, чтобы таблица не вылезала из карточки
-    c3i.append(el("span", "", `${fmt(t.sb)}/${fmt(t.bb)}`));
-    if (t.bomb) c3i.append(el("span", "muted small", `bomb ${t.bomb / t.bb} BB`));
-    c3.append(c3i);
-    const c4 = el("td", "", t.buyins ? t.buyins.map(short).join(" / ") : `from ${short(t.min_buyin)}`);
-    const c5 = el("td", "fill");
-    const bar = el("span", "rd-bar");
-    const fill = el("i");
-    fill.style.width = `${Math.round((t.seated.length / t.seats) * 100)}%`;
-    bar.append(fill);
-    c5.append(bar, `${t.seated.length}/${t.seats}`);
-    const c6 = el("td", "act");
-    if (go) c6.append(go);
-    tr.title = `buy-in ${c4.textContent}`;
-    tr.append(c1, c2, c3, c4, c5, c6);
+  const tb = tableHead(["Table", "Who sits", "Blinds", "Buy-in", "Seats", ""]);
+  const list = cash.filter((t) => cashPass(t, filt) && stakePass(t, stake));
+  // «All stakes»: две группы — обычные и VIP (крупные блайнды и бай-ины); выбранная ставка — без заголовков
+  const groups = stake === "all" && list.some((t) => t.vip) ? [["reg", "Regular", (t) => !t.vip], ["vip", "VIP", (t) => t.vip]] : [["", "", () => true]];
+  for (const [gid, gname, test] of groups) {
+    const rows = list.filter(test).sort(busyFirst);
+    if (!rows.length) continue;
+    if (gname) {
+      const tr = el("tr", "grp grp-" + gid);
+      const td = el("td");
+      td.colSpan = 6;
+      if (gid === "vip") td.append(el("span", "crown", "👑"), " ");
+      td.append(el("b", "", gname), el("span", "muted small", " · " + [...new Set(rows.map((t) => `${fmt(t.sb)}/${fmt(t.bb)}`))].join(" · ")));
+      tr.append(td);
+      tb.append(tr);
+    }
+    rows.forEach((t) => tb.append(cashRow(t)));
+  }
+  if (!list.length) {
+    const tr = el("tr", "grp");
+    const td = el("td", "muted", "No tables here — pick another game or stake.");
+    td.colSpan = 6;
+    tr.append(td);
     tb.append(tr);
   }
-  box.replaceChildren(head, chips, tb, el("p", "rules", "Up to 4 tables at once (cash and tournament together)."));
+  box.replaceChildren(head, chips, stakeChips(renderCashTable), tb, el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."));
   renderQuick();                                        // новая кнопка Quick seat — с адресом стола
+}
+
+// ---------- All-in or Fold: своя страница ----------
+const AOF_RULES = [
+  (t) => `Everyone sits with ${fmt(t.min_buyin)} (${t.min_buyin / t.bb} BB).`,
+  () => "Only two moves: All-in or Fold. 10 seconds each.",
+  (t) => `Below ${fmt(t.min_buyin)} before a hand — topped back up. Win more — you keep it.`,
+  () => "Diddy points count here too.",
+];
+function renderAof() {
+  const list = aofTables();
+  const t0 = list[0];
+  const players = list.reduce((n, t) => n + t.seated.length, 0);
+  const box = $("rd-aof");
+  const head = el("div", "rd-chead");
+  const h = el("h2", "aof-h");
+  h.append(el("span", "aofb big", "AoF"), " All-in or Fold");
+  const quick = el("a", "go quickseat aofquick", "Quick seat");
+  quick.href = "#";
+  head.append(h, el("span", "muted small", `${list.length} tables · ${players} playing · 5 max · everyone ${t0 ? t0.min_buyin / t0.bb : 10} BB`), quick);
+  const tb = tableHead(["Table", "Who sits", "Blinds", "Stack", "Seats", ""]);
+  list.forEach((t) => tb.append(cashRow(t)));
+  if (!list.length) {
+    const tr = el("tr", "grp");
+    const td = el("td", "muted", "No All-in or Fold tables yet.");
+    td.colSpan = 6;
+    tr.append(td);
+    tb.append(tr);
+  }
+  box.replaceChildren(head, tb, el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."));
+  // телефон: карточки столов
+  $("aofsubp").textContent = t0 ? `5 max · ${fmt(t0.sb)}/${fmt(t0.bb)} · everyone ${t0.min_buyin / t0.bb} BB · All-in or Fold only · auto rebuy` : "";
+  $("aoftables").replaceChildren(...list.map((t) => tableRow(t, { buy: true })));
+  // справа: как играть
+  $("aofrules").replaceChildren(...(t0 ? AOF_RULES.map((f) => el("li", "", f(t0))) : []));
+  renderQuick();
 }
 
 function renderCash() {
   renderCashTable();
   const kind = selectedKind();
-  $("kinds").replaceChildren(...KINDS.filter((k) => data.tables.some((t) => kindOf(t) === k.id)).map((k) => {
-    const tables = data.tables.filter((t) => kindOf(t) === k.id);
+  $("kinds").replaceChildren(...KINDS.filter((k) => cashTables().some((t) => kindOf(t) === k.id)).map((k) => {
+    const tables = cashTables().filter((t) => kindOf(t) === k.id);
     const people = tables.flatMap((t) => t.seated);
     const b = el("button", "kind" + (k.id === kind ? " on" : ""));
     b.type = "button";
@@ -492,7 +622,13 @@ function renderCash() {
     return b;
   }));
   const info = KINDS.find((k) => k.id === kind);
-  const tables = data.tables.filter((t) => kindOf(t) === kind);
+  const stake = selectedStake();
+  const tables = cashTables().filter((t) => kindOf(t) === kind && stakePass(t, stake));
+  const old = $("pstakes");                             // телефон: ставки над списком столов
+  if (old) old.remove();
+  const pst = stakeChips(render);
+  pst.id = "pstakes";
+  $("tables").before(pst);
   $("listtitle").textContent = `${info.title} tables`;
   const first = tables[0];
   $("kindsub").textContent = first ? `${info.desc} · blinds ${fmt(first.sb)}/${fmt(first.bb)}` : info.desc;
@@ -520,6 +656,7 @@ function renderCash() {
     note.append(show);
     out.push(note);
   }
+  if (!out.length) out.push(el("p", "muted small emptynote", "No tables here at this stake — pick another."));
   $("tables").replaceChildren(...out);
 }
 

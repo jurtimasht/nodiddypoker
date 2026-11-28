@@ -68,6 +68,7 @@ for tc in TABLE_CFG:
         print(f"config: table {tc.get('id')!r} skipped: {exc}", flush=True)
         continue
     t.name = tc.get("name", tc["id"])
+    t.vip = bool(tc.get("vip"))            # VIP-стол: крупные ставки, свой вид (сукно Ember); ходы обычные
     # варианты входа/докупки, например [10000, 15000, 20000]; у AoF — только его стек
     t.buyins = [t.aof_stack] if t.aof else tc.get("buyins", cfg.get("buyins"))
     t.chat = deque(maxlen=60)              # последние сообщения чата этого стола (в памяти, как и стол)
@@ -340,7 +341,8 @@ async def broadcast(table=None):
         if conn.lobby or conn.table is None:          # лобби стол не рисует
             continue
         if table is None or conn.table is table:
-            data = {**conn.table.view(conn.player), "owner": conn.owner, "table_name": conn.table.name}
+            data = {**conn.table.view(conn.player), "owner": conn.owner, "table_name": conn.table.name,
+                    "vip": getattr(conn.table, "vip", False)}
             if conn.table.mtt and MTT is not None:
                 data["mtt"] = tournament.table_banner(MTT, conn.table, conn.profile["id"] if conn.profile else None,
                                                       time.time())
@@ -850,7 +852,7 @@ def lobby_data(request):
     mine = table_of_pid(me["id"]) if me else None
     tables = [{"id": t.code, "name": t.name, "sb": t.sb, "bb": t.bb, "min_buyin": t.min_buyin, "buyins": t.buyins,
                "game": t.game, "bomb": t.bomb_bb * t.bb, "double_board": t.double_board, "aof": t.aof,
-               "seated": [{"name": p.name, "avatar": p.avatar} for p in t.players()], "seats": len(t.seats)}
+               "vip": getattr(t, "vip", False), "seated": [{"name": p.name, "avatar": p.avatar} for p in t.players()], "seats": len(t.seats)}
               for t in TABLES.values()]
     return {
         "me": profiles.public(me),

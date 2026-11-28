@@ -236,6 +236,16 @@
     "Check / Fold": "Check / Fold", "Call any": "Call любую",            // «any» — не покерное слово
     // All-in or Fold (стол, где ходы — только All-in и Fold; покерные слова — по-английски)
     "All-in or Fold": "All-in или Fold", "Folded to you": "Все сбросили до тебя", "Nothing to pay": "Платить нечего",
+    // лобби: страница AoF, ставки и VIP в Cash
+    "All stakes": "Все ставки", "Regular": "Обычные", "Stack": "Стек", "How it works": "Как играть", "auto rebuy": "автодокупка",
+    "NL Hold'em · 5 max · 10 s per move": "NL Hold'em · 5 мест · 10 с на ход",
+    "Only two moves: All-in or Fold. 10 seconds each.": "Ходов два: All-in или Fold. 10 секунд на ход.",
+    "Diddy points count here too.": "Очки Diddy здесь тоже считаются.",
+    "Up to 4 tables at once (cash, AoF and tournament together).": "До 4 столов сразу (кэш, AoF и турнир вместе).",
+    "No tables here — pick another game or stake.": "Здесь столов нет — выбери другую игру или ставку.",
+    "No tables here at this stake — pick another.": "На этой ставке столов нет — выбери другую.",
+    "No All-in or Fold tables yet.": "Столов All-in или Fold пока нет.",
+    "players at All-in or Fold tables": "игроков за столами All-in или Fold",
     "F — fold · A — all-in": "F — Fold · A — All-in", "All-in or Fold: only All-in or Fold.": "All-in или Fold: только All-in или Fold.",
     "Bet amount": "Сумма ставки", "Max": "Макс", "Pot": "Банк", "All": "Всё",
     "Main": "Основной", "Side": "Побочный",            // плашки банков на столе (есть побочные)
@@ -706,6 +716,17 @@
     [/^(\S+) · stack (\S+) \((\S+) BB\) · auto rebuy$/, (m) => `${m[1]} · стек ${m[2]} (${m[3]} BB) · автодокупка`],
     [/^is all-in: (\S+) \((\S+) BB\)$/, (m) => `— All-in ${m[1]} (${m[2]} BB)`],
     [/^Rebuy \+(\S+)$/, (m) => `Докупка +${m[1]}`],
+    [/^Everyone sits with (\S+) \((\S+) BB\)\.$/, (m) => `Все садятся с ${m[1]} (${m[2]} BB).`],
+    [/^Below (\S+) before a hand — topped back up\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} перед раздачей — стек снова ${m[1]}. Выиграл больше — твоё.`],
+    [/^(\d+) tables? · (\d+) playing · 5 max · everyone (\S+) BB$/, (m) => {
+      const n = +m[1], w = n % 10 === 1 && n % 100 !== 11 ? "стол" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "стола" : "столов";
+      return `${n} ${w} · играют ${m[2]} · 5 мест · у всех ${m[3]} BB`;
+    }],
+    [/^5 max · (\S+) · everyone (\S+) BB · All-in or Fold only · auto rebuy$/, (m) => `5 мест · ${m[1]} · у всех ${m[2]} BB · только All-in или Fold · автодокупка`],
+    [/^(· )?stack (\S+) \((\S+) BB\) · auto rebuy$/, (m) => `${m[1] || ""}стек ${m[2]} (${m[3]} BB) · автодокупка`],
+    [/^stack (\S+) · auto rebuy$/, (m) => `стек ${m[1]} · автодокупка`],
+    [/^from (\S+) BB$/, (m) => `от ${m[1]} BB`],
+    [/^(\S+) · buy-in (\S+)$/, (m) => `${m[1]} · бай-ин ${m[2]}`],
     [/^(.+) tops up (.+) to (.+)\.$/, (m) => `${m[1]}: докупка ${m[2]} до ${m[3]}.`],
     [/^(.+ \/ .+)$/, (m) => (m[1].split(" / ").every((x) => RU[x]) ? hand(m[1]) : null)],   // «Two pair / Pair» — и из нескольких слов   // «Flush / Two pair»
   ];

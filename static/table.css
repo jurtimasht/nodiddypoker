@@ -2372,3 +2372,13 @@ body.portrait .aof-info { font-size: 16px; padding: 4px 0 2px; }
 .aof-rebuy.below { top: auto; bottom: -32px; }
 body.portrait .aof-rebuy.l { left: 0; transform: none; }
 body.portrait .aof-rebuy.r { left: auto; right: 0; transform: none; }
+
+/* ===================== VIP кэш-стол: вид «Ember» (тлеющие угли), ходы обычные ===================== */
+html.vipt { --aof: #ff8a3d; --aof2: #e8402a; --aof-ink: #fff; --aof-glow: #ff6a2a; }
+html.vipt .rim { background: linear-gradient(170deg, #4a2a1c 0%, #1f120c 35%, #0e0806 70%, #3a1410 100%) padding-box,
+  linear-gradient(110deg, #ffb057 0%, #ff8a3d 35%, #e8402a 70%, #b51d2e 100%) border-box;
+  box-shadow: 0 0 90px #ff5a2a40, 0 36px 80px #000e, inset 0 1px 0 #ffffff26; }
+html.vipt .felt { background: radial-gradient(ellipse at 50% 36%, #8e3a22 0%, #5f1f16 34%, #3a120e 68%, #1f0907 100%); }
+html.vipt .felt::after { border-color: #ffb08a2e; }
+html.vipt .aofbadge .aof-mark { font-style: normal; font-size: 20px; }
+html.vipt .aof-txt b { text-transform: none; letter-spacing: .01em; }

@@ -105,6 +105,107 @@
       "aof": true,
       "aof_stack": 10000,
       "turn_seconds": 10
+    },
+    {
+      "id": "11",
+      "name": "Hold'em #3",
+      "small_blind": 100,
+      "big_blind": 200,
+      "min_buyin": 20000,
+      "buyins": [
+        20000,
+        30000,
+        40000
+      ],
+      "game": "nlhe",
+      "seats": 7
+    },
+    {
+      "id": "12",
+      "name": "Omaha #3",
+      "small_blind": 100,
+      "big_blind": 200,
+      "min_buyin": 20000,
+      "buyins": [
+        20000,
+        30000,
+        40000
+      ],
+      "game": "plo4",
+      "seats": 7
+    },
+    {
+      "id": "13",
+      "name": "Hold'em #4",
+      "small_blind": 200,
+      "big_blind": 400,
+      "min_buyin": 40000,
+      "buyins": [
+        40000,
+        60000,
+        80000
+      ],
+      "game": "nlhe",
+      "seats": 7
+    },
+    {
+      "id": "14",
+      "name": "Omaha #4",
+      "small_blind": 200,
+      "big_blind": 400,
+      "min_buyin": 40000,
+      "buyins": [
+        40000,
+        60000,
+        80000
+      ],
+      "game": "plo4",
+      "seats": 7
+    },
+    {
+      "id": "15",
+      "name": "VIP Hold'em #1",
+      "small_blind": 500,
+      "big_blind": 1000,
+      "min_buyin": 100000,
+      "buyins": [
+        100000,
+        150000,
+        200000
+      ],
+      "game": "nlhe",
+      "seats": 7,
+      "vip": true
+    },
+    {
+      "id": "16",
+      "name": "VIP Omaha",
+      "small_blind": 500,
+      "big_blind": 1000,
+      "min_buyin": 100000,
+      "buyins": [
+        100000,
+        150000,
+        200000
+      ],
+      "game": "plo4",
+      "seats": 7,
+      "vip": true
+    },
+    {
+      "id": "17",
+      "name": "VIP Hold'em #2",
+      "small_blind": 1000,
+      "big_blind": 2000,
+      "min_buyin": 200000,
+      "buyins": [
+        200000,
+        300000,
+        400000
+      ],
+      "game": "nlhe",
+      "seats": 7,
+      "vip": true
     }
   ]
 }

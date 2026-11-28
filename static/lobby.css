@@ -1075,3 +1075,61 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .a-leaders.all th:nth-child(n+3), .a-leaders.all td:nth-child(n+3) { padding-left: 8px; }
 @container lb (max-width: 480px) { .a-leaders.all th:nth-child(n+5), .a-leaders.all td:nth-child(n+5) { display: none; } }
 .a-leaders { container: lb / inline-size; }
+
+/* ===== All-in or Fold — своя страница и пункт меню; Cash — ставки и VIP (макет дизайнера 2026-11-28, финал) ===== */
+/* метки: AoF — золото (как стол AoF), VIP — Ember (оранжево-красная) */
+.aofb, .vipb { display: inline-grid; place-items: center; margin-left: 8px; padding: 1px 7px; border-radius: 6px; vertical-align: 2px; white-space: nowrap;
+  font: 800 italic 12px/16px var(--font-display); letter-spacing: .03em; }
+.aofb { color: #2a1800; background: linear-gradient(135deg, #ffe08f, #d9962b); }
+.vipb { display: inline-flex; gap: 3px; font-style: normal; color: #fff; background: linear-gradient(135deg, #ff8a3d, #e8402a); }
+.mt-mtt.aofb { margin-left: 0; font-style: italic; }
+.aofb.big { margin: 0 4px 0 0; padding: 2px 9px; font-size: 16px; line-height: 22px; vertical-align: 3px; }
+/* пункт меню AoF: золотой; число игроков — золотая плашка */
+#nav a.nav-aof:not(.on) { color: #ffd98a; }
+#nav a.nav-aof.on { background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; box-shadow: 0 0 18px #ffd27a55; border-color: transparent; }
+#nav .aofn { background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; }
+#nav a.nav-aof.on .aofn { background: #2a1800; color: #ffd27a; }
+/* строки столов: AoF — золотая черта, VIP — оранжевая */
+.rd-tt tr.aof td:first-child { box-shadow: inset 3px 0 0 #ffd27a; }
+.rd-tt tr.vip td { background: #ff6a2a0b; }
+.rd-tt .tname .vipb, .rd-tt .tname .aofb { display: none; }        /* в таблице — во второй строке (см. cashRow) */
+.rd-tt .tcell .vipb, .rd-tt .tcell .aofb { margin: 0 6px 0 0; font-size: 11px; line-height: 15px; vertical-align: 1px; }
+.rd-tt tr.vip td:first-child { box-shadow: inset 3px 0 0 #ff8a3d; }
+.rd-tt tr.vip .tname { color: #ffd0b0; }
+.trow.vip { border-color: #ff8a3d66; background: linear-gradient(90deg, #ff6a2a14, transparent 70%); }
+.trow.aof { border-color: #ffd27a55; }
+/* группы «Regular» / «VIP» в таблице Cash */
+.rd-tt tr.grp td { padding: 16px 10px 6px; border-bottom: 1px solid var(--line); font: 800 13px var(--font-display); letter-spacing: .08em; text-transform: uppercase; color: #d9d0ef; }
+.rd-tt tr.grp td .muted { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.rd-tt tr.grp-vip td { color: #ff9a5c; }
+.rd-tt tr.grp td.muted { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--muted); }
+/* кнопки ставок (под кнопками игр) */
+.rd-filter.stakes { margin-top: -4px; }
+.rd-filter.stakes .rd-f { padding: 6px 13px; font-size: 13px; }
+.rd-f.vipf { border-color: #ff8a3d66; color: #ff9a5c; }
+.rd-f.vipf.on { background: linear-gradient(135deg, #ff8a3d, #e8402a); color: #fff; }
+.rd-f .crown { font-size: 13px; }
+#pstakes { display: none; }
+@media (max-width: 820px), (max-height: 500px) and (pointer: coarse) {
+  #pstakes { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  #pstakes .rd-f { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: #ffffff06; color: var(--muted); font: 700 14px var(--font-display); }
+  #pstakes .rd-f.on { background: var(--mix); border-color: transparent; color: #fff; }
+  #pstakes .rd-f.vipf { border-color: #ff8a3d66; color: #ff9a5c; }
+  #pstakes .rd-f.vipf.on { background: linear-gradient(135deg, #ff8a3d, #e8402a); color: #fff; }
+  #pstakes .rd-f .n { min-width: 18px; padding: 0 5px; border-radius: 999px; background: #ffffff1f; color: #fff; font-size: 11px; line-height: 17px; }
+  .top .nav { gap: 5px; padding-left: 8px; padding-right: 8px; }      /* 4 вкладки внизу помещаются на 375 */
+  .top .nav a { font-size: 11.5px; }
+}
+/* страница AoF */
+.aofp .aof-h { display: flex; align-items: center; gap: 4px; }
+.aof-how h2 { margin: 0 0 10px; }
+.aof-rules { margin: 0; padding-left: 18px; display: grid; gap: 8px; color: #d9d0ef; font-size: 14px; line-height: 1.4; }
+.aofp .aof-list .aof-sub { margin: -4px 0 10px; }
+.aofp .go.quickseat { background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; box-shadow: 0 3px 0 #7a4d0c, 0 0 18px #ffd27a44; }
+/* «Who sits» (было и раньше): при 4+ игроках столбец растягивался под все ники и выталкивал Join за карточку.
+   Ячейка берёт оставшееся место и обрезает ники «…»; на 1181–1300 столбец убран (кто где — в «Who's where») */
+.rd-tt td.who { max-width: 0; width: 100%; }
+.rd-tt .who .names { max-width: none; }
+.rd-tt th { white-space: nowrap; }
+@media (max-width: 1300px) { .rd-tt .who .names { display: none; } }
+@media (min-width: 1181px) and (max-width: 1300px) { .rd-tt th:nth-child(2), .rd-tt td.who { display: none; } }
