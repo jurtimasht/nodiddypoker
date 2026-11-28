@@ -295,8 +295,19 @@ class Player:
 # ---------- стол ----------
 class Table:
     def __init__(self, code, small_blind=50, big_blind=100, min_buyin=10_000, max_buyin=1_000_000, turn_seconds=30,
-                 game="nlhe", bomb_bb=0, double_board=False, seats=MAX_SEATS, mtt=False):
+                 game="nlhe", bomb_bb=0, double_board=False, seats=MAX_SEATS, mtt=False, aof=False, aof_stack=0):
         self.code = code
+        # All-in or Fold (AoF): только холдем, без бомб-пота и двух досок. Ходы — только Fold или All-in (Check —
+        # когда платить нечего), без тайм-банка. Перед каждой раздачей стек доливается до aof_stack (выигранное сверху
+        # остаётся). Неверная настройка — ошибка сразу при создании стола, а не посреди игры.
+        self.aof = bool(aof)
+        self.aof_stack = int(aof_stack or 0)
+        if self.aof:
+            if game != "nlhe" or bomb_bb or double_board or mtt:
+                raise ValueError("All-in or Fold: only Hold'em (nlhe), no bomb pot, no double board, not a tournament")
+            if self.aof_stack < 2 * big_blind:
+                raise ValueError("All-in or Fold: aof_stack must be at least 2 big blinds")
+        self.pay_topup = lambda p, amount: True   # долив AoF: откуда берутся фишки (пока бесплатно; потом — кошелёк)
         # Стол турнира (MTT): им управляет директор турнира (tournament.py) — уровни блайндов, пересадки, вылеты.
         # Отличия от кэша: карты получают все, у кого есть фишки (даже офлайн — тогда авто-check/fold за 1 с),
         # никого не выкидывают за уход с сайта, докупку стол не ждёт, итоги вечера и статистика не ведутся.
@@ -313,7 +324,7 @@ class Table:
         self.board2 = []
         self.min_buyin = min_buyin  # с какой суммой минимум можно сесть или докупиться
         self.max_buyin = max_buyin  # защита от опечатки «лишних нулей»
-        self.buyins = None          # если задан список (например [10000, 15000, 20000]) — можно выбрать только эти суммы
+        self.buyins = [self.aof_stack] if self.aof else None   # если задан список (например [10000, 15000, 20000]) — можно выбрать только эти суммы
         self.sb = small_blind
         self.bb = big_blind
         self.turn_seconds = turn_seconds
@@ -417,6 +428,27 @@ class Table:
             return all_in_to
         to_call = max(0, self.current_bet - p.bet)
         return min(all_in_to, self.current_bet + self.pot() + to_call)
+
+    def topup_due(self, p):
+        """AoF: этому игроку перед раздачей надо долить фишки (сидит, на сайте, не отошёл и не уходит)."""
+        return (self.aof and not self.running and p.stack < self.aof_stack and p.connections > 0
+                and not p.away and not p.leaving)
+
+    def auto_topup(self):
+        """AoF, только между раздачами: каждому, у кого меньше aof_stack, — долить до aof_stack. Выигранное сверху
+        остаётся. Долив считается докупкой: растут «взял» игрока и итоги вечера (фишки не берутся из воздуха)."""
+        for p in self.players():
+            if not self.topup_due(p):
+                continue
+            amount = self.aof_stack - p.stack
+            if not self.pay_topup(p, amount):
+                continue
+            p.stack += amount
+            p.bought += amount
+            p.rebuy_from = p.rebuy_until = None
+            p.broke_since = None
+            self.book(p.name)["bought"] += amount
+            self.say(f"{p.name} tops up {chips(amount)} to {chips(p.stack)}.")
 
     def can_play(self, p):
         if self.mtt:
@@ -658,6 +690,8 @@ class Table:
 
     # ----- раздача -----
     def start_hand(self):
+        if self.aof:
+            self.auto_topup()           # между раздачами: стек до aof_stack (до того, как выбираем, кто играет)
         ready = [p for p in self.players() if self.can_play(p)]
         if len(ready) < 2:
             return False
@@ -674,6 +708,8 @@ class Table:
         for p in self.players():
             p.reset_hand()
             p.in_hand = p in ready
+            if self.aof:
+                p.bank_pre = p.bank_post = 0    # AoF: без тайм-банка, на ход — только turn_seconds
 
         self.dealer = self.next_seat(self.dealer, lambda p: p.in_hand)
         if len(ready) == 2:         # один на один: дилер ставит малый блайнд
@@ -972,10 +1008,12 @@ class Table:
             "all_in_to": p.bet + p.stack,      # в пот-лимите max_to может быть меньше «всё, что есть»
             "pot_limit": self.pot_limit,
             "is_bet": self.current_bet == 0,
+            "aof": self.aof,                   # All-in or Fold: кнопки только Fold и All-in (Check — если платить нечего)
         }
 
-    def act(self, p, action, amount=0):
-        """Ход игрока. Возвращает текст ошибки или None, если всё хорошо."""
+    def act(self, p, action, amount=0, _inner=False):
+        """Ход игрока. Возвращает текст ошибки или None, если всё хорошо.
+        _inner — вызов изнутри движка (олл-ин, который повысить не может, становится коллом) — без проверки AoF."""
         # на месте должен сидеть именно он (а не тот, кто сел туда после его вылета или пересадки)
         if not self.running or self.actor != p.seat or self.seats[p.seat] is not p:
             return "It is not your turn."
@@ -983,6 +1021,13 @@ class Table:
         max_to = self.max_raise_to(p)       # в пот-лимите «олл-ин» = пот-рейз, если фишек больше банка
 
         kind = action                       # тип хода для статистики: fold / check / call / bet / raise
+        if self.aof and not _inner:
+            # All-in or Fold: сервер принимает только Fold, All-in и Check (когда платить нечего).
+            # «Call» — только если колл и есть олл-ин (все фишки); любые суммы и повышения — нет.
+            if action == "call" and to_call >= p.stack:
+                action = "allin"
+            if action not in ("fold", "allin", "check"):
+                return "All-in or Fold: only All-in or Fold."
         if action == "fold":
             p.folded = True
             p.last = "Fold"
@@ -1001,7 +1046,7 @@ class Table:
             except (TypeError, ValueError, OverflowError):     # OverflowError — сумма «Infinity»
                 return "Invalid amount."
             if action == "allin" and not self.can_raise(p) and target > self.current_bet:
-                return self.act(p, "call")          # повышать нельзя — «олл-ин» значит просто уравнять
+                return self.act(p, "call", _inner=True)   # повышать нельзя — «олл-ин» значит просто уравнять
             if target <= self.current_bet:
                 if action != "allin":
                     return "A raise must be bigger than the current bet."
@@ -1216,7 +1261,7 @@ class Table:
                 self.remove_player(p)
         # пауза: посмотреть, кто выиграл (после bad beat — только пока показывается картинка)
         self.next_hand_at = time.time() + (BADBEAT_SHOW if self.badbeat else HAND_BREAK)
-        for p in self.players() if not self.mtt else []:   # проиграл всё в этой раздаче — 10 с на докупку
+        for p in self.players() if not self.mtt and not self.aof else []:   # проиграл всё — 10 с на докупку (в AoF долив сам)
             if p.in_hand and p.stack == 0:
                 p.rebuy_from = self.next_hand_at
                 p.rebuy_until = self.next_hand_at + REBUY_WAIT
@@ -1237,7 +1282,7 @@ class Table:
             # Время вышло — сначала тайм-чип (если ещё есть и игрок на сайте), потом уже авто-ход
             phase = "pre" if self.street == "preflop" else "post"
             extra = p.bank_pre if phase == "pre" else p.bank_post
-            if extra >= 1 and p.connections > 0 and self.timebank is None and not (self.mtt and p.away):
+            if extra >= 1 and p.connections > 0 and self.timebank is None and not (self.mtt and p.away) and not self.aof:
                 self.deadline = now + extra
                 self.turn_total = extra
                 self.timebank = phase
@@ -1286,7 +1331,7 @@ class Table:
         # Кэш: сидит с 0 фишек и не докупился 2 минуты — встаёт (вложенное остаётся в итогах вечера; докупиться
         # можно, сев снова). Иначе место и один из 4 слотов были заняты, пока он сам не уйдёт.
         for p in self.players() if not self.mtt else []:
-            if p.stack > 0 or (self.running and p.in_hand) or p.leaving:
+            if p.stack > 0 or (self.running and p.in_hand) or p.leaving or self.topup_due(p):   # AoF: дольём сами
                 p.broke_since = None
                 continue
             if p.broke_since is None:
@@ -1309,7 +1354,7 @@ class Table:
             self.rebuy_sig = sig
             return True
         if self.auto and not self.running:
-            ready = sum(1 for p in self.players() if self.can_play(p))
+            ready = sum(1 for p in self.players() if self.can_play(p) or self.topup_due(p))   # AoF: с 0 фишек дольём
             if ready < 2:                   # ждём, пока за столом будет хотя бы 2 игрока
                 changed = self.next_hand_at is not None
                 self.next_hand_at = None
@@ -1458,7 +1503,7 @@ class Table:
                 you["hand"] = self.hand_label(viewer.cards)
         return {
             "type": "state",
-            "code": self.code, "running": self.running, "runout": self.runout,
+            "code": self.code, "running": self.running, "runout": self.runout, "aof": self.aof, "aof_stack": self.aof_stack,
             "next_in": max(0, self.next_hand_at - time.time()) if self.next_hand_at and not self.running else None,
             "hand_no": self.hand_no, "street": self.street, "board": self.board,
             "board2": self.board2 if self.double_board else None, "double_board": self.double_board,

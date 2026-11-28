@@ -93,6 +93,18 @@
       "bomb_bb": 5,
       "double_board": true,
       "seats": 2
+    },
+    {
+      "id": "10",
+      "name": "All-in or Fold",
+      "small_blind": 500,
+      "big_blind": 1000,
+      "min_buyin": 10000,
+      "game": "nlhe",
+      "seats": 5,
+      "aof": true,
+      "aof_stack": 10000,
+      "turn_seconds": 10
     }
   ]
 }

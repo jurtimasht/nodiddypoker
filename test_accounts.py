@@ -1107,7 +1107,11 @@ async def mtt_inputs():
 def seats_from_config():
     """Число мест берётся из конфига: heads-up — 2, остальные — 7. Старые номера столов 1/2/3 на месте."""
     seats = {t.name: len(t.seats) for t in server.TABLES.values()}
-    assert len(seats) == 9 and seats["Hold'em Heads-up"] == 2 and seats["Bomb Pot #2"] == 7, seats
+    assert len(seats) == 10 and seats["Hold'em Heads-up"] == 2 and seats["Bomb Pot #2"] == 7, seats
+    # All-in or Fold: 5 мест, 500/1000, стек 10 BB, вход только 10 000, 10 с на ход; остальные столы — не AoF
+    f = server.TABLES["10"]
+    assert f.aof and len(f.seats) == 5 and (f.sb, f.bb, f.aof_stack, f.buyins, f.turn_seconds) == (500, 1000, 10_000, [10_000], 10)
+    assert not any(t.aof for c, t in server.TABLES.items() if c != "10")
     assert [server.TABLES[i].name for i in ("1", "2", "3")] == ["Hold'em #1", "Omaha #1", "Bomb Pot #1"]
 
 
@@ -1336,6 +1340,28 @@ def hand_log():
     shown = server.profiles.hand_load(hid)["shown"][str(folder.seat)]
     assert r["sd_shown"] == 1 and shown == [folder.cards[0], "back"], shown      # показал одну карту — есть только она
     assert server.profiles.hand_shown(hid, A2.history[-1], folder.seat) is False   # не поменялось — без записи
+    # All-in or Fold: раздача пишется с kind=aof; итоги и Diddy points идут в общую статистику, как у кэша
+    F = server.TABLES["10"]
+    F.fair = False
+    for p in F.players():
+        F.remove_player(p)
+    fa, _ = F.add_player("secret-token-s-xyzzy", "LogAnn", F.buyins[0], pids[0])
+    fb, _ = F.add_player("secret-token-t-xyzzy", "LogBob", F.buyins[0], pids[1])
+    for p in (fa, fb):
+        p.connections = p.table_conns = 1
+    hands_was = {pid: server.profiles.db.execute("SELECT hands FROM stats WHERE pid = ?", (pid,)).fetchone()[0] for pid in pids[:2]}
+    F.running = False
+    assert F.start_hand()
+    assert F.act(F.seats[F.actor], "call") and F.act(F.seats[F.actor], "allin") is None     # Call — отказ; All-in — да
+    assert F.act(F.seats[F.actor], "fold") is None and not F.running
+    row = db.execute("SELECT * FROM hands ORDER BY id DESC LIMIT 1").fetchone()
+    assert row["kind"] == "aof" and row["tbl"] == "10" and row["seats"] == 5, dict(row)
+    assert {r["kind"] for r in db.execute("SELECT kind FROM hand_players WHERE hand_id = ?", (row["id"],))} == {"aof"}
+    for pid in pids[:2]:
+        assert server.profiles.db.execute("SELECT hands FROM stats WHERE pid = ?", (pid,)).fetchone()[0] == hands_was[pid] + 1
+    for p in F.players():
+        F.remove_player(p)
+    F.fair = True                                       # как было: у кэш-столов честная перемешка
     # турнир: раздачи пишутся с kind=mtt, номером турнира и «пробный»; у ботов строк игроков нет
     d = Director(77, "Log MTT", default_config(stack=500, seats=4, level_seconds=30, test=True), rnd=random.Random(5), bot_delay=(0, 0))
     d.register(pids[2], "LogCat")

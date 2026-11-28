@@ -57,12 +57,19 @@ TABLE_CFG = cfg.get("tables") or [{"id": "main", "name": "Main", "small_blind": 
                                    "big_blind": cfg["big_blind"], "min_buyin": cfg["min_buyin"]}]
 TABLES = {}
 for tc in TABLE_CFG:
-    t = Table(tc["id"], tc["small_blind"], tc["big_blind"], tc["min_buyin"],
-              tc.get("max_buyin", cfg.get("max_buyin", 1_000_000)), tc.get("turn_seconds", cfg.get("turn_seconds", 10)),
-              game=tc.get("game", "nlhe"), bomb_bb=tc.get("bomb_bb", 0), double_board=tc.get("double_board", False),
-              seats=tc.get("seats", cfg.get("seats", 7)))     # мест за столом: 7, у heads-up — 2
+    try:
+        t = Table(tc["id"], tc["small_blind"], tc["big_blind"], tc["min_buyin"],
+                  tc.get("max_buyin", cfg.get("max_buyin", 1_000_000)), tc.get("turn_seconds", cfg.get("turn_seconds", 10)),
+                  game=tc.get("game", "nlhe"), bomb_bb=tc.get("bomb_bb", 0), double_board=tc.get("double_board", False),
+                  seats=tc.get("seats", cfg.get("seats", 7)),      # мест за столом: 7, у heads-up — 2
+                  aof=tc.get("aof", False), aof_stack=tc.get("aof_stack", 0))   # All-in or Fold: фиксированный стек
+    except (KeyError, TypeError, ValueError, AssertionError) as exc:
+        # Ошибка в настройке одного стола не роняет весь сайт: этот стол пропускаем, остальные работают
+        print(f"config: table {tc.get('id')!r} skipped: {exc}", flush=True)
+        continue
     t.name = tc.get("name", tc["id"])
-    t.buyins = tc.get("buyins", cfg.get("buyins"))   # варианты входа/докупки, например [10000, 15000, 20000]
+    # варианты входа/докупки, например [10000, 15000, 20000]; у AoF — только его стек
+    t.buyins = [t.aof_stack] if t.aof else tc.get("buyins", cfg.get("buyins"))
     t.chat = deque(maxlen=60)              # последние сообщения чата этого стола (в памяти, как и стол)
     t.equity_task = None
     t.fair = True                          # честная перемешка: секреты игроков + доказательство (fair.py)
@@ -135,7 +142,8 @@ def log_hand(table, hand):
     """Сохранить раздачу целиком (без ключей мест и перемешки) и флажки игроков (handstats.derive)."""
     mtt = bool(table.mtt)
     test = bool(mtt and MTT is not None and MTT.cfg.get("test"))
-    meta = {"t": time.time(), "kind": "mtt" if mtt else "cash", "tid": MTT.tid if mtt and MTT is not None else None,
+    # вид раздачи: турнир, All-in or Fold (своя статистика игрока — VPIP и т. п. там не имеют смысла) или обычный кэш
+    meta = {"t": time.time(), "kind": "mtt" if mtt else "aof" if table.aof else "cash", "tid": MTT.tid if mtt and MTT is not None else None,
             "test": int(test), "tbl": table.code, "no": hand["no"], "game": table.game, "seats": len(table.seats),
             "dealt": len(hand.get("players") or []), "bomb": int(bool(table.bomb_bb)),
             "boards": 2 if table.double_board else 1, "bb": hand.get("bb") or table.bb}
@@ -361,7 +369,7 @@ def my_tables(pid):
             turn = bool(t.running and t.actor == p.seat and not t.runout and t.deadline)
             # открыто ли у игрока окно (вкладка) этого стола — лобби гасит плашку «стол готов — Open»
             window = any(not c.lobby and c.table is t and c.profile and c.profile["id"] == pid for c in connections)
-            out.append({"code": t.code, "name": t.name, "mtt": t.mtt, "game": t.game, "sb": t.sb, "bb": t.bb,
+            out.append({"code": t.code, "name": t.name, "mtt": t.mtt, "aof": t.aof, "game": t.game, "sb": t.sb, "bb": t.bb,
                         "my_turn": turn, "deadline": round(t.deadline, 1) if turn else None,
                         "stack": p.stack, "away": p.away, "window": window})
     if MTT is not None and MTT.status == "registration":
@@ -841,7 +849,7 @@ def lobby_data(request):
         return {"me": None, "owner": is_owner(request), "need_invite": not is_owner(request)}
     mine = table_of_pid(me["id"]) if me else None
     tables = [{"id": t.code, "name": t.name, "sb": t.sb, "bb": t.bb, "min_buyin": t.min_buyin, "buyins": t.buyins,
-               "game": t.game, "bomb": t.bomb_bb * t.bb, "double_board": t.double_board,
+               "game": t.game, "bomb": t.bomb_bb * t.bb, "double_board": t.double_board, "aof": t.aof,
                "seated": [{"name": p.name, "avatar": p.avatar} for p in t.players()], "seats": len(t.seats)}
               for t in TABLES.values()]
     return {
@@ -989,7 +997,7 @@ async def api_player_stats(request):
         return err("No such player.", 404)
     kind = request.query.get("kind", "cash")
     period = request.query.get("period", "all")
-    if kind not in ("cash", "mtt") or period not in PERIODS:
+    if kind not in ("cash", "mtt", "aof") or period not in PERIODS:
         return err("Bad request.")
     since = 0 if PERIODS[period] is None else time.time() - PERIODS[period]
     pub = profiles.public(prof)

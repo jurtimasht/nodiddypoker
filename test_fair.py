@@ -137,7 +137,7 @@ def check_phases():
 
 def check_layout():
     for game, h, double in (("nlhe", 2, False), ("plo4", 4, False), ("plo5", 5, False), ("plo5", 5, True)):
-        for seats in (2, 7):
+        for seats in (2, 5, 7):                 # 5 — стол All-in or Fold
             used = [p for s in range(seats) for p in fair.hole_positions(s, h)]
             boards = fair.board_positions(seats, h, double)
             used += boards[0] + boards[1]

@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS lobby_chat (
 CREATE TABLE IF NOT EXISTS hands (                -- каждая раздача целиком (кэш и турнир) — для статистики игроков
     id       INTEGER PRIMARY KEY,
     t        REAL NOT NULL,              -- когда закончилась
-    kind     TEXT NOT NULL,              -- cash / mtt
+    kind     TEXT NOT NULL,              -- cash / mtt / aof (All-in or Fold)
     tid      INTEGER,                    -- турнир (MTT), иначе NULL
     test     INTEGER NOT NULL DEFAULT 0, -- пробный турнир (в статистику не идёт)
     tbl      TEXT NOT NULL,              -- код стола
