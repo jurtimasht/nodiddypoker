@@ -571,7 +571,7 @@ const AOF_RULES = [
 ];
 function renderAof() {
   const list = aofTables();
-  const t0 = list[0];
+  const t0 = [...list].sort((a, b) => a.bb - b.bb)[0];     // пример в правилах — с самой маленькой ставки
   const players = list.reduce((n, t) => n + t.seated.length, 0);
   const box = $("rd-aof");
   const head = el("div", "rd-chead");
