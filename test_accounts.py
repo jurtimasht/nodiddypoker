@@ -1505,6 +1505,70 @@ def names_look_alike():
     print("ники: смесь алфавитов, служебные слова и двойники отклоняются: OK")
 
 
+def wallet_store():
+    """Баланс Đ в базе: старт, Collect раз в период (два подряд — один), в минус нельзя, журнал = остаток,
+    движение + снимок стола — одной транзакцией (минус в одном движении — не записано ничего)."""
+    P = server.profiles
+    P.wallet_setup(start=1_000_000, claim=500_000, hours=1)
+    pids = []
+    for n in ("WalA", "WalB"):
+        P.db.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, 'x', ?)", (n, n.casefold(), time.time()))
+        pids.append(P.by_name(n)["id"])
+    P.db.commit()
+    a, b = pids
+    assert P.wallet_get(a)["balance"] == 1_000_000 and P.wallet_get(a)["balance"] == 1_000_000, "старт выдаётся один раз"
+    now = time.time()
+    bal, e = P.wallet_claim(a, now)
+    assert e is None and bal == 1_500_000
+    bal, e = P.wallet_claim(a, now + 1)
+    assert e == "too early" and bal == 1_500_000, "два сбора подряд — только один"
+    assert P.wallet_claim_left(P.wallet_get(a)["last_claim"], now + 10) == 3600 - 10
+    bal, e = P.wallet_claim(a, now + 3 * 3600)
+    assert e is None and bal == 2_000_000, "пропущенные часы не копятся: +500k, а не +1.5M"
+    try:
+        P.wallet_commit([(a, -2_000_001, "buyin", "1")])
+        raise AssertionError("в минус нельзя")
+    except P.WalletShort:
+        pass
+    try:                                        # CHECK в самой базе тоже держит
+        P.db.execute("UPDATE wallet SET balance = -1 WHERE pid = ?", (a,))
+        raise AssertionError("CHECK balance >= 0")
+    except P.sqlite3.IntegrityError:
+        P.db.rollback()
+    # одна транзакция: первое движение возможно, второе нет — не записано ни одно, и снимок тоже
+    before = P.cash_load()
+    try:
+        P.wallet_commit([(a, -10_000, "buyin", "1"), (b, -5_000_000, "buyin", "1")],
+                        states=[{"code": "zz-test", "players": []}])
+        raise AssertionError("WalletShort")
+    except P.WalletShort:
+        pass
+    assert P.wallet_get(a)["balance"] == 2_000_000 and P.cash_load() == before, "откат целиком"
+    after = P.wallet_commit([(a, -10_000, "buyin", "1"), (a, 3_000, "cashout", "1")])
+    assert after[a] == 1_993_000
+    audit = P.wallet_audit()
+    assert audit["journal_ok"] and audit["drift"] == -7_000, audit   # 7 000 «за столом» — нужно передать at_tables
+    assert P.wallet_audit(at_tables=7_000)["drift"] == 0
+    # хозяин: выдать / поставить / сброс — всё в журнале с ref
+    assert P.wallet_owner("grant", "sanya", a, 0) and P.wallet_owner("grant", "sanya", 999999, 5) == "No such player."
+    assert P.wallet_owner("grant", "sanya", b, 250) is None and P.wallet_get(b)["balance"] == 1_000_250
+    assert P.wallet_owner("set", "sanya", b, 42) is None and P.wallet_get(b)["balance"] == 42
+    assert P.wallet_owner("set", "sanya", b, -1)
+    log = P.wallet_moves(b)
+    assert [m["reason"] for m in log[:3]] == ["owner_set", "owner_grant", "start"] and log[0]["ref"] == "sanya"
+    assert log[0]["balance_after"] == 42
+    assert P.wallet_richest()[0]["id"] == a or P.wallet_richest()[0]["balance"] >= 1_993_000
+    assert P.wallet_owner("reset", "sanya") is None
+    assert P.wallet_get(a)["balance"] == 1_000_000 and P.wallet_get(b)["balance"] == 1_000_000
+    assert P.wallet_claim(a)[1] is None, "после сброса Collect снова доступен"
+    assert P.wallet_audit(at_tables=0)["journal_ok"]
+    P.delete_profile(b)
+    assert P.wallet_audit()["journal_ok"] and P.db.execute("SELECT COUNT(*) FROM chip_moves WHERE pid = ?", (b,)).fetchone()[0] > 0
+    P.delete_profile(a)
+    assert P.wallet_audit()["drift"] == -7_000, P.wallet_audit()    # те 7 000 так и «за столом» по журналу
+    print("баланс Đ: старт, Collect раз в час, без минуса, одна транзакция со снимком, журнал сходится: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -1530,6 +1594,7 @@ def main():
     stale_seat()
     asyncio.run(mtt_inputs())
     asyncio.run(fair_shuffle())
+    wallet_store()
     print("accounts ok")
 
 

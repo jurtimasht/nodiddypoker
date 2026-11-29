@@ -147,6 +147,21 @@ CREATE TABLE IF NOT EXISTS cash_tables (          -- снимок кэш-сто�
     state    TEXT NOT NULL,              -- JSON (Table.cash_snapshot)
     saved    REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS wallet (               -- баланс игровых фишек Đ: сколько у игрока сейчас (не за столом)
+    pid        INTEGER PRIMARY KEY,
+    balance    INTEGER NOT NULL CHECK (balance >= 0),   -- в минус уйти нельзя: база сама не даст
+    last_claim REAL NOT NULL DEFAULT 0          -- когда последний раз забрал бесплатные фишки (Collect)
+);
+CREATE TABLE IF NOT EXISTS chip_moves (           -- журнал баланса, как выписка в банке: откуда взялась каждая фишка
+    id            INTEGER PRIMARY KEY,
+    pid           INTEGER NOT NULL,
+    t             REAL NOT NULL,
+    delta         INTEGER NOT NULL,        -- + пришло на баланс, − ушло (за стол)
+    reason        TEXT NOT NULL,           -- WALLET_REASONS
+    ref           TEXT NOT NULL DEFAULT '',   -- стол или кто из хозяев
+    balance_after INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chip_moves_pid ON chip_moves (pid, id);
 """
 
 AVATARS.mkdir(parents=True, exist_ok=True)   # у разработчика папки data ещё нет — создаём
@@ -418,6 +433,11 @@ def delete_profile(pid):
         return
     db.execute("DELETE FROM sessions WHERE pid = ?", (pid,))
     db.execute("DELETE FROM stats WHERE pid = ?", (pid,))
+    w = _wallet_row(pid)
+    if w is not None:                      # баланс уходит вместе с профилем; строки журнала остаются (для сходимости)
+        if w["balance"]:
+            _move(pid, -w["balance"], "owner_reset", "deleted", time.time())
+        db.execute("DELETE FROM wallet WHERE pid = ?", (pid,))
     db.execute("DELETE FROM lobby_chat WHERE pid = ?", (pid,))      # его сообщения в чате лобби — тоже
     db.execute("DELETE FROM news WHERE pid = ?", (pid,))            # и автособытия о нём
     db.execute("DELETE FROM hand_players WHERE pid = ?", (pid,))    # его флажки статистики (раздачи остаются, как места в турнирах)
@@ -904,3 +924,182 @@ def mtt_leaderboard():
     return [{"id": r["pid"], "name": r["name"], "avatar": avatar_url(r["avatar"]), "points": r["points"],
              "trophies": r["trophies"], "played": r["played"], "best": r["best"], "won": r["won"], "profit": r["profit"]}
             for r in rows]
+
+
+# ---------- баланс игровых фишек Đ (решения Саши 2026-11-28) ----------
+# Фишки лежат либо на балансе (wallet), либо за кэш-столом (снимок cash_tables). Каждое движение — строка журнала
+# chip_moves. Переход «баланс ↔ стол» пишется одной транзакцией вместе со снимком стола (wallet_commit): после
+# падения сервера в базе либо всё старое, либо всё новое — фишки не пропадают и не двоятся. Турниры — отдельно.
+# Настройки (старт, сколько и как часто забирать) задаёт server.py из config.json: wallet_setup().
+WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "restore", "owner_grant", "owner_set", "owner_reset")
+WALLET = {"start": 1_000_000, "claim": 500_000, "period": 3600}
+
+
+class WalletShort(Exception):
+    """Не хватает баланса (или такого игрока нет): движение не записано, вся транзакция отменена."""
+
+
+def wallet_setup(start=None, claim=None, hours=None):
+    if start is not None:
+        WALLET["start"] = max(0, int(start))
+    if claim is not None:
+        WALLET["claim"] = max(0, int(claim))
+    if hours is not None:
+        WALLET["period"] = max(60, int(float(hours) * 3600))
+
+
+def _wallet_row(pid):
+    return db.execute("SELECT balance, last_claim FROM wallet WHERE pid = ?", (pid,)).fetchone()
+
+
+def _wallet_open(pid, now):
+    """Новому игроку — стартовые фишки (строка журнала «start»). Без commit: его делает тот, кто вызвал."""
+    if _wallet_row(pid) is not None or by_id(pid) is None:
+        return
+    db.execute("INSERT INTO wallet (pid, balance, last_claim) VALUES (?, ?, 0)", (pid, WALLET["start"]))
+    db.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, ?, ?, 'start', '', ?)",
+               (pid, now, WALLET["start"], WALLET["start"]))
+
+
+def _move(pid, delta, reason, ref, now):
+    """Одно движение без commit. Минус невозможен дважды: условие в UPDATE и CHECK в базе."""
+    assert reason in WALLET_REASONS, reason
+    delta = int(delta)
+    _wallet_open(pid, now)
+    cur = db.execute("UPDATE wallet SET balance = balance + ? WHERE pid = ? AND balance + ? >= 0", (delta, pid, delta))
+    if cur.rowcount != 1:
+        raise WalletShort(f"wallet {pid}: not enough for {delta}")
+    bal = _wallet_row(pid)["balance"]
+    db.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, ?, ?, ?, ?, ?)",
+               (pid, now, delta, reason, str(ref or ""), bal))
+    return bal
+
+
+def wallet_get(pid):
+    """Баланс игрока {"balance", "last_claim"} (первый раз — со стартовыми фишками)."""
+    if _wallet_row(pid) is None:
+        _wallet_open(pid, time.time())
+        db.commit()
+    row = _wallet_row(pid)
+    return {"balance": row["balance"], "last_claim": row["last_claim"]} if row else None
+
+
+def wallet_claim_left(last_claim, now=None):
+    """Сколько секунд ещё ждать бесплатные фишки (0 — можно забрать)."""
+    now = time.time() if now is None else now
+    return max(0, int(last_claim + WALLET["period"] - now + 0.999))
+
+
+def wallet_claim(pid, now=None):
+    """Collect: +WALLET["claim"], если с прошлого раза прошёл период. Проверка и запись — один UPDATE, поэтому
+    две вкладки или двойной клик не дадут двух сборов. Пропущенные часы не копятся. Возвращает (баланс, ошибка)."""
+    now = time.time() if now is None else now
+    try:
+        _wallet_open(pid, now)
+        cur = db.execute("UPDATE wallet SET balance = balance + ?, last_claim = ? WHERE pid = ? AND last_claim <= ?",
+                         (WALLET["claim"], now, pid, now - WALLET["period"]))
+        if cur.rowcount != 1:
+            db.commit()                     # стартовая строка (если только что создана) остаётся
+            row = _wallet_row(pid)
+            return (row["balance"] if row else 0), "too early"
+        bal = _wallet_row(pid)["balance"]
+        db.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, ?, ?, 'claim', '', ?)",
+                   (pid, now, WALLET["claim"], bal))
+        db.commit()
+        return bal, None
+    except Exception:
+        db.rollback()
+        raise
+
+
+def wallet_commit(moves, states=None, drop_tables=()):
+    """Движения баланса + снимок кэш-столов (и удаление снимков убранных столов) — ОДНОЙ транзакцией.
+    moves: [(pid, delta, reason, ref)]. Если хоть одно движение невозможно (минус) — не записано ничего (WalletShort).
+    Возвращает {pid: баланс после}."""
+    now = time.time()
+    after = {}
+    try:
+        for pid, delta, reason, ref in moves:
+            after[pid] = _move(pid, delta, reason, ref, now)
+        if states:
+            db.executemany("INSERT INTO cash_tables (code, state, saved) VALUES (?, ?, ?) "
+                           "ON CONFLICT(code) DO UPDATE SET state = excluded.state, saved = excluded.saved",
+                           [(st["code"], json.dumps(st), now) for st in states])
+        for code in drop_tables:
+            db.execute("DELETE FROM cash_tables WHERE code = ?", (code,))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return after
+
+
+def wallet_moves(pid=None, limit=100):
+    """Журнал (для хозяина): последние движения, всех или одного игрока."""
+    q = """SELECT m.id, m.pid, p.name, m.t, m.delta, m.reason, m.ref, m.balance_after
+           FROM chip_moves m LEFT JOIN profiles p ON p.id = m.pid"""
+    args = ()
+    if pid is not None:
+        q += " WHERE m.pid = ?"
+        args = (pid,)
+    rows = db.execute(q + " ORDER BY m.id DESC LIMIT ?", (*args, int(limit))).fetchall()
+    return [dict(r) for r in rows]
+
+
+def wallet_richest(limit=50):
+    """Вкладка Richest: у кого больше всего фишек на балансе."""
+    rows = db.execute("""SELECT p.id, p.name, p.avatar, w.balance FROM wallet w JOIN profiles p ON p.id = w.pid
+                         ORDER BY w.balance DESC, p.name_key LIMIT ?""", (int(limit),)).fetchall()
+    return [{"id": r["id"], "name": r["name"], "avatar": avatar_url(r["avatar"]), "balance": r["balance"]} for r in rows]
+
+
+def wallet_owner(action, who, pid=None, amount=0):
+    """Инструменты хозяина: grant (+N игроку), set (поставить ровно N), reset (всем — стартовая сумма).
+    Каждое действие — строки журнала с ref = кто из хозяев. Возвращает ошибку или None."""
+    now = time.time()
+    try:
+        amount = int(amount)
+    except (TypeError, ValueError, OverflowError):
+        return "Enter the amount as a number."
+    if not 0 <= amount <= 10**12:
+        return "Amount: 0 … 1,000,000,000,000."
+    try:
+        if action == "reset":
+            for (p,) in db.execute("SELECT id FROM profiles").fetchall():
+                _wallet_open(p, now)
+                bal = _wallet_row(p)["balance"]
+                if bal != WALLET["start"]:
+                    _move(p, WALLET["start"] - bal, "owner_reset", who, now)
+            db.execute("UPDATE wallet SET last_claim = 0")
+        else:
+            if pid is None or by_id(pid) is None:
+                return "No such player."
+            _wallet_open(pid, now)
+            if action == "grant":
+                if amount <= 0:
+                    return "Amount must be more than 0."
+                _move(pid, amount, "owner_grant", who, now)
+            elif action == "set":
+                bal = _wallet_row(pid)["balance"]
+                if amount != bal:
+                    _move(pid, amount - bal, "owner_set", who, now)
+            else:
+                return "Unknown action."
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return None
+
+
+def wallet_audit(at_tables=0):
+    """Проверка сходимости. journal: сумма журнала по каждому игроку = его баланс. issued: всё выданное
+    (start, claim, хозяин) = балансы + фишки игроков с баланса за столами (at_tables, считает server.py).
+    Ничего не чинит — только говорит, сходится ли."""
+    bad = db.execute("""SELECT w.pid, w.balance, COALESCE(SUM(m.delta), 0) AS j FROM wallet w
+                        LEFT JOIN chip_moves m ON m.pid = w.pid GROUP BY w.pid HAVING j != w.balance""").fetchall()
+    balances = db.execute("SELECT COALESCE(SUM(balance), 0) FROM wallet").fetchone()[0]
+    issued = db.execute("""SELECT COALESCE(SUM(delta), 0) FROM chip_moves
+                           WHERE reason IN ('start', 'claim', 'owner_grant', 'owner_set', 'owner_reset')""").fetchone()[0]
+    return {"journal_ok": not bad, "bad_pids": [r["pid"] for r in bad], "balances": balances,
+            "at_tables": at_tables, "issued": issued, "drift": balances + at_tables - issued}

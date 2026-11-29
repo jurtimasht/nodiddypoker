@@ -1,4 +1,8 @@
 {
+  "wallet": false,
+  "wallet_start": 1000000,
+  "wallet_claim": 500000,
+  "wallet_claim_hours": 1,
   "max_buyin": 1000000,
   "turn_seconds": 10,
   "buyins": [
