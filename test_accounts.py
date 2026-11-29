@@ -2191,8 +2191,9 @@ async def wallet_offload():
 
 
 def rescale_script():
-    """rescale_balances.py на копии базы: без --yes ничего не меняет; отказ, пока покер запущен или кто-то сидит в снимке;
-    с --yes — копия базы, балансы // 10, строки «rescale» в журнале, сходимость та же."""
+    """rescale_balances.py на копии базы: без --yes ничего не меняет; отказ, пока покер запущен; с --yes — копия базы,
+    сидящие с баланса встают (стек — на баланс, «restore»), сидящие бесплатно — без возврата, снимки пустые, потом
+    балансы // 10 со строками «rescale»; сходимость та же; второй запуск — отказ."""
     import shutil, socket, sqlite3, subprocess, sys
     P = server.profiles
     work = tempfile.mkdtemp(prefix="poker-rescale-")
@@ -2201,22 +2202,37 @@ def rescale_script():
     con = sqlite3.connect(os.path.join(work, "poker.db"))
     con.row_factory = sqlite3.Row
     con.execute("DELETE FROM cash_tables")
-    con.execute("INSERT INTO profiles (name, name_key, password, created) VALUES ('RsAnn', 'rsann', 'x', 0)")
-    pid = con.execute("SELECT id FROM profiles WHERE name_key = 'rsann'").fetchone()[0]
-    con.execute("INSERT OR REPLACE INTO wallet (pid, balance, last_claim) VALUES (?, 1234567, 0)", (pid,))
-    con.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, 0, 1234567, 'start', '', 1234567)", (pid,))
+    pids = {}
+    for n, bal in (("RsAnn", 1234567), ("RsBob", 500_000), ("RsCid", 70_000)):
+        con.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, 'x', 0)", (n, n.casefold()))
+        pid = con.execute("SELECT id FROM profiles WHERE name_key = ?", (n.casefold(),)).fetchone()[0]
+        pids[n] = pid
+        con.execute("INSERT OR REPLACE INTO wallet (pid, balance, last_claim) VALUES (?, ?, 0)", (pid, bal))
+        con.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, 0, ?, 'start', '', ?)", (pid, bal, bal))
+    # Bob сидит с баланса со стеком 25 000 (бай-ин 20 000 уже списан с баланса), Cid — бесплатно (без paid) с 9 000
+    con.execute("UPDATE wallet SET balance = balance - 20000 WHERE pid = ?", (pids["RsBob"],))
+    con.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, 0, -20000, 'buyin', '1', 480000)", (pids["RsBob"],))
+    con.execute("INSERT INTO cash_tables (code, state, saved) VALUES ('1', ?, 0)", (json.dumps({"code": "1", "players": [
+        {"seat": 0, "name": "RsBob", "pid": pids["RsBob"], "stack": 25_000, "paid": True},
+        {"seat": 1, "name": "RsCid", "pid": pids["RsCid"], "stack": 9_000, "paid": False}]}),))
     con.commit()
+    def books():
+        bad = con.execute("""SELECT w.pid FROM wallet w LEFT JOIN chip_moves m ON m.pid = w.pid GROUP BY w.pid
+                             HAVING COALESCE(SUM(m.delta), 0) != w.balance""").fetchall()
+        return not bad
+    assert books()
     before = {r["pid"]: r["balance"] for r in con.execute("SELECT pid, balance FROM wallet")}
     here = os.path.dirname(os.path.abspath(__file__))
     free = socket.socket()
     free.bind(("127.0.0.1", 0))
     port = free.getsockname()[1]
     free.close()
-    env = {**os.environ, "POKER_DATA": work, "POKER_PORT": str(port)}
+    env = {**os.environ, "POKER_DATA": work, "POKER_PORT": str(port), "POKER_IGNORE_SERVICE": "1"}
     run = lambda *a: subprocess.run([sys.executable, os.path.join(here, "rescale_balances.py"), *a], env=env, capture_output=True, text=True, cwd=here)
     r = run()
     assert r.returncode == 0 and "dry run" in r.stdout, r.stdout + r.stderr
     assert {x["pid"]: x["balance"] for x in con.execute("SELECT pid, balance FROM wallet")} == before, "без --yes ничего не меняется"
+    assert con.execute("SELECT COUNT(*) FROM cash_tables").fetchone()[0] == 1
     busy = socket.socket()                                  # «покер запущен» — кто-то слушает порт
     busy.bind(("127.0.0.1", port))
     busy.listen()
@@ -2225,26 +2241,24 @@ def rescale_script():
         assert r.returncode == 3 and "running" in r.stdout, r.stdout
     finally:
         busy.close()
-    con.execute("INSERT INTO cash_tables (code, state, saved) VALUES ('x', ?, 0)", (json.dumps({"code": "x", "players": [{"name": "A"}]}),))
-    con.commit()
-    r = run("--yes")
-    assert r.returncode == 4 and "seated" in r.stdout, r.stdout
-    con.execute("DELETE FROM cash_tables")
-    con.commit()
     r = run("--yes")
     assert r.returncode == 0 and "done" in r.stdout, r.stdout + r.stderr
     after = {x["pid"]: x["balance"] for x in con.execute("SELECT pid, balance FROM wallet")}
-    assert after == {k: v // 10 for k, v in before.items()} and after[pid] == 123456
-    moves = con.execute("SELECT delta, balance_after FROM chip_moves WHERE pid = ? AND reason = 'rescale'", (pid,)).fetchall()
-    assert [tuple(m) for m in moves] == [(123456 - 1234567, 123456)]
-    bad = con.execute("""SELECT w.pid FROM wallet w LEFT JOIN chip_moves m ON m.pid = w.pid GROUP BY w.pid
-                         HAVING COALESCE(SUM(m.delta), 0) != w.balance""").fetchall()
-    assert not bad, "журнал сходится с балансами"
+    want = dict(before)
+    want[pids["RsBob"]] += 25_000                           # стек вернулся на баланс, потом поделился
+    assert after == {k: v // 10 for k, v in want.items()}, (after, want)
+    assert after[pids["RsAnn"]] == 123456 and after[pids["RsBob"]] == 50_500 and after[pids["RsCid"]] == 7_000
+    assert con.execute("SELECT COUNT(*) FROM cash_tables").fetchone()[0] == 0, "снимки столов очищены"
+    reasons = [m["reason"] for m in con.execute("SELECT reason FROM chip_moves WHERE pid = ? ORDER BY id", (pids["RsBob"],))]
+    assert reasons[-2:] == ["restore", "rescale"], reasons
+    assert books(), "журнал сходится с балансами"
     assert any(f.startswith("poker.db.bak-rescale-") for f in os.listdir(work)), "копия базы сделана"
+    r = run("--yes")                                        # второй запуск — отказ, ничего не меняется
+    assert r.returncode == 7 and "already rescaled" in r.stdout, r.stdout
+    assert {x["pid"]: x["balance"] for x in con.execute("SELECT pid, balance FROM wallet")} == after
     con.close()
     shutil.rmtree(work, ignore_errors=True)
-    print("rescale_balances.py: пробный запуск, отказы (покер запущен, кто-то сидит), ÷10 с журналом и копией: OK")
-
+    print("rescale_balances.py: пробный запуск, отказ при запущенном покере, сидящие встают (с баланса — с возвратом), ÷10, повтор — отказ: OK")
 
 def main():
     asyncio.run(run())

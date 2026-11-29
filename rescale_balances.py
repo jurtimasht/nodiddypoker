@@ -8,12 +8,15 @@
     sudo -u poker env POKER_DATA=/opt/poker/data /opt/poker/.venv/bin/python rescale_balances.py --yes     # выполнить
 
 Что делает:
-  1. Отказывается, если покер запущен (кто-то слушает порт POKER_PORT, по умолчанию 5300).
-  2. Отказывается, если в снимке кэш-столов кто-то сидит (его фишки за столом — их делить отдельно было бы неверно).
+  1. Отказывается, если покер запущен (кто-то слушает порт POKER_PORT, по умолчанию 5300, или служба poker активна).
+  2. Отказывается, если балансы уже делились (в журнале есть строка «rescale») — второй запуск поделил бы ещё на N.
   3. Отказывается, если сходимость баланса уже нарушена (журнал ≠ балансам).
   4. Делает копию базы рядом: poker.db.bak-rescale-<время>.
-  5. Одной транзакцией: каждому балансу — balance // N и строка журнала chip_moves с причиной «rescale».
-  6. Проверяет сходимость после (журнал = балансам, «выдано» = балансы). Не сошлось — откат и ошибка.
+  5. Одной транзакцией:
+     а) «поднимает» всех из снимка кэш-столов: стек игрока, севшего с баланса (paid), — обратно на его баланс
+        (строка журнала «restore», ref = стол), севший бесплатно уходит без возврата; снимки столов очищаются;
+     б) потом каждому балансу — balance // N и строка журнала «rescale» (так возвращённое тоже делится).
+  6. Проверяет сходимость до и после (журнал = балансам, «выдано» = балансы). Не сошлось — откат и ошибка.
 """
 import argparse
 import json
@@ -29,6 +32,12 @@ def poker_running(port):
         with socket.create_connection(("127.0.0.1", port), timeout=1):
             return True
     except OSError:
+        pass
+    try:                                             # служба poker (на сервере) — запущена?
+        import subprocess
+        r = subprocess.run(["systemctl", "is-active", "--quiet", "poker"], timeout=5)
+        return r.returncode == 0 and os.environ.get("POKER_IGNORE_SERVICE") != "1"
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -46,21 +55,37 @@ def main(argv=None):
         return 3
     import profiles                              # открывает базу в POKER_DATA (после проверки порта)
     db = profiles.db
-    seated = [(r["code"], len(json.loads(r["state"]).get("players") or [])) for r in db.execute("SELECT code, state FROM cash_tables")]
-    seated = [(c, n) for c, n in seated if n]
-    if seated:
-        print(f"REFUSED: players are seated in the cash-table snapshot: {seated}. Let them leave first.")
-        return 4
-    before = profiles.wallet_audit(at_tables=0)
+    done = db.execute("SELECT MIN(t) FROM chip_moves WHERE reason = 'rescale'").fetchone()[0]
+    if done is not None:
+        print(f"REFUSED: balances were already rescaled at {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(done))}. Not again.")
+        return 7
+    # кто сидит в снимке кэш-столов: севшие с баланса получат стек обратно (до деления)
+    back, free, tables = [], 0, []
+    for r in db.execute("SELECT code, state FROM cash_tables"):
+        st = json.loads(r["state"])
+        tables.append(r["code"])
+        for ps in st.get("players") or []:
+            stack = max(0, int(ps.get("stack") or 0))
+            if ps.get("paid") and ps.get("pid") is not None and stack > 0 and profiles.by_id(ps["pid"]) is not None:
+                back.append((ps["pid"], stack, r["code"]))
+            elif ps.get("name"):
+                free += 1
+    at_tables = sum(x[1] for x in back)
+    before = profiles.wallet_audit(at_tables=at_tables)
     if not before["journal_ok"]:
         print(f"REFUSED: the journal already disagrees with balances for players {before['bad_pids']}.")
         return 5
     rows = db.execute("SELECT pid, balance FROM wallet ORDER BY pid").fetchall()
-    changes = [(r["pid"], r["balance"], r["balance"] // args.factor) for r in rows if r["balance"] // args.factor != r["balance"]]
-    print(f"players: {len(rows)}, to change: {len(changes)}, balances now: {before['balances']:,}, "
-          f"after: {sum(r['balance'] // args.factor for r in rows):,}")
-    for pid, old, new in changes[:20]:
-        print(f"  {pid}: {old:,} -> {new:,}")
+    returned = {}
+    for pid, stack, _code in back:
+        returned[pid] = returned.get(pid, 0) + stack
+    bal = {r["pid"]: r["balance"] + returned.get(r["pid"], 0) for r in rows}
+    for pid in returned:
+        bal.setdefault(pid, returned[pid])
+    print(f"seated with chips from the balance: {len(back)} (back to the balance: {at_tables:,}); seated for free: {free}")
+    print(f"players: {len(bal)}, balances now (with stacks back): {sum(bal.values()):,}, after: {sum(v // args.factor for v in bal.values()):,}")
+    for pid, v in list(bal.items())[:20]:
+        print(f"  {pid}: {v:,} -> {v // args.factor:,}")
     if not args.yes:
         print("dry run — nothing changed. Run again with --yes.")
         return 0
@@ -70,10 +95,22 @@ def main(argv=None):
     print(f"backup: {backup}")
     now = time.time()
     try:
-        for pid, old, new in changes:
-            db.execute("UPDATE wallet SET balance = ? WHERE pid = ? AND balance = ?", (new, pid, old))
+        for pid, stack, code in back:                # а) встали: стек — на баланс (как кэш-аут), снимки — пустые
+            profiles._move(pid, stack, "restore", code, now)
+        for code in tables:
+            db.execute("DELETE FROM cash_tables WHERE code = ?", (code,))
+        mid = profiles.wallet_audit(at_tables=0)
+        if not mid["journal_ok"] or mid["drift"] != before["drift"]:
+            raise RuntimeError(f"books do not add up after standing everyone up: {mid}")
+        changes = 0
+        for r in db.execute("SELECT pid, balance FROM wallet ORDER BY pid").fetchall():   # б) деление
+            old, new = r["balance"], r["balance"] // args.factor
+            if new == old:
+                continue
+            db.execute("UPDATE wallet SET balance = ? WHERE pid = ? AND balance = ?", (new, r["pid"], old))
             db.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, ?, ?, 'rescale', ?, ?)",
-                       (pid, now, new - old, f"/{args.factor}", new))
+                       (r["pid"], now, new - old, f"/{args.factor}", new))
+            changes += 1
         after = profiles.wallet_audit(at_tables=0)
         if not after["journal_ok"] or after["drift"] != before["drift"]:
             raise RuntimeError(f"books do not add up after rescale: {after}")
@@ -82,7 +119,7 @@ def main(argv=None):
         db.rollback()
         print(f"FAILED, nothing changed: {exc!r}")
         return 6
-    print(f"done: {len(changes)} balances divided by {args.factor}; journal ok, drift {after['drift']}")
+    print(f"done: {len(back)} stacks back to the balance, {changes} balances divided by {args.factor}; journal ok, drift {after['drift']}")
     return 0
 
 
