@@ -1612,6 +1612,263 @@ async def wallet_api():
     print("баланс Đ в лобби: выключатель, Collect один раз из пяти одновременных, сообщение вкладке: OK")
 
 
+def wallet_paid_at_tables():
+    """Сколько фишек игроков с баланса сейчас за кэш-столами (стек + вложенное в раздачу)."""
+    return sum(p.stack + p.total for t in server.TABLES.values() for p in t.players() if p.paid)
+
+
+def wallet_ok(where):
+    server.save_cash(force=True)
+    a = server.profiles.wallet_audit(at_tables=wallet_paid_at_tables())
+    assert a["journal_ok"] and a["drift"] == 0, (where, a)
+
+
+async def wallet_tables():
+    """Баланс Đ за столами: вход и докупка списываются, встал — вернулось; не хватает — не сесть; долив AoF — с баланса
+    (нечем — sit out); перезапуск посреди раздачи, старый снимок, стол убран из настроек — фишки не пропали и не задвоились."""
+    P = server.profiles
+    server.fails.clear()
+    server.MTT = None
+    for t in server.TABLES.values():
+        for p in t.players():
+            t.remove_player(p)
+        t.cashouts.clear()
+    server.save_cash(force=True)
+    C = server.TABLES["4"]                    # кэш, бай-ин из списка
+    A = server.TABLES["10"]                   # All-in or Fold 500/1000, стек 10 000
+    fair = (C.fair, A.fair)
+    C.fair = A.fair = False
+    server.WALLET_ON = True
+    base = P.wallet_audit()["drift"]          # прошлые проверки оставили «за столами» по журналу — считаем от этого
+    def ok(where):
+        server.save_cash(force=True)
+        a = P.wallet_audit(at_tables=wallet_paid_at_tables())
+        assert a["journal_ok"] and a["drift"] == base, (where, a, base)
+    try:
+        async with TestClient(TestServer(server.make_app())) as c:
+            async def account(n):
+                r = await c.post("/api/register", json={"name": n, "password": "secret12", "invite": "Royal Flush"})
+                return (await r.json())["token"]
+            async def until(ws, test, tries=40):
+                for _ in range(tries):
+                    m = await ws.receive_json(timeout=3)
+                    if test(m):
+                        return m
+                raise AssertionError("не дождались")
+            toks = {n: await account(n) for n in ("WtAnn", "WtBob", "WtCid")}
+            pid = {n: P.by_name(n)["id"] for n in toks}
+            buy = C.buyins[0]
+            socks = {}
+            for n in ("WtAnn", "WtBob"):
+                ws = await c.ws_connect(f"/ws?t={C.code}")
+                await ws.send_json({"type": "hello", "profile": toks[n]})
+                await ws.send_json({"type": "sit", "buyin": buy})
+                await until(ws, lambda m: m.get("type") == "token" and m["token"])
+                m = await until(ws, lambda m: m.get("type") == "wallet" and m["wallet"]["balance"] == 1_000_000 - buy)
+                socks[n] = ws
+            assert all(p.paid for p in C.players()) and len(C.players()) == 2
+            assert P.wallet_get(pid["WtAnn"])["balance"] == 1_000_000 - buy
+            assert P.wallet_moves(pid["WtAnn"])[0]["reason"] == "buyin" and P.wallet_moves(pid["WtAnn"])[0]["ref"] == C.code
+            snap = next(st for st, _ in P.cash_load() if st["code"] == C.code)
+            assert {ps["name"] for ps in snap["players"] if ps["paid"]} == {"WtAnn", "WtBob"}, "снимок записан вместе со списанием"
+            ok("сели")
+            # не хватает: сесть нельзя, баланс и стол не изменились
+            assert P.wallet_owner("set", "test", pid["WtCid"], buy - 1) is None
+            ws = await c.ws_connect(f"/ws?t={C.code}")
+            await ws.send_json({"type": "hello", "profile": toks["WtCid"]})
+            await ws.send_json({"type": "sit", "buyin": buy})
+            m = await until(ws, lambda m: m.get("type") == "error")
+            assert "Not enough balance" in m["text"] and len(C.players()) == 2
+            assert P.wallet_get(pid["WtCid"])["balance"] == buy - 1
+            await ws.close()
+            # сумма не из списка — отказ до баланса (как раньше)
+            # докупка: проиграл всё — докупка с баланса
+            bob = next(p for p in C.players() if p.name == "WtBob")
+            ann = next(p for p in C.players() if p.name == "WtAnn")
+            ann.stack += bob.stack
+            bob.stack = 0
+            await socks["WtBob"].send_json({"type": "rebuy", "amount": buy})
+            await until(socks["WtBob"], lambda m: m.get("type") == "wallet" and m["wallet"]["balance"] == 1_000_000 - 2 * buy)
+            assert bob.stack == buy and P.wallet_moves(pid["WtBob"])[0]["reason"] == "rebuy"
+            ok("докупка")
+            # встал — стек вернулся на баланс, вкладке — «back»
+            back = ann.stack
+            await socks["WtAnn"].send_json({"type": "leave"})
+            m = await until(socks["WtAnn"], lambda m: m.get("type") == "wallet" and m.get("back"))
+            assert m["back"] == back and m["wallet"]["balance"] == 1_000_000 - buy + back
+            assert P.wallet_moves(pid["WtAnn"])[0]["reason"] == "cashout"
+            ok("встал")
+            # долив AoF: с баланса; на балансе мало — sit out
+            for n in ("WtAnn", "WtCid"):
+                if n == "WtCid":
+                    P.wallet_owner("set", "test", pid[n], 25_000)
+                ws = await c.ws_connect(f"/ws?t={A.code}")
+                await ws.send_json({"type": "hello", "profile": toks[n]})
+                await ws.send_json({"type": "sit", "buyin": A.aof_stack})
+                await until(ws, lambda m: m.get("type") == "token" and m["token"])
+                socks["aof" + n] = ws
+            aa = next(p for p in A.players() if p.name == "WtAnn")
+            cc = next(p for p in A.players() if p.name == "WtCid")
+            assert P.wallet_get(pid["WtCid"])["balance"] == 15_000
+            aa.stack, cc.stack = 3_000, 17_000
+            A.auto_topup()
+            assert aa.stack == A.aof_stack and A.wallet_debits == [(pid["WtAnn"], -7_000, "topup", A.code)]
+            ok("долив")
+            assert P.wallet_moves(pid["WtAnn"])[0]["reason"] == "topup"
+            P.wallet_owner("set", "test", pid["WtAnn"], 6_999)
+            cc.stack += aa.stack - 3_000              # проиграла 7 000 соседу (фишки не берём из воздуха)
+            aa.stack = 3_000
+            A.auto_topup()
+            assert aa.stack == 3_000 and aa.away and not A.wallet_debits, "долить нечем — sit out, без долива"
+            ok("нечем долить")
+            # «перезапуск» посреди раздачи AoF: в базе — стек + вложенное; кошельки не тронуты; потом все встают
+            aa.away = False
+            P.wallet_owner("set", "test", pid["WtAnn"], 500_000)
+            assert A.start_hand() and A.running
+            ok("раздача идёт")
+            for ws in socks.values():
+                await ws.close()
+        for t in (C, A):
+            t.seats = [None] * len(t.seats)
+            t.running = False
+            t.ledger = {}
+            t.cashouts.clear()
+            t.wallet_debits.clear()
+        server._cash_restored = False
+        server.restore_cash()
+        assert {p.name for p in A.players()} == {"WtAnn", "WtCid"} and all(p.paid for p in A.players())
+        ok("после перезапуска")
+        for t in (C, A):
+            for p in t.players():
+                p.offline_since -= server.RESTORE_GRACE + 1
+            while t.players():
+                assert t.tick()
+        ok("не вернулись — встали, фишки на балансе")
+        assert not wallet_paid_at_tables()
+        # снимок старше 3 часов: никого не сажаем — фишки сразу на баланс
+        p, _ = C.add_player("old", "WtBob", buy, pid["WtBob"])
+        p.paid = True
+        server.save_cash(force=True, extra=[(pid["WtBob"], -buy, "buyin", C.code)])
+        bal = P.wallet_get(pid["WtBob"])["balance"]
+        P.db.execute("UPDATE cash_tables SET saved = 0 WHERE code = ?", (C.code,))
+        P.db.commit()
+        C.seats = [None] * len(C.seats)
+        C.ledger = {}
+        server._cash_restored = False
+        server.restore_cash()
+        assert not C.players()
+        ok("старый снимок")
+        assert P.wallet_get(pid["WtBob"])["balance"] == bal + buy and P.wallet_moves(pid["WtBob"])[0]["reason"] == "restore"
+        # стол убрали из настроек: его снимок — на баланс и удалён
+        P.wallet_commit([(pid["WtBob"], -buy, "buyin", "gone")], states=[{"code": "gone", "players": [
+            {"seat": 0, "name": "WtBob", "pid": pid["WtBob"], "stack": buy, "paid": True}, {"seat": 1, "name": "Free", "pid": None, "stack": 5, "paid": False}]}])
+        server._cash_restored = False
+        server.restore_cash()
+        assert P.wallet_get(pid["WtBob"])["balance"] == bal + buy and all(st["code"] != "gone" for st, _ in P.cash_load())
+        ok("стол убран")
+    finally:
+        server.WALLET_ON = False
+        C.fair, A.fair = fair
+    print("баланс Đ за столами: вход, докупка, кэшаут, долив AoF, перезапуск, старый снимок, убранный стол — сходится: OK")
+
+
+def wallet_fuzz(hands=2000):
+    """2 000 случайных раздач AoF и кэша с балансом: садятся, встают, докупаются, доливаются, «падает» сервер
+    (память стола теряется, всё берём из базы). Каждый раз: журнал = балансы, выдано = балансы + за столами."""
+    import random
+    P = server.profiles
+    rnd = random.Random(11)
+    server.WALLET_ON = True
+    C, A = server.TABLES["4"], server.TABLES["10"]
+    fair = (C.fair, A.fair)
+    C.fair = A.fair = False
+    base = P.wallet_audit()["drift"]
+    names = [f"Fz{i}" for i in range(6)]
+    for n in names:
+        if P.by_name(n) is None:
+            P.db.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, 'x', ?)", (n, n.casefold(), time.time()))
+    P.db.commit()
+    pids = {n: P.by_name(n)["id"] for n in names}
+    def check(where):
+        server.save_cash(force=True)
+        a = P.wallet_audit(at_tables=sum(p.stack + p.total for t in (C, A) for p in t.players() if p.paid))
+        assert a["journal_ok"] and a["drift"] == base, (where, a, base)
+    def sit(t, n):
+        if any(p.name == n for tt in (C, A) for p in tt.players()):
+            return
+        amount = t.buyins[0] if t.buyins else t.min_buyin
+        if server.wallet_available(pids[n]) < amount:
+            P.wallet_claim(pids[n], time.time() + rnd.randint(4000, 9000))
+            return
+        p, err = t.add_player("tok" + n, n, amount, pids[n])
+        if err:
+            return
+        p.paid = True
+        p.connections = p.table_conns = 1
+        server.save_cash(extra=[(pids[n], -amount, "buyin", t.code)])
+    played = 0
+    try:
+        while played < hands:
+            t = rnd.choice((C, A))
+            if not t.running:
+                for _ in range(rnd.randint(0, 2)):
+                    sit(t, rnd.choice(names))
+                for p in t.players():
+                    if rnd.random() < 0.04:
+                        t.leave(p)
+                    elif rnd.random() < 0.05:
+                        p.away = not p.away
+                    elif p.stack == 0 and t.buyins and not t.aof and rnd.random() < 0.5 and server.wallet_available(p.pid) >= t.buyins[0]:
+                        assert t.rebuy(p, t.buyins[0]) is None
+                        server.save_cash(extra=[(p.pid, -t.buyins[0], "rebuy", t.code)])
+                server.save_cash()
+                if not t.start_hand():
+                    for p in t.players():
+                        p.away = False
+                    server.save_cash()
+                    continue
+                played += 1
+            steps = 0
+            while t.running:
+                steps += 1
+                assert steps < 200
+                if t.runout or t.street_end_at is not None or t.next_street_at is not None:
+                    t.street_end_at = t.next_street_at = 0
+                    if t.runout:
+                        t.runout_at = 0
+                    t.tick()
+                    continue
+                p = t.seats[t.actor]
+                o = t.options(p)
+                a = rnd.choice(["fold", "allin", "allin"] + (["check"] if o["check"] else []) + (["call"] if not t.aof else []))
+                if t.act(p, a) is not None:
+                    t.act(p, "fold")
+                if rnd.random() < 0.01:          # «падение» сервера посреди раздачи (без сохранения): что в базе — то и правда
+                    for tt in (C, A):
+                        tt.seats = [None] * len(tt.seats)
+                        tt.running = False
+                        tt.ledger = {}
+                        tt.cashouts.clear()
+                        tt.wallet_debits.clear()
+                    server._cash_restored = False
+                    server.restore_cash()
+                    for tt in (C, A):
+                        for q in tt.players():
+                            q.connections = q.table_conns = 1
+                    break
+            if played % 100 == 0:
+                check(f"раздача {played}")
+        for t in (C, A):
+            for p in list(t.players()):
+                t.leave(p)
+        check("все встали")
+        assert not any(t.players() for t in (C, A))
+    finally:
+        server.WALLET_ON = False
+        C.fair, A.fair = fair
+    print(f"баланс Đ: {hands} случайных раздач с посадками, докупками, доливами и «падениями» — фишки сходятся: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -1639,6 +1896,8 @@ def main():
     asyncio.run(fair_shuffle())
     wallet_store()
     asyncio.run(wallet_api())
+    asyncio.run(wallet_tables())
+    wallet_fuzz()
     print("accounts ok")
 
 

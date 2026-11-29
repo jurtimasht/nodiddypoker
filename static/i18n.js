@@ -424,13 +424,21 @@
   const hand = (s) => s.split(" / ").map((x) => RU[x] || x).join(" / ");
   // баланс Đ (кошелёк): лобби — карточка, Collect, Richest
   Object.assign(RU, {
-    "Balance": "Баланс", "Collect ": "Забрать ", "Collected": "Забрано", "Next in ": "Ещё через ", "balance": "баланс",
+    "Balance": "Баланс", "Collect": "Забрать", "Collected": "Забрано", "Next in": "Ещё через", "balance": "баланс",
     "Leaderboard": "Рейтинг", "Diddy points": "Очки Diddy", "Richest": "Богачи",
     "Who has the most play chips on balance. Updates after every session.": "У кого больше всего фишек на балансе. Обновляется после каждой игры.",
     "The balance is off.": "Баланс выключен.",
     "Up to 4 tables at once (cash, AoF and tournament together). Tournaments are not paid from the balance.":
       "До 4 столов сразу (кэш, AoF и турнир вместе). Турниры — не с баланса.",
-    "· buy-in ": "· бай-ин ",
+    "· buy-in": "· бай-ин",
+    // стол: окно «Сесть» и докупка с баланса, тост
+    "From your balance": "С баланса", "Balance after": "Останется", "Your balance": "Твой баланс",
+    "When you leave, your stack goes back to the balance.": "Когда встанешь из-за стола, стек вернётся на баланс.",
+    "Not enough for this table — the smallest buy-in is": "Не хватает на этот стол — самый маленький бай-ин",
+    "Free": "Бесплатные", "— collect it in the lobby": "— забери в лобби", "Pick a smaller table →": "Стол поменьше →",
+    "Not enough balance": "Не хватает баланса", "Sit ·": "Сесть ·", "💰 Rebuy ·": "💰 Докупиться ·", "back to balance": "вернулось на баланс",
+    "Couldn't take the buy-in from your balance. Try again.": "Не получилось списать бай-ин с баланса. Попробуй ещё раз.",
+    "Couldn't take the rebuy from your balance. Try again.": "Не получилось списать докупку с баланса. Попробуй ещё раз.",
   });
   const POT = { "Pot": "Банк", "Main pot": "Основной банк" };
   const potName = (s) => POT[s] || s.replace(/^Side pot (\d+)$/, "Побочный банк $1");
@@ -741,7 +749,14 @@
     [/^Free ([\d,]+) play chips every hour$/, (m) => `Бесплатно ${m[1]} фишек каждый час`],
     [/^Next ([\d,]+) in (\d+:\d\d)$/, (m) => `Следующие ${m[1]} через ${m[2]}`],
     [/^Balance ([\d,]+)$/, (m) => `Баланс ${m[1]}`],
-    [/^(\d+) tables? · (\d+) playing · buy-in from your balance $/, (m) => `${m[1]} столов · играют ${m[2]} · бай-ин с баланса `],
+    [/^(\d+) tables? · (\d+) playing · buy-in from your balance$/, (m) => `${m[1]} столов · играют ${m[2]} · бай-ин с баланса`],
+    [/^in (\d+:\d\d)$/, (m) => `через ${m[1]}`],
+    [/^Balance$/, () => "Баланс"],
+    [/^Not enough balance: this buy-in is ([\d,]+)\.$/, (m) => `Не хватает баланса: бай-ин ${m[1]}.`],
+    [/^Not enough balance: this rebuy is ([\d,]+)\.$/, (m) => `Не хватает баланса: докупка ${m[1]}.`],
+    [/^(.+) can't top up: not enough balance\. Sitting out\.$/, (m) => `${m[1]}: не хватает баланса на долив — пропускает раздачи.`],
+    [/^Below ([\d,]+) at the start of a hand — topped back up to ([\d,]+) from your balance\. Win more — you keep it\.$/,
+      (m) => `Меньше ${m[1]} перед раздачей — стек снова ${m[2]} (с баланса). Выиграл больше — остаётся у тебя.`],
     [/^Below (\S+) before a hand — topped back up from your balance\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} перед раздачей — доливаем до ${m[1]} с баланса. Выиграл больше — твоё.`],
     [/^Too early: next free chips in (\d+:\d\d)\.$/, (m) => `Рано: следующие бесплатные фишки через ${m[1]}.`],
     [/^(.+) tops up (.+) to (.+)\.$/, (m) => `${m[1]}: докупка ${m[2]} до ${m[3]}.`],

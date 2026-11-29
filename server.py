@@ -82,6 +82,8 @@ for tc in TABLE_CFG:
     t.on_hand_end = lambda hand: hand_done(hand)   # (hand_done ниже) после каждой раздачи — в статистику за всё время и снимок стола
     t.on_hand_log = lambda table, hand: log_hand(table, hand)          # вся раздача — в базу (статистика игроков)
     t.on_show_log = lambda table, hand, seat: log_shown(table, hand, seat)
+    t.wallet_debits = []                   # баланс Đ: доливы AoF, ещё не записанные в базу (пишутся вместе со снимком)
+    t.pay_topup = (lambda tt: lambda p, amount: pay_topup(tt, p, amount))(t)   # (pay_topup ниже) долив AoF — с баланса
     TABLES[t.code] = t
 DEFAULT_TABLE = next(iter(TABLES))
 connections = set()
@@ -178,17 +180,67 @@ def hand_done(hand):
         log_error("cash save", exc)
 
 
-def save_cash(force=False):
+def wallet_pending():
+    """Баланс Đ: движения, которые столы накопили в памяти (встал — вернуть; долив AoF — списать)."""
+    moves = []
+    for t in TABLES.values():
+        while t.cashouts:
+            pid, amount, reason = t.cashouts.pop(0)
+            moves.append((pid, amount, reason, t.code))
+        moves.extend(t.wallet_debits)
+        t.wallet_debits.clear()
+    return moves
+
+
+def wallet_requeue(moves):
+    """Запись не удалась — движения возвращаются в очередь своего стола (запишутся со следующим снимком)."""
+    for pid, delta, reason, code in reversed(moves):
+        t = TABLES.get(code)
+        if t is None:
+            continue
+        if delta > 0:
+            t.cashouts.insert(0, (pid, delta, reason))
+        else:
+            t.wallet_debits.insert(0, (pid, delta, reason, code))
+
+
+def wallet_available(pid):
+    """Сколько можно потратить: баланс минус доливы, ещё не записанные в базу."""
+    w = profiles.wallet_get(pid)
+    pending = sum(-d for t in TABLES.values() for (q, d, _r, _c) in t.wallet_debits if q == pid)
+    return (w["balance"] if w else 0) - pending
+
+
+def pay_topup(t, p, amount):
+    """Долив AoF: игроку, севшему с баланса, — с баланса (не хватает — нет долива); севшему бесплатно — как раньше."""
+    if not p.paid or p.pid is None:
+        return True
+    if wallet_available(p.pid) < amount:
+        return False
+    t.wallet_debits.append((p.pid, -amount, "topup", t.code))
+    return True
+
+
+def save_cash(force=False, extra=()):
+    """Снимок кэш-столов. Вместе с ним, ОДНОЙ транзакцией, — движения баланса Đ (накопленные столами и extra:
+    вход или докупка прямо сейчас). Не записалось — в базе всё по-старому; extra не повторяем (ошибка — вызвавшему)."""
     now = time.time()
-    if not force and now - _cash_saved["at"] < CASH_SAVE_EVERY:
+    moves = wallet_pending()
+    if not moves and not extra and not force and now - _cash_saved["at"] < CASH_SAVE_EVERY:
         return False
     _cash_saved["at"] = now
     states = [t.cash_snapshot() for t in TABLES.values()]
     key = json.dumps(states, sort_keys=True)
-    if key == _cash_saved["key"]:
+    if not moves and not extra and key == _cash_saved["key"]:
         return False
-    profiles.cash_save(states)
+    try:
+        profiles.wallet_commit(list(extra) + moves, states)
+    except Exception:
+        wallet_requeue(moves)
+        raise
     _cash_saved["key"] = key
+    for pid, delta, reason, _code in list(extra) + moves:
+        wallet_notes.append((pid, {"back": delta} if reason in ("cashout", "restore") else {}))
     return True
 
 
@@ -202,8 +254,19 @@ def restore_cash():
     seated = 0
     for st, saved in profiles.cash_load():
         t = TABLES.get(st.get("code"))
-        if t is None or t.players():
-            continue                        # стол убрали из настроек (или он уже занят) — пропускаем
+        if t is None:
+            # Стол убрали из настроек. Фишки, купленные с баланса Đ, — обратно на баланс, снимок удаляем (одной записью).
+            back = [(ps["pid"], int(ps.get("stack") or 0), "restore", st.get("code")) for ps in st.get("players") or []
+                    if ps.get("paid") and ps.get("pid") is not None and int(ps.get("stack") or 0) > 0]
+            if back:
+                try:
+                    profiles.wallet_commit(back, drop_tables=[st.get("code")])
+                    print(f"cash table {st.get('code')!r} is gone: {len(back)} stacks back to balance", flush=True)
+                except Exception as exc:
+                    log_error(f"cash restore ({st.get('code')})", exc)
+            continue
+        if t.players():
+            continue                        # стол уже занят — пропускаем
         if now - (saved or 0) > RESTORE_MAX_AGE:
             st = {**st, "players": [{**ps, "leaving": True} for ps in st.get("players") or []]}   # вечер давно кончился
         try:
@@ -639,10 +702,25 @@ def _handle(conn, data):
         if slots(conn.profile["id"]) >= MAX_TABLES:
             return TOO_MANY_TABLES, None
         prof = profiles.by_id(conn.profile["id"])            # свежие данные (ник или фото могли поменяться)
+        paid = WALLET_ON                                     # баланс Đ включён: вход — с баланса
+        if paid:
+            amount, error = table.check_buyin(data.get("buyin"))
+            if error:
+                return error, None
+            if wallet_available(prof["id"]) < amount:
+                return f"Not enough balance: this buy-in is {amount:,}.", None
         token = secrets.token_urlsafe(16)
         player, error = table.add_player(token, prof["name"], data.get("buyin"), prof["id"], profiles.avatar_url(prof["avatar"]))
         if error:
             return error, None
+        if paid:
+            player.paid = True
+            try:                                             # списание + снимок стола с ним за столом — одной записью
+                save_cash(extra=[(prof["id"], -amount, "buyin", table.code)])
+            except Exception as exc:
+                table.undo_sit(player, amount)
+                log_error("wallet buy-in", exc)
+                return "Couldn't take the buy-in from your balance. Try again.", None
         hold(conn, player)
         return None, {"type": "token", "token": token}
 
@@ -663,6 +741,22 @@ def _handle(conn, data):
         return table.act(p, str(data.get("action")), data.get("amount", 0)), None
     if table.mtt and kind in ("rebuy", "rebuy_skip", "leave"):
         return "In a tournament you can't leave the table or rebuy here — use Sit out.", None
+    if kind == "rebuy" and p.paid:                 # сел с баланса Đ — и докупка с баланса
+        amount, error = table.check_buyin(data.get("amount"))
+        if error:
+            return error, None
+        if wallet_available(p.pid) < amount:
+            return f"Not enough balance: this rebuy is {amount:,}.", None
+        error = table.rebuy(p, amount)
+        if error:
+            return error, None
+        try:
+            save_cash(extra=[(p.pid, -amount, "rebuy", table.code)])
+        except Exception as exc:
+            table.undo_rebuy(p, amount)
+            log_error("wallet rebuy", exc)
+            return "Couldn't take the rebuy from your balance. Try again.", None
+        return None, None
     if kind == "rebuy":
         return table.rebuy(p, data.get("amount")), None
     if kind == "rebuy_skip":

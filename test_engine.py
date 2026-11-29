@@ -1354,19 +1354,26 @@ def check_aof_sb_shove_bb_covers():
 
 
 def check_aof_bb_check_short_sb():
-    t = aof_table(3, stacks=[10_000, 10_000, 300])          # у P2 меньше малого блайнда
+    """Долить нечем (на балансе мало): игрок с коротким стеком не играет короткими — отходит (sit out) с сообщением,
+    раздача идёт без него. Пополнил баланс и вернулся — долив и игра."""
+    t = aof_table(3, stacks=[10_000, 10_000, 300])
     short = t.seats[2]
-    t.pay_topup = lambda p, amount: p is not short          # доливать ему нечем (позже — пустой кошелёк)
-    t.dealer = 0                                            # дилер станет P1: SB = P2, BB = P0
+    pay = {"ok": False}
+    t.pay_topup = lambda p, amount: p is not short or pay["ok"]
     before = total_chips(t)
     assert t.start_hand()
-    sb, bb = t.blind_players
-    assert sb is short and sb.all_in and sb.bet == 300
-    assert t.act(t.seats[t.actor], "fold") is None          # дилер сбросил
-    assert t.actor is None and t.runout                     # ставка BB больше: ходить ему незачем — сразу докрутка
-    finish_runout(t)
+    assert short.away and not short.in_hand and short.stack == 300
+    assert any("can't top up" in str(line) for line in t.log)
+    while t.running:
+        if t.runout:
+            finish_runout(t)
+            continue
+        assert t.act(t.seats[t.actor], "fold") is None
     assert total_chips(t) == before and books_balance(t)
-    print("AoF: стек меньше блайнда (доливать нечем) — олл-ин на блайнде, BB не ходит: OK")
+    pay["ok"] = True
+    short.away = False
+    assert t.start_hand() and short.in_hand and short.stack + short.total == t.aof_stack
+    print("AoF: долить нечем — sit out без долива; баланс пополнен — долив и игра: OK")
 
 
 def check_aof_side_pots():
@@ -1484,6 +1491,24 @@ def fuzz_aof(hands=2000):
     print(f"AoF случайные раздачи: {hands} — взяли = за столом + унесли: OK")
 
 
+def snapshot_at_hand_end():
+    """Снимок кэш-стола, сделанный в конце раздачи (on_hand_end -> сохранение), не считает банк дважды:
+    банк уже в стеке победителя, вложенное в раздачу больше не прибавляется."""
+    t = aof_table(3)
+    seen = []
+    t.on_hand_end = lambda h: seen.append(sum(ps["stack"] for ps in t.cash_snapshot()["players"]))
+    total = sum(p.stack for p in t.players())
+    assert t.start_hand()
+    mid = sum(ps["stack"] for ps in t.cash_snapshot()["players"])
+    assert mid == total, "посреди раздачи: стек + вложенное"
+    while t.running:
+        p = t.seats[t.actor]
+        assert t.act(p, "fold") is None
+    assert seen == [total], (seen, total)
+    assert sum(ps["stack"] for ps in t.cash_snapshot()["players"]) == total
+    print("снимок стола в конце раздачи: банк не считается дважды: OK")
+
+
 if __name__ == "__main__":
     check_hands()
     check_heads_up()
@@ -1528,6 +1553,7 @@ if __name__ == "__main__":
     check_aof_timeout()
     engine.new_deck = REAL_DECK
     fuzz_aof()
+    snapshot_at_hand_end()
     fuzz()
     fuzz(500, game="plo4")
     fuzz(500, game="plo5", bomb_bb=5)

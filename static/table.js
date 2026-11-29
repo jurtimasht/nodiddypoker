@@ -22,6 +22,7 @@ function save(key, value) { try { value ? localStorage.setItem(key, value) : loc
 
 let ws = null;
 let state = null;
+let walletT = null, walletAt = 0;   // баланс Đ {balance, left, claim, period} (null — выключен); сервер присылает «wallet»
 let watching = false;           // нажал «Просто смотреть»
 let retry = 1000;
 let retryTimer = null;          // следующая попытка переподключения
@@ -83,6 +84,7 @@ function connect() {
     else if (msg.type === "history_list") { histItems = msg.items; renderHistList(); }
     else if (msg.type === "history_hand") { openReplay(msg.hand); if (fairOpenLast) { fairOpenLast = false; verifyReplay(); } }
     else if (msg.type === "error") { toast(msg.text); }
+    else if (msg.type === "wallet") { gotWallet(msg); }
     else if (msg.type === "too_many_tabs") { ws.onclose = null; stopped = true; $("offline").textContent = msg.text; $("offline").hidden = false; }   // не переподключаться
     else if (msg.type === "gone") { showGone(); }
     else if (msg.type === "my_tables") { myTables = msg.tables || []; myTablesAt = performance.now(); renderTurnChip(); }
@@ -901,6 +903,7 @@ function render() {
   if (!buyin.value) buyin.value = load("poker-buyin") || s.min_buyin;
   $("buyinhint").textContent = s.buyins ? `Blinds ${fmt(s.sb)}/${fmt(s.bb)}.` : `Minimum ${fmt(s.min_buyin)}. Blinds ${fmt(s.sb)}/${fmt(s.bb)}.`;
   if (!$("join").hidden) buyinChoices("buyinfield", "buyinlabel", "buyinpick", "buyin");
+  walletSit("buyinpick", "buyin", "balline", $("sit"), full);
 }
 
 function renderStatus(me) {
@@ -1183,6 +1186,7 @@ function renderBust(me, mySeat) {
     if (!state.buyins) setTimeout(() => $("bustamount").focus(), 0);
   }
   if (open) buyinChoices("bustfield", "bustlabel", "bustpick", "bustamount");
+  if (open) walletSit("bustpick", "bustamount", "bustline", $("bustgo"), false);
   bustWasOpen = open;
 }
 
@@ -1951,7 +1955,7 @@ function buyinChoices(field, label, pick, input) {
   box.replaceChildren(...list.map((v) => {
     const b = el("button", "choice" + (Number($(input).value) === v ? " on" : ""), fmt(v));
     b.type = "button";
-    b.onclick = () => { $(input).value = v; save("poker-buyin", v); buyinChoices(field, label, pick, input); };
+    b.onclick = () => { if (b.disabled) return; $(input).value = v; save("poker-buyin", v); buyinChoices(field, label, pick, input); render(); };
     return b;
   }));
 }
@@ -2388,3 +2392,79 @@ LOW.addEventListener("change", fit);
 fit();
 
 connect();
+
+
+// ---------- баланс Đ: окно «Сесть» и докупка — с баланса; встал — тост «вернулось на баланс» ----------
+function walletLeftT() { return walletT ? Math.max(0, Math.ceil(walletT.left - (performance.now() - walletAt) / 1000)) : 0; }
+function gotWallet(msg) {
+  walletT = msg.wallet || null;
+  walletAt = performance.now();
+  if (msg.back > 0 && walletT) balanceToast(msg.back, walletT.balance);
+  if (state) render();
+}
+// Суммы на кнопках — «Đ 10,000» и под ними «100 BB»; больше баланса — бледные, зачёркнутые, нажать нельзя.
+// Под ними: «С баланса … / Останется …» или красный блок «не хватает» с отсчётом до бесплатных фишек.
+function walletSit(pickId, inputId, lineId, btn, full) {
+  const pick = $(pickId);
+  let line = $(lineId);
+  const on = Boolean(walletT && state && !state.mtt && state.buyins && state.buyins.length);
+  if (!on) {
+    if (line) line.remove();
+    if (btn && btn.dataset.plain) { btn.textContent = btn.dataset.plain; delete btn.dataset.plain; }
+    return;
+  }
+  const bal = walletT.balance, list = state.buyins;
+  let chosen = Number($(inputId).value);
+  if (!list.includes(chosen) || chosen > bal) chosen = list.filter((v) => v <= bal).pop() || list[0];
+  $(inputId).value = chosen;
+  [...pick.children].forEach((b, i) => {
+    const v = list[i];
+    if (v == null) return;
+    b.replaceChildren(Dw.dAmt(v), el("small", "", `${v / state.bb} BB`));
+    const no = v > bal;
+    b.classList.toggle("on", v === chosen && !no);
+    b.disabled = no;
+    b.classList.toggle("no", no);
+  });
+  if (!line) { line = el("div", "balline"); line.id = lineId; pick.after(line); }
+  const low = list[0] > bal;
+  line.classList.toggle("low", low);
+  const row = (k, n) => { const r = el("div", "r"); r.append(el("span", "k", k), Dw.dAmt(n)); return r; };
+  if (!low) {
+    const parts = [row("From your balance", chosen), row("Balance after", bal - chosen)];
+    parts.push(el("p", "note", state.aof ? `Below ${fmt(state.aof_stack)} at the start of a hand — topped back up to ${fmt(state.aof_stack)} from your balance. Win more — you keep it.`
+      : "When you leave, your stack goes back to the balance."));
+    line.replaceChildren(...parts);
+  } else {
+    const warn = el("p", "warn");
+    warn.append("Not enough for this table — the smallest buy-in is ", Dw.dAmt(list[0]), ".");
+    const next = el("div", "nextc");
+    const left = walletLeftT();
+    if (left > 0) next.append("⏱ ", "Free ", Dw.dAmt(walletT.claim), ` in ${Dw.mmss(Math.min(left, 5999))}`);
+    else next.append("✓ ", "Free ", Dw.dAmt(walletT.claim), " — collect it in the lobby");
+    const lower = el("a", "lower", "Pick a smaller table →");
+    lower.href = "./#cash";
+    line.replaceChildren(row("Your balance", bal), warn, next, lower);
+    if (left > 0) { clearTimeout(walletSit.t); walletSit.t = setTimeout(render, 1000); }   // отсчёт
+  }
+  if (!btn) return;
+  if (!btn.dataset.plain) btn.dataset.plain = btn.textContent;
+  btn.disabled = low || Boolean(full);
+  if (low) btn.textContent = "Not enough balance";
+  else { btn.replaceChildren(btn.id === "sit" ? "Sit · " : "💰 Rebuy · ", Dw.dAmt(chosen)); }
+}
+// Встал из-за стола: тост сверху по центру на 4 с — «+Đ 23,400 back to balance», ниже «Balance Đ 1,023,400»
+let balToastTimer;
+function balanceToast(back, balance) {
+  let t = $("baltoast");
+  if (!t) { t = el("div", "baltoast"); t.id = "baltoast"; t.setAttribute("role", "status"); document.body.append(t); }
+  const tx = el("div", "tx");
+  const l1 = el("b"), l2 = el("span");
+  l1.append(Dw.dAmt(back, { plus: true }), " back to balance");
+  l2.append("Balance ", Dw.dAmt(balance));
+  tx.append(l1, l2);
+  t.replaceChildren(Dw.coinEl(36), tx);
+  t.classList.add("show");
+  clearTimeout(balToastTimer);
+  balToastTimer = setTimeout(() => t.classList.remove("show"), 4000);
+}

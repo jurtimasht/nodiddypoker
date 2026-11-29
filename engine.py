@@ -274,6 +274,7 @@ class Player:
         self.rebuy_until = None     # до какого времени стол ждёт его докупку
         self.broke_since = None     # кэш: с какого времени сидит с 0 фишек (через BROKE_AFTER встаёт)
         self.bot = False            # бот (только в пробных турнирах): ходит за него директор турнира
+        self.paid = False           # сел на фишки с баланса Đ: всё, с чем встанет, вернётся на баланс (server.py)
         self.reset_hand()
 
     def reset_hand(self):
@@ -375,6 +376,8 @@ class Table:
         self.on_show_log = None     # (стол, раздача, место) — показал карты кнопкой уже после раздачи
         self.last_act_event = None
         self.rebuy_sig = ()           # кто сейчас докупается (чтобы заметить начало и конец отсчёта)
+        self.settled = False          # раздача доиграна, банк раздан (finish_hand) — см. cash_snapshot
+        self.cashouts = []            # баланс Đ: (pid, сколько, причина) — встал с фишками с баланса; server.py вернёт их на баланс
         self.gone_pids = set()        # профили, которые только что встали (их лобби тоже надо обновить: «My tables»)
         # Честная перемешка (fair.py). Включает server.py у кэш-столов; без неё — обычная new_deck()
         self.fair = False
@@ -445,6 +448,9 @@ class Table:
                 continue
             amount = self.aof_stack - p.stack
             if not self.pay_topup(p, amount):
+                # долить нечем (на балансе мало): отходит (sit out), пока не пополнит баланс; с 0 фишек — встанет сам
+                p.away = True
+                self.say(f"{p.name} can't top up: not enough balance. Sitting out.")
                 continue
             done[p.seat] = amount
             p.stack += amount
@@ -500,8 +506,8 @@ class Table:
         """Кто где сидит и с чем + итоги вечера. Идущая раздача не сохраняется: каждому — его стек плюс то,
         что он в неё уже вложил (после перезапуска раздача отменяется, фишки возвращаются)."""
         players = [{"seat": p.seat, "name": p.name, "pid": p.pid, "avatar": p.avatar,
-                    "stack": p.stack + (p.total if self.running else 0), "bought": p.bought,
-                    "away": p.away, "leaving": p.leaving} for p in self.players()]
+                    "stack": p.stack + (p.total if self.running and not self.settled else 0), "bought": p.bought,
+                    "away": p.away, "leaving": p.leaving, "paid": p.paid} for p in self.players()]
         return {"code": self.code, "dealer": self.dealer, "hand_no": self.hand_no,
                 "ledger": {k: dict(v) for k, v in self.ledger.items()}, "players": players}
 
@@ -519,10 +525,13 @@ class Table:
                 seat = next((i for i, s in enumerate(self.seats) if s is None), None)
             if ps.get("leaving") or seat is None:
                 self.book(ps["name"])["out"] += stack
+                if ps.get("paid") and ps.get("pid") is not None and stack > 0:
+                    self.cashouts.append((ps["pid"], stack, "restore"))    # сесть некуда — фишки на баланс
                 continue
             p = Player(secrets.token_urlsafe(16), ps["name"], seat, stack, ps.get("pid"), ps.get("avatar") or "")
             p.bought = int(ps.get("bought") or stack)
             p.away = bool(ps.get("away"))
+            p.paid = bool(ps.get("paid"))
             p.offline_since = now           # пока не подключился — «не на сайте»; встанет через grace
             p.offline_grace = grace
             self.seats[seat] = p
@@ -579,6 +588,17 @@ class Table:
         self.say(f"{name} sits down with {chips(buyin)}.")
         return p, None
 
+    def undo_sit(self, p, buyin):
+        """Баланс Đ: списать вход не удалось (ошибка базы) — посадки не было: место свободно, итоги как до неё."""
+        if self.seats[p.seat] is p:
+            self.seats[p.seat] = None
+        self.book(p.name)["bought"] -= buyin
+
+    def undo_rebuy(self, p, amount):
+        p.stack -= amount
+        p.bought -= amount
+        self.book(p.name)["bought"] -= amount
+
     # ----- турнир: перенос игрока между столами (тот же объект Player: фишки, ключ, вкладки сохраняются) -----
     def take_out(self, p):
         """Убрать игрока с этого стола без итогов вечера. Только между раздачами."""
@@ -599,6 +619,8 @@ class Table:
         if p.pid is not None:
             self.gone_pids.add(p.pid)               # сервер разошлёт ему новую сводку «мои столы»
         self.book(p.name)["out"] += p.stack       # унёс с собой — для итогов вечера
+        if p.paid and p.pid is not None and p.stack > 0 and not self.mtt:
+            self.cashouts.append((p.pid, p.stack, "cashout"))   # баланс Đ: стек — обратно на баланс
         self.say(f"{p.name} leaves the table ({chips(p.stack)}).")
 
     def leave(self, p):
@@ -772,6 +794,7 @@ class Table:
         self.current_bet = self.bb
         self.min_raise = self.bb
         self.running = True
+        self.settled = False
         self.runout = False
         self.street_end_at = None
         self.equity = None
@@ -1217,6 +1240,7 @@ class Table:
         self.finish_hand()
 
     def finish_hand(self):
+        self.settled = True         # банк уже в стеках победителей: снимок больше не прибавляет вложенное (иначе банк дважды)
         if self.result is not None:
             # Итог каждого за раздачу: забрал минус вложил (с анте). Золото и «+сумма» на экране — только у тех,
             # кто в плюсе: забрал побочный банк, но вложил больше — фишки к нему едут, а победой это не считается
