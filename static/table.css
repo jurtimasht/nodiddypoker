@@ -2513,3 +2513,4 @@ body.portrait .off-note button { min-height: 44px; }
 .card.rabcard:hover { animation-play-state: paused; }
 .card.rabcard:disabled { animation: none; }
 @media (prefers-reduced-motion: reduce) { .card.rabcard { animation: none; } }
+.actbadge.r { left: auto; right: 8px; }   /* левое боковое место: значок хода — справа, внутри стола */
