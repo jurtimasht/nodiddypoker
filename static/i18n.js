@@ -431,6 +431,17 @@
     "Up to 4 tables at once (cash, AoF and tournament together). Tournaments are not paid from the balance.":
       "До 4 столов сразу (кэш, AoF и турнир вместе). Турниры — не с баланса.",
     "· buy-in": "· бай-ин",
+    // лобби 2026-11-29: меню профиля, страницы Cash, строка стола, окно «Take a seat» в лобби
+    "Edit profile →": "Профиль →", "High stakes: Hold'em and Omaha.": "Крупные ставки: Hold'em и Omaha.", "Elsewhere": "В других местах",
+    "nobody": "никого", "Game": "Игра", "Sit": "Сесть", "No tables here yet.": "Здесь пока нет столов.",
+    "Buy-in — when you press Sit. Up to 4 tables at once (cash, AoF and tournament together).":
+      "Бай-ин выбираешь, когда жмёшь «Сесть». До 4 столов сразу (кэш, AoF и турнир вместе).",
+    "buy-in — when you press Sit": "бай-ин — когда жмёшь «Сесть»",
+    "(cash, AoF and tournament together). Tables with players are on top.": "(кэш, AoF и турнир вместе). Столы с игроками — сверху.",
+    "Everyone sits with": "У всех одинаково", "Don't ask again for AoF": "Больше не спрашивать для AoF",
+    "👁 Just watch the table": "👁 Просто посмотреть стол", "Pick a smaller table →": "Выбрать стол поменьше →",
+    "No connection to the server. Try again in a moment.": "Нет связи с сервером. Попробуй через секунду.",
+    "The server didn't answer. Try again.": "Сервер не ответил. Попробуй ещё раз.",
     // стол: окно «Сесть» и докупка с баланса, тост
     "From your balance": "С баланса", "Balance after": "Останется", "Your balance": "Твой баланс",
     "When you leave, your stack goes back to the balance.": "Когда встанешь из-за стола, стек вернётся на баланс.",
@@ -459,6 +470,14 @@
     return `${n} ${k > 10 && k < 20 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many}`;
   };
   const PATTERNS = [
+    // лобби 2026-11-29
+    [/^(#\d+|—) leaderboard$/, (m) => `${m[1]} в рейтинге`],
+    [/^([\d,]+) hands$/, (m) => ruN(m[1], "раздача", "раздачи", "раздач")],
+    [/^(.+) · (\d+) tables? · (\d+) playing$/, (m) => `${T(m[1])} · ${ruN(m[2], "стол", "стола", "столов")} · играют ${m[3]}`],
+    [/^(.+) tables$/, (m) => (/^(Hold'em|Omaha|Bomb Pot|VIP)$/.test(m[1]) ? `Столы ${m[1]}` : null)],
+    [/^At (.+) tables$/, (m) => `За столами ${m[1]}`],
+    [/^empty · (\d+) seats$/, (m) => `пусто · мест ${m[1]}`],
+    [/^(\S+) BB · auto rebuy$/, (m) => `${m[1]} BB · автодокупка`],
     [/^Players (\d+)$/, (m) => `Игроки ${m[1]}`],
     [/^(\d+) online$/, (m) => `${m[1]} онлайн`],
     [/^Running · level (\d+)$/, (m) => `Идёт · уровень ${m[1]}`],
@@ -633,6 +652,7 @@
     [/^(.+) is waiting — needs 1 more$/, (m) => `${m[1]} ждёт — нужен ещё 1`],
     [/^(\d+) playing$/, (m) => `${m[1]} играют`],
     [/^(.+) tables$/, (m) => `${m[1]} — столы`],
+    [/^playing · (\d+) tables$/, (m) => `играет · ${ruN(m[1], "стол", "стола", "столов")}`],   // «Кто где»: у себя
     [/^playing · (.+)$/, (m) => `играет · ${T(m[1])}`],
     [/^sitting out · (.+)$/, (m) => `отошёл · ${T(m[1])}`],
     [/^watching · (.+)$/, (m) => `смотрит · ${m[1]}`],

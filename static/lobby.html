@@ -26,8 +26,15 @@
     <span class="where" id="where">Lobby</span>
     <nav class="nav" id="nav" aria-label="Sections" hidden>
       <a href="#home" data-view="home"><span class="emo" aria-hidden="true">🏠</span>Home</a>
-      <a href="#cash" data-view="cash"><span class="emo" aria-hidden="true">💵</span>Cash <span class="n" id="navcount" title="players at tables" hidden></span></a>
       <a href="#mtt" data-view="mtt"><span class="emo" aria-hidden="true">🏆</span>MTT</a>
+      <a href="#cash" data-view="cash"><span class="emo" aria-hidden="true">💵</span>Cash <span class="n" id="navcount" title="players at tables" hidden></span></a>
+      <!-- Cash — 4 страницы (компьютер: подпункты; телефон: вкладки на странице) -->
+      <div class="navsub" id="navsub">
+        <a class="sub sub-holdem" href="#cash/holdem" data-sub="holdem"><span class="semo" aria-hidden="true">♠</span><span class="stt">Hold'em</span><span class="sn" hidden></span></a>
+        <a class="sub sub-omaha" href="#cash/omaha" data-sub="omaha"><span class="semo" aria-hidden="true">♦</span><span class="stt">Omaha</span><span class="sn" hidden></span></a>
+        <a class="sub sub-bomb" href="#cash/bomb" data-sub="bomb"><span class="semo" aria-hidden="true">💣</span><span class="stt">Bomb Pot</span><span class="sn" hidden></span></a>
+        <a class="sub sub-vip" href="#cash/vip" data-sub="vip"><span class="semo" aria-hidden="true">👑</span><span class="stt">VIP</span><span class="sn" hidden></span></a>
+      </div>
       <a href="#aof" data-view="aof" class="nav-aof"><span class="emo" aria-hidden="true">🔥</span>AoF <span class="n aofn" id="aofcount" title="players at All-in or Fold tables" hidden></span></a>
     </nav>
     <span class="spacer"></span>
@@ -37,6 +44,7 @@
         <span id="mechipava"></span><span class="nm" id="mechipname"></span><span class="caret">▼</span>
       </button>
       <div class="menu" id="menu" role="menu" hidden>
+        <button type="button" role="menuitem" class="mm-head" id="mmhead"></button>
         <button type="button" role="menuitem" data-act="photo">📷 Change photo</button>
         <button type="button" role="menuitem" data-act="delphoto" id="menudelphoto">🗑 Remove photo</button>
         <button type="button" role="menuitem" data-act="rename">✎ Change nickname</button>
@@ -100,12 +108,6 @@
     <div class="rd-greet">
       <h1><span id="greetword">Good evening</span>, <span id="greetname" data-notr></span></h1>
       <span class="rd-sub" id="greetonline"></span>
-      <div class="rd-chips">
-        <span class="rd-chip"><b id="statrank">—</b> leaderboard</span>
-        <span class="rd-chip diddy"><b id="statdiddy">0.0</b> Diddy points</span>
-        <span class="rd-chip"><b id="stathands">0</b> hands</span>
-      </div>
-      <button type="button" class="more" id="editprofile">Edit profile</button>
     </div>
 
     <!-- колонка 1: «Сейчас» (турнир + мои столы) и турниры -->
@@ -178,10 +180,10 @@
     </section>
 
     <section class="card a-list">
-      <div class="list-head"><h2 id="listtitle">Tables</h2><span class="muted small">you pick the buy-in when you sit</span></div>
+      <div class="list-head"><h2 id="listtitle">Tables</h2><span class="muted small">buy-in — when you press Sit</span></div>
       <a class="go m-only m-quick quickseat" href="#">Quick seat</a>
       <div class="tables" id="tables"></div>
-      <p class="rules"><b>Up to 4 tables at once</b> (cash and tournament together). Tables with players are always on top.</p>
+      <p class="rules"><b>Up to 4 tables at once</b> (cash, AoF and tournament together). Tables with players are on top.</p>
     </section>
 
     <aside class="a-side">
@@ -203,7 +205,7 @@
     <!-- Компьютер: таблица столов AoF; телефон — карточки ниже -->
     <section class="card rd-cash" id="rd-aof"></section>
     <section class="card a-list aof-list">
-      <div class="list-head"><h2><span class="aofb big">AoF</span> All-in or Fold</h2></div>
+      <div class="list-head"><h2 class="cp-h" id="aofphead">All-in or Fold</h2></div>
       <p class="muted small aof-sub" id="aofsubp"></p>
       <a class="go m-only m-quick quickseat aofquick" href="#">Quick seat</a>
       <div class="tables" id="aoftables"></div>

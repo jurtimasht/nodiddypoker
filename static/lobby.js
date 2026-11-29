@@ -81,72 +81,31 @@ const isHU = (t) => t.seats === 2;
 const cashTables = () => data.tables.filter((t) => !t.aof);
 const aofTables = () => data.tables.filter((t) => t.aof)
   .sort((a, b) => (b.seated.length > 0) - (a.seated.length > 0) || b.seated.length - a.seated.length);
-// Ставки в Cash: «All stakes», каждая ставка обычных столов (50/100, 100/200, …) и «👑 VIP»
-function stakeList() {
-  const sbs = [...new Set(cashTables().filter((t) => !t.vip).map((t) => t.sb))].sort((a, b) => a - b);
-  return [["all", "All stakes"], ...sbs.map((sb) => [String(sb), `${fmt(sb)}/${fmt(sb * 2)}`]),
-          ...(cashTables().some((t) => t.vip) ? [["vip", "VIP"]] : [])];
-}
-const stakePass = (t, st) => st === "all" || (st === "vip" ? Boolean(t.vip) : !t.vip && String(t.sb) === st);
-function selectedStake() {
-  const st = load("poker-stake") || "all";
-  return stakeList().some(([id]) => id === st) ? st : "all";
-}
-// кнопки ставок (компьютер — в таблице Cash, телефон — над списком столов)
-function stakeChips(onPick) {
-  const st = selectedStake();
-  const box = el("div", "rd-filter stakes");
-  box.setAttribute("role", "tablist");
-  for (const [id, title] of stakeList()) {
-    const n = cashTables().filter((t) => stakePass(t, id)).reduce((s, t) => s + t.seated.length, 0);
-    const b = el("button", "rd-f" + (id === st ? " on" : "") + (id === "vip" ? " vipf" : ""));
-    b.type = "button";
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", id === st ? "true" : "false");
-    if (id === "vip") b.append(el("span", "crown", "👑"), " ");
-    b.append(title);
-    if (n) b.append(el("span", "n", String(n)));
-    b.onclick = () => { save("poker-stake", id); onPick(); };
-    box.append(b);
-  }
-  return box;
-}
-// бай-ин в BB: «100–200 BB»
-const buyBB = (t) => t.buyins ? `${t.buyins[0] / t.bb}–${t.buyins[t.buyins.length - 1] / t.bb} BB` : `from ${t.min_buyin / t.bb} BB`;
+// Cash — 4 страницы (решение Саши 2026-11-29): Hold'em, Omaha, Bomb Pot (heads-up — на странице своей игры) и VIP
+// (VIP Hold'em и Omaha — только там). Адрес #cash/<id>; пункт Cash ведёт на последнюю открытую страницу.
+const CPAGES = [
+  { id: "holdem", icon: "nlh", title: "Hold'em", desc: "No-limit, 2 cards. The classic." },
+  { id: "omaha", icon: "omaha", title: "Omaha", desc: "Pot-limit, 4 cards, use exactly 2." },
+  { id: "bomb", icon: "bomb", title: "Bomb Pot", desc: "Everyone puts 5 BB, straight to the flop, two boards." },
+  { id: "vip", icon: "", title: "VIP", desc: "High stakes: Hold'em and Omaha." },
+];
 const freeSeats = (t) => t.seats - t.seated.length;
-
-// Название стола: «Hold'em #1» → «Hold'em» + серое «#1»; heads-up → красная метка
-function tableName(t) {
-  const box = el("div", "tname");
-  let name = t.name, num = "";
-  const m = /^(.*?)\s*(#\d+)$/.exec(name);
-  if (m) { name = m[1]; num = m[2]; }
-  if (isHU(t)) name = name.replace(/\s*heads[- ]?up\s*/i, " ").trim();
-  box.append(name);
-  if (num) box.append(el("span", "num", num));
-  if (isHU(t)) box.append(el("span", "hu", "Heads-up"));
-  if (t.vip) box.append(el("span", "vipb", "👑 VIP"));
-  if (t.aof) box.append(el("span", "aofb", "AoF"));
-  return box;
+const pageOf = (t) => (t.vip ? "vip" : kindOf(t));
+const pageTables = (id) => cashTables().filter((t) => pageOf(t) === id);
+const pagePlayers = (id) => pageTables(id).reduce((n, t) => n + t.seated.length, 0);
+function currentCashPage() {
+  const sub = location.hash.replace("#", "").split("/")[1];
+  if (CPAGES.some((p) => p.id === sub)) { if (load("poker-cashpage") !== sub) save("poker-cashpage", sub); return sub; }
+  const saved = load("poker-cashpage");
+  return CPAGES.some((p) => p.id === saved) ? saved : "holdem";
 }
 
-// Что происходит за столом, словами
-function tableState(t) {
-  const n = t.seated.length;
-  if (n === 0) return el("span", "state empty", isHU(t) ? "Empty — 1 vs 1" : "Empty — needs 2 players to start");
-  if (n === 1) return el("span", "state wait", isHU(t) ? `${t.seated[0].name} is waiting for an opponent` : `${t.seated[0].name} is waiting — needs 1 more`);
-  if (n >= t.seats) return el("span", "state live-hand", "Full · playing");
-  return el("span", "state live-hand", "Playing now");
-}
-
-// Самый людный обычный стол со свободным местом (не heads-up): сначала выбранной игры, иначе любой
-function quickTable(kind, aof = false, stake = "all") {
-  const afford = (t) => !wal || wal.balance >= (t.buyins ? t.buyins[0] : t.min_buyin);   // баланс Đ: только по карману
-  const pick = (list) => list.filter((t) => !isHU(t) && freeSeats(t) > 0 && !seatedAt(t.id) && afford(t))
+// Quick seat: самый людный стол со свободным местом из списка (не heads-up, я там не сижу, бай-ин по карману)
+const buyinOf = (t) => (t.aof ? t.min_buyin : t.buyins ? t.buyins[0] : t.min_buyin);
+function quickTable(pool) {
+  const afford = (t) => !wal || wal.balance >= buyinOf(t);
+  return pool.filter((t) => !isHU(t) && freeSeats(t) > 0 && !seatedAt(t.id) && afford(t))
     .sort((a, b) => b.seated.length - a.seated.length)[0];
-  if (aof) return pick(aofTables());
-  const pool = cashTables().filter((t) => stakePass(t, stake));
-  return (kind && pick(pool.filter((t) => kindOf(t) === kind))) || pick(pool) || pick(cashTables());
 }
 
 const tableLink = (t) => `table?t=${encodeURIComponent(t.id)}`;
@@ -229,6 +188,18 @@ function render() {
   const atTables = cashTables().reduce((s, t) => s + t.seated.length, 0);   // у Cash — без AoF
   $("navcount").hidden = !atTables;
   $("navcount").textContent = atTables;
+  // подпункты Cash в меню: число игроков на каждой странице; «Cash» ведёт на последнюю открытую страницу
+  const page = view === "cash" ? currentCashPage() : null;
+  document.querySelectorAll("#navsub a").forEach((a) => {
+    const id = a.dataset.sub, n = pagePlayers(id);
+    a.classList.toggle("on", id === page);
+    if (id === page) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    a.querySelector(".sn").textContent = n || "";
+    a.querySelector(".sn").hidden = !n;
+    a.hidden = !pageTables(id).length;
+  });
+  $("navsub").classList.toggle("open", view === "cash");
+  document.querySelector('#nav a[data-view="cash"]').href = "#cash/" + currentCashPage();
   const atAof = aofTables().reduce((s, t) => s + t.seated.length, 0);
   $("aofcount").hidden = !atAof;
   $("aofcount").textContent = atAof;
@@ -268,11 +239,17 @@ function renderMe(me) {
   $("greetword").textContent = h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   $("greetname").textContent = me.name;
   $("greetonline").textContent = `${Math.max(1, (data.online || []).length)} online`;
+  // меню профиля: сверху карточка «я» — место в рейтинге, Diddy points, раздачи и «Edit profile →» (Саша 2026-11-29)
   const i = data.leaders.findIndex((r) => r.id === me.id);
   const r = data.leaders[i];
-  $("statrank").textContent = r && r.diddy > 0 ? `#${i + 1}` : "—";      // ещё никого не переехал — места нет
-  $("statdiddy").textContent = factor(r ? r.diddy : 0);
-  $("stathands").textContent = r ? fmt(r.hands) : "0";
+  const nm = el("b", "", me.name);
+  nm.dataset.notr = "";
+  const stats = el("span", "mm-stats");
+  stats.append(el("span", "", `${r && r.diddy > 0 ? `#${i + 1}` : "—"} leaderboard`), el("span", "dd", `${factor(r ? r.diddy : 0)} Diddy`),
+               el("span", "", `${r ? fmt(r.hands) : "0"} hands`));
+  const txt = el("span", "mm-txt");
+  txt.append(nm, stats);
+  $("mmhead").replaceChildren(avatar(me.name, me.avatar, 40), txt, el("span", "mm-edit", "Edit profile →"));
 }
 const factor = (v) => v.toFixed(1);                // Diddy points (бывший Diddy factor): всегда один знак после точки
 
@@ -426,157 +403,128 @@ setInterval(() => {                                      // секунды «You
 // Quick seat: куда посадит
 function renderQuick() {
   const view = currentView();
-  const kind = view === "cash" ? selectedKind() : null;
-  const t = quickTable(kind, false, view === "cash" ? selectedStake() : "all");
-  const ta = quickTable(null, true);
-  document.querySelectorAll(".aofquick").forEach((a) => {        // страница AoF — только за стол AoF
-    a.hidden = tablesFull() || !ta;
-    if (ta) a.href = tableLink(ta);
-  });
-  document.querySelectorAll(".quickseat:not(.aofquick)").forEach((a) => {
-    a.hidden = tablesFull() || !t;
-    if (t) a.href = tableLink(t);
-  });
-  document.querySelectorAll(".quicktext").forEach((p) => {
-    p.replaceChildren();
-    if (!t) { p.textContent = "All tables are full."; return; }
-    const n = t.seated.length;
-    if (n) p.append("Seats you at the busiest table with a free seat — now ", el("b", "", t.name), ` (${n} playing, ${freeSeats(t)} free).`);
-    else p.append("Nobody is playing yet — start a game at ", el("b", "", t.name), ".");
-  });
-}
-
-// ---------- Cash game ----------
-function selectedKind() {
-  const saved = load("poker-kind");
-  if (KINDS.some((k) => k.id === saved) && cashTables().some((t) => kindOf(t) === saved)) return saved;
-  // по умолчанию — где больше всего игроков
-  let best = KINDS[0].id, most = -1;
-  for (const k of KINDS) {
-    const n = cashTables().filter((t) => kindOf(t) === k.id).reduce((s, t) => s + t.seated.length, 0);
-    if (n > most && cashTables().some((t) => kindOf(t) === k.id)) { best = k.id; most = n; }
+  const t = quickTable(view === "cash" ? pageTables(currentCashPage()) : cashTables());
+  const ta = quickTable(aofTables());
+  for (const [sel, q] of [[".aofquick", ta], [".quickseat:not(.aofquick)", t]]) {
+    document.querySelectorAll(sel).forEach((a) => {
+      a.hidden = tablesFull() || !q;
+      if (q) a.href = tableLink(q);
+      a.dataset.sit = q ? q.id : "";                   // клик — окно «Take a seat» в лобби (см. обработчик ниже)
+    });
   }
-  return best;
 }
-const shownEmpty = new Set();            // какие свёрнутые пустые столы человек раскрыл («Show»)
 
-// ---------- Кэш на компьютере: одна таблица всех столов с фильтрами (макет дизайнера 2026-11-28) ----------
-// Телефон по-прежнему видит карточки «вид игры → столы» (CSS прячет одно или другое). Кнопки строк — те же .go
-// из tableRow (Join / Open / Full / Sit first), поэтому окна столов, лимит 4 стола и Quick seat работают как раньше.
-const CASH_FILTERS = [["all", "All tables"], ["holdem", "Hold'em"], ["omaha", "Omaha"], ["bomb", "Bomb Pot"], ["hu", "Heads-up"]];
-const cashPass = (t, f) => f === "all" || (f === "hu" ? isHU(t) : kindOf(t) === f && !isHU(t));
-// строка таблицы стола (компьютер): название, кто сидит, блайнды, бай-ин (или стек у AoF), места, Join
-function cashRow(t) {
-  const go = tableRow(t, { buy: true }).querySelector(".go");
-  const tr = el("tr", (t.vip ? "vip " : "") + (t.aof ? "aof " : "") + (seatedAt(t.id) ? "mine " : "") + (t.seated.length ? "busy" : "empty"));
-  const c1 = el("td");
-  const c1i = el("div", "tcell");
-  const sub = el("span", "muted small", t.aof ? "NL Hold'em · 5 max · 10 s per move"
-    : gameText(t, true).split(" · ")[0] + (t.double_board ? " · 2 boards" : ""));
-  if (t.vip) sub.prepend(el("span", "vipb", "👑 VIP"));       // в таблице метка — во второй строке, чтобы не расширять столбец
-  if (t.aof) sub.prepend(el("span", "aofb", "AoF"));
-  c1i.append(tableName(t), sub);
-  c1.append(c1i);
-  const c2 = el("td", "who");
-  if (t.seated.length) {
-    const f = el("span", "faces");
-    t.seated.slice(0, 5).forEach((p) => f.append(avatar(p.name, p.avatar, 24)));
-    const names = el("span", "names", t.seated.map((p) => p.name).join(", "));
-    names.dataset.notr = "";
-    c2.append(f, names);
-    c2.title = t.seated.map((p) => p.name).join(", ");          // узко — только кружки, ники в подсказке
-    c2.dataset.notr = "";
-  } else c2.append(el("span", "muted", "—"));
-  const c3 = el("td");
-  const c3i = el("div", "tcell");                       // бомб — второй строкой, чтобы таблица не вылезала из карточки
-  c3i.append(el("span", "", `${fmt(t.sb)}/${fmt(t.bb)}`));
-  if (t.bomb) c3i.append(el("span", "muted small", `bomb ${t.bomb / t.bb} BB`));
-  c3.append(c3i);
-  const c4 = el("td");
-  const c4i = el("div", "tcell");
-  if (t.aof) c4i.append(el("span", "", `${fmt(t.min_buyin)} · ${t.min_buyin / t.bb} BB`), el("span", "muted small", "auto rebuy"));
-  else {
-    const amt = el("span", "", t.buyins ? t.buyins.map(short).join(" / ") : `from ${short(t.min_buyin)}`);
-    if (wal) amt.prepend(Dw.dmEl());                     // баланс включён: бай-ин — в Đ, с баланса
-    c4i.append(amt, el("span", "muted small", buyBB(t)));
+// ---------- значки игр (макет дизайнера 2026-11-29, выбор Саши): Hold'em — две карты, Omaha — веер,
+// Bomb Pot — взрыв из-под карт, AoF — карта с молнией. SVG 32×32 без шрифтов; цвет — у каждой игры свой.
+const GCOL = { nlh: "#b48cff", omaha: "#4cc9ff", bomb: "#ff6a3d", aof: "#ffc94a" };
+const CARD_BG = "#241938", INK = "#160f26", SPARK = "#ffd27a";
+const SPADE = "M0 -5.2C-2.6 -2.6-5 -0.8-5 1.8C-5 3.9-3.1 5-1.2 3.7L-2 6.2H2L1.2 3.7C3.1 5 5 3.9 5 1.8C5 -0.8 2.6 -2.6 0 -5.2Z";
+const DIAM = "M0 -5.5L4.4 0L0 5.5L-4.4 0Z";
+const BOLT = "M1.3 -6.6L-3.6 0.9H-0.3L-1.5 6.6L3.7 -0.9H0.4Z";
+function burst(cx, cy, r1, r2, n, rot = 0) {             // звезда-вспышка: n лучей
+  const pts = [];
+  for (let i = 0; i < n * 2; i++) {
+    const r = i % 2 ? r1 : r2, a = rot + (Math.PI * i) / n - Math.PI / 2;
+    pts.push(`${(cx + r * Math.cos(a)).toFixed(2)} ${(cy + r * Math.sin(a)).toFixed(2)}`);
   }
-  c4.append(c4i);
-  const c5 = el("td", "fill");
-  const bar = el("span", "rd-bar");
-  const fill = el("i");
-  fill.style.width = `${Math.round((t.seated.length / t.seats) * 100)}%`;
-  bar.append(fill);
-  c5.append(bar, `${t.seated.length}/${t.seats}`);
-  const c6 = el("td", "act");
-  if (go) c6.append(go);
-  tr.title = t.aof ? `stack ${fmt(t.min_buyin)} · auto rebuy` : `buy-in ${c4i.firstChild.textContent}`;   // 1024: столбца бай-ина нет
-  tr.append(c1, c2, c3, c4, c5, c6);
-  return tr;
+  return "M" + pts.join("L") + "Z";
 }
-function tableHead(cols) {
-  const tb = el("table", "rd-tt");
-  const hr = el("tr");
-  for (const h of cols) hr.append(el("th", "", h));
-  tb.append(hr);
-  return tb;
+const twoCards = (c, pip) => `<rect x="4.5" y="7" width="13" height="19" rx="2.6" transform="rotate(-13 11 16.5)" fill="${CARD_BG}" stroke="${c}" stroke-width="1.6"/>`
+  + `<rect x="14" y="5" width="13" height="19" rx="2.6" transform="rotate(10 20.5 14.5)" fill="${c}"/>`
+  + `<path d="${pip}" transform="translate(20.6 14.3) rotate(10) scale(1.05)" fill="${INK}"/>`;
+const GICONS = {
+  nlh: (c) => twoCards(c, SPADE),
+  omaha: (c) => [-30, -10, 10, 30].map((r, i) => `<rect x="11" y="5" width="10" height="15" rx="2" transform="rotate(${r} 16 27)" fill="${i === 3 ? c : CARD_BG}" stroke="${c}" stroke-width="1.5"/>`).join("")
+    + `<path d="${DIAM}" transform="rotate(30 16 27) translate(16 12.4) scale(.7)" fill="${INK}"/>`,
+  bomb: (c) => `<path d="${burst(16, 17, 7.5, 15, 10, 0.15)}" fill="${c}" opacity=".95"/>`
+    + `<path d="${burst(16, 17, 4.5, 9.5, 10, 0.45)}" fill="${SPARK}"/>`
+    + `<rect x="7" y="9" width="11.5" height="16.5" rx="2.3" transform="rotate(-11 12.75 17.25)" fill="${CARD_BG}" stroke="${c}" stroke-width="1.6"/>`
+    + `<rect x="13.5" y="7.5" width="11.5" height="16.5" rx="2.3" transform="rotate(9 19.25 15.75)" fill="${CARD_BG}" stroke="${c}" stroke-width="1.8"/>`
+    + `<circle cx="19.2" cy="16.6" r="3.4" fill="${c}"/><path d="M21.4 13.8L23 12.2" stroke="${c}" stroke-width="1.6" stroke-linecap="round"/>`,
+  aof: (c) => twoCards(c, BOLT),
+};
+function gameIcon(game, size = 32) {
+  const span = el("span", "gicon-w");
+  span.innerHTML = `<svg class="gicon gi-${game}" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${GICONS[game](GCOL[game])}</svg>`;
+  return span;
 }
-const busyFirst = (x, y) => (y.seated.length > 0) - (x.seated.length > 0) || x.bb - y.bb || y.seated.length - x.seated.length;
+const gameKey = (t) => (t.aof ? "aof" : t.bomb ? "bomb" : kindOf(t) === "omaha" ? "omaha" : "nlh");
+const GNAME = { nlh: "NL Hold'em", omaha: "Omaha", bomb: "Bomb Pot", aof: "All-in or Fold" };
+const tableNum = (t) => { const m = /#(\d+)\s*$/.exec(t.name); return m ? m[1] : ""; };
 
+// ---------- строка стола (Саша 2026-11-29): значок игры · блайнды · места кружками · Sit ----------
+// Названия и бай-ина в строке нет: столы с одинаковыми блайндами различает «#1 / #2» под значком, heads-up — метка HU,
+// полное название — в подсказке. Бай-ин выбирается в окне «Take a seat» (по Sit).
+function seatDots(t, size) {
+  const box = el("span", "sdots");
+  for (let i = 0; i < t.seats; i++) {
+    const p = t.seated[i];
+    if (p) { const a = avatar(p.name, p.avatar, size); a.title = p.name; box.append(a); }
+    else box.append(el("span", "sfree"));
+  }
+  box.dataset.notr = "";
+  return box;
+}
+function gtRow(t) {
+  const here = seatedAt(t.id), full = freeSeats(t) <= 0;
+  const row = el("div", "gt-row" + (here ? " mine" : "") + (t.seated.length ? " busy" : " empty") + (t.vip ? " vip" : "") + (t.aof ? " aof" : ""));
+  row.title = t.name;
+  const ic = el("span", "gt-ic");
+  ic.append(gameIcon(gameKey(t), 34));
+  const tag = isHU(t) ? el("span", "gt-hu", "HU") : tableNum(t) ? el("span", "gt-n", "#" + tableNum(t)) : null;
+  if (tag) ic.append(tag);
+  const bl = el("span", "gt-bl");
+  if (t.vip) bl.append(el("span", "gt-crown", "👑"));
+  bl.append(`${fmt(t.sb)}/${fmt(t.bb)}`);
+  const seats = el("span", "gt-seats");
+  seats.append(seatDots(t, 24), el("span", "gt-cnt", `${t.seated.length}/${t.seats}`));
+  const go = el("a", "go gt-go" + (full && !here ? " off" : ""), here ? "Open" : full ? "Full" : "Sit");
+  go.href = tableLink(t);
+  go.onclick = (event) => {
+    if (here) return;                                  // Open — окно стола (общий обработчик ссылок на стол)
+    event.preventDefault();
+    if (full) toast("This table is full.");
+    else sitClick(t);
+  };
+  row.append(ic, bl, seats, go);
+  return row;
+}
+// по блайндам; внутри — сначала столы с людьми, heads-up последним; между ставками — пунктир
+function gtList(list) {
+  const box = el("div", "gt-list");
+  const rows = [...list].sort((a, b) => a.sb - b.sb || isHU(a) - isHU(b) || b.seated.length - a.seated.length || Number(tableNum(a)) - Number(tableNum(b)));
+  let last = null;
+  for (const t of rows) {
+    if (last !== null && t.sb !== last) box.append(el("div", "gt-gap"));
+    last = t.sb;
+    box.append(gtRow(t));
+  }
+  if (!rows.length) box.append(el("p", "muted small", "No tables here yet."));
+  return box;
+}
+function gtHead() {
+  const cols = el("div", "gt-head");
+  cols.append(el("span", "", "Game"), el("span", "", "Blinds"), el("span", "", "Seats"), el("span", ""));
+  return cols;
+}
+const pageIcon = (info, size) => (info.icon ? gameIcon(info.icon, size) : el("span", "cp-hemo", "👑"));
+
+// ---------- Cash: компьютер — страница одной игры ----------
 function renderCashTable() {
+  const page = currentCashPage();
+  const info = CPAGES.find((p) => p.id === page);
+  const list = pageTables(page);
+  const players = list.reduce((n, t) => n + t.seated.length, 0);
   const box = $("rd-cash");
-  let filt = load("poker-cashf") || "all";
-  if (!CASH_FILTERS.some(([id]) => id === filt)) filt = "all";
-  const stake = selectedStake();
-  const cash = cashTables();
-  const players = cash.reduce((n, t) => n + t.seated.length, 0);
+  box.classList.toggle("is-vip", page === "vip");
   const head = el("div", "rd-chead");
-  const sub = el("span", "muted small", `${cash.length} tables · ${players} playing · you pick the buy-in when you sit`);
-  if (wal) sub.replaceChildren(`${cash.length} tables · ${players} playing · buy-in from your balance `, Dw.dAmt(wal.balance, { short: true }));
-  head.append(el("h2", "", "Cash tables"), sub);
+  const h = el("h2", "cp-h");
+  h.append(pageIcon(info, 30), info.title);
   const quick = el("a", "go quickseat", "Quick seat");
   quick.href = "#";
-  head.append(quick);                                   // обработчик — общий для всех .quickseat (document click)
-  const chips = el("div", "rd-filter");
-  chips.setAttribute("role", "tablist");
-  for (const [id, title] of CASH_FILTERS) {
-    const n = cash.filter((t) => cashPass(t, id)).reduce((s, t) => s + t.seated.length, 0);
-    const b = el("button", "rd-f" + (id === filt ? " on" : ""));
-    b.type = "button";
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", id === filt ? "true" : "false");
-    b.append(title);
-    if (n) b.append(el("span", "n", String(n)));
-    b.onclick = () => { save("poker-cashf", id); renderCashTable(); };
-    chips.append(b);
-  }
-  const tb = tableHead(["Table", "Who sits", "Blinds", "Buy-in", "Seats", ""]);
-  const list = cash.filter((t) => cashPass(t, filt) && stakePass(t, stake));
-  // «All stakes»: две группы — обычные и VIP (крупные блайнды и бай-ины); выбранная ставка — без заголовков
-  const groups = stake === "all" && list.some((t) => t.vip) ? [["reg", "Regular", (t) => !t.vip], ["vip", "VIP", (t) => t.vip]] : [["", "", () => true]];
-  for (const [gid, gname, test] of groups) {
-    const rows = list.filter(test).sort(busyFirst);
-    if (!rows.length) continue;
-    if (gname) {
-      const tr = el("tr", "grp grp-" + gid);
-      const td = el("td");
-      td.colSpan = 6;
-      if (gid === "vip") td.append(el("span", "crown", "👑"), " ");
-      td.append(el("b", "", gname), el("span", "muted small", " · " + [...new Set(rows.map((t) => `${fmt(t.sb)}/${fmt(t.bb)}`))].join(" · ")));
-      tr.append(td);
-      tb.append(tr);
-    }
-    rows.forEach((t) => tb.append(cashRow(t)));
-  }
-  if (!list.length) {
-    const tr = el("tr", "grp");
-    const td = el("td", "muted", "No tables here — pick another game or stake.");
-    td.colSpan = 6;
-    tr.append(td);
-    tb.append(tr);
-  }
-  box.replaceChildren(head, chips, stakeChips(renderCashTable), tb, el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."
-    + (wal ? " Tournaments are not paid from the balance." : "")));
-  renderQuick();                                        // новая кнопка Quick seat — с адресом стола
+  head.append(h, el("span", "muted small", `${info.desc} · ${list.length} ${list.length === 1 ? "table" : "tables"} · ${players} playing`), quick);
+  box.replaceChildren(head, gtHead(), gtList(list),
+    el("p", "rules", "Buy-in — when you press Sit. Up to 4 tables at once (cash, AoF and tournament together)."));
 }
 
 // ---------- All-in or Fold: своя страница ----------
@@ -593,88 +541,255 @@ function renderAof() {
   const players = list.reduce((n, t) => n + t.seated.length, 0);
   const box = $("rd-aof");
   const head = el("div", "rd-chead");
-  const h = el("h2", "aof-h");
-  h.append(el("span", "aofb big", "AoF"), " All-in or Fold");
+  const h = el("h2", "aof-h cp-h");
+  h.append(gameIcon("aof", 30), "All-in or Fold");
   const quick = el("a", "go quickseat aofquick", "Quick seat");
   quick.href = "#";
-  head.append(h, el("span", "muted small", `${list.length} tables · ${players} playing · 5 max · everyone ${t0 ? t0.min_buyin / t0.bb : 10} BB`), quick);
-  const tb = tableHead(["Table", "Who sits", "Blinds", "Stack", "Seats", ""]);
-  list.forEach((t) => tb.append(cashRow(t)));
-  if (!list.length) {
-    const tr = el("tr", "grp");
-    const td = el("td", "muted", "No All-in or Fold tables yet.");
-    td.colSpan = 6;
-    tr.append(td);
-    tb.append(tr);
-  }
-  box.replaceChildren(head, tb, el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."));
-  // телефон: карточки столов
+  head.append(h, el("span", "muted small", `${list.length} ${list.length === 1 ? "table" : "tables"} · ${players} playing · 5 max · everyone ${t0 ? t0.min_buyin / t0.bb : 10} BB`), quick);
+  box.replaceChildren(head, gtHead(), gtList(list), el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."));
+  // телефон: те же строки
   $("aofsubp").textContent = t0 ? `5 max · ${fmt(t0.sb)}/${fmt(t0.bb)} · everyone ${t0.min_buyin / t0.bb} BB · All-in or Fold only · auto rebuy` : "";
-  $("aoftables").replaceChildren(...list.map((t) => tableRow(t, { buy: true })));
-  // справа: как играть
+  $("aoftables").replaceChildren(gtList(list));
+  $("aofphead").replaceChildren(gameIcon("aof", 26), "All-in or Fold");
   $("aofrules").replaceChildren(...(t0 ? AOF_RULES.map((f) => el("li", "", f(t0))) : []));
   renderQuick();
 }
 
+// ---------- Cash: и компьютер, и телефон (телефон — 4 вкладки над списком) ----------
 function renderCash() {
   renderCashTable();
-  const kind = selectedKind();
-  $("kinds").replaceChildren(...KINDS.filter((k) => cashTables().some((t) => kindOf(t) === k.id)).map((k) => {
-    const tables = cashTables().filter((t) => kindOf(t) === k.id);
-    const people = tables.flatMap((t) => t.seated);
-    const b = el("button", "kind" + (k.id === kind ? " on" : ""));
-    b.type = "button";
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", k.id === kind ? "true" : "false");
-    const count = el("span", "kcount");
-    count.append(el("span", "state " + (people.length ? "live-hand" : "empty"), people.length ? `${people.length} playing` : "nobody yet"));
-    if (people.length) {
-      const faces = el("span", "faces");
-      people.slice(0, 5).forEach((p) => faces.append(avatar(p.name, p.avatar, 24)));
-      count.append(faces);
-    }
-    b.append(el("span", "kname", k.title), el("span", "kdesc", k.desc), count);
-    b.onclick = () => { save("poker-kind", k.id); render(); };
-    return b;
+  const page = currentCashPage();
+  const info = CPAGES.find((p) => p.id === page);
+  $("kinds").replaceChildren(...CPAGES.filter((p) => pageTables(p.id).length).map((p) => {
+    const a = el("a", "kind cp-tab cp-" + p.id + (p.id === page ? " on" : ""));
+    a.href = "#cash/" + p.id;
+    a.setAttribute("role", "tab");
+    a.setAttribute("aria-selected", p.id === page ? "true" : "false");
+    const n = pagePlayers(p.id);
+    a.append(el("span", "kname", p.title), el("span", "kcount" + (n ? " live" : ""), n ? `${n} playing` : "nobody"));
+    return a;
   }));
-  const info = KINDS.find((k) => k.id === kind);
-  const stake = selectedStake();
-  const tables = cashTables().filter((t) => kindOf(t) === kind && stakePass(t, stake));
-  const old = $("pstakes");                             // телефон: ставки над списком столов
-  if (old) old.remove();
-  const pst = stakeChips(render);
-  pst.id = "pstakes";
-  $("tables").before(pst);
+  $("kindsub").textContent = info.desc;
   $("listtitle").textContent = `${info.title} tables`;
-  const first = tables[0];
-  $("kindsub").textContent = first ? `${info.desc} · blinds ${fmt(first.sb)}/${fmt(first.bb)}` : info.desc;
-
-  // Порядок: столы с людьми (больше людей — выше), heads-up всегда виден,
-  // из пустых обычных — один на виду, остальные свёрнуты, пока занятые не заполнились
-  const regular = tables.filter((t) => !isHU(t));
-  const busy = regular.filter((t) => t.seated.length).sort((a, b) => b.seated.length - a.seated.length);
-  const empty = regular.filter((t) => !t.seated.length);
-  const needEmpty = !busy.length || busy.every((t) => freeSeats(t) <= 0);
-  const visible = [...busy];
-  const folded = [];
-  empty.forEach((t, i) => (needEmpty && i === 0) || shownEmpty.has(t.id) ? visible.push(t) : folded.push(t));
-  const hu = tables.filter(isHU).sort((a, b) => b.seated.length - a.seated.length);
-  const rows = [...visible.filter((t) => t.seated.length), ...hu.filter((t) => t.seated.length),
-                ...visible.filter((t) => !t.seated.length), ...hu.filter((t) => !t.seated.length)];
-  const out = rows.map((t) => tableRow(t, { buy: true }));
-  for (const t of folded) {
-    const note = el("div", "emptynote");
-    const busyNames = busy.map((x) => x.name).join(", ");
-    note.append(`${t.name} (${t.seats} seats) is empty` + (busyNames ? ` — for when ${busyNames} fills up. ` : ". "));
-    const show = el("button", "linkbtn", "Show");
-    show.type = "button";
-    show.onclick = () => { shownEmpty.add(t.id); render(); };
-    note.append(show);
-    out.push(note);
-  }
-  if (!out.length) out.push(el("p", "muted small emptynote", "No tables here at this stake — pick another."));
-  $("tables").replaceChildren(...out);
+  document.querySelector("#view-cash .a-list").classList.toggle("is-vip", page === "vip");
+  $("tables").replaceChildren(gtList(pageTables(page)));
+  splitWhere(pageTables(page), info);
+  renderQuick();
 }
+
+// «Who's where» на странице Cash: сначала кто за столами этой страницы, ниже — все остальные
+function splitWhere(list, info) {
+  const names = new Set(list.map((t) => t.name));
+  const lis = [...$("wherelist").querySelectorAll("li.person")];
+  if (!lis.length) return;
+  const here = [], other = [];
+  for (const li of lis) (names.has(li.dataset.where || "") ? here : other).push(li);
+  const parts = [];
+  if (here.length) { const u = el("ul", "people"); u.append(...here); parts.push(el("div", "sub", `At ${info.title} tables`), u); }
+  if (other.length) { const u = el("ul", "people"); u.append(...other); parts.push(el("div", "sub", "Elsewhere"), u); }
+  $("wherelist").replaceChildren(...parts);
+}
+
+// ---------- окно «Take a seat» в лобби (Саша 2026-11-29) ----------
+// Sit → выбрал бай-ин → «Sit · Đ 10,000» → сервер сажает (те же проверки: место, 4 стола, баланс) → открывается окно стола,
+// а ты уже сидишь. Окно стола в браузере открываем прямо в клике (пустое), адрес подставляем после ответа: иначе
+// браузер заблокирует его как всплывающее. Программа для компьютера окна создаёт сама — там открываем после ответа.
+let sitShown = null;                     // какой стол сейчас в окне
+let sitSeq = 0;
+const sitWait = new Map();               // номер запроса -> {code, win, timer}
+const AOF_NOASK = "poker-aof-noask";
+function sitClick(t) {
+  if (tablesFull()) { toast(TOO_MANY); return; }
+  if (t.aof && load(AOF_NOASK) && (!wal || wal.balance >= t.min_buyin)) { doSit(t, t.min_buyin); return; }   // «больше не спрашивать»
+  openSit(t);
+}
+function closeSit() { const ov = $("lsit"); if (ov) ov.hidden = true; sitShown = null; }
+function openSit(t, chosenWas) {
+  let ov = $("lsit");
+  if (!ov) {
+    ov = el("div", "overlay lsit-ov");
+    ov.id = "lsit";
+    ov.onclick = (event) => { if (event.target === ov) closeSit(); };
+    document.body.append(ov);
+  }
+  sitShown = t.id;
+  const bal = wal ? wal.balance : Infinity;            // баланс выключен — бай-ин бесплатный, как раньше
+  const g = gameKey(t);
+  const card = el("section", "card dialog lsit" + (t.vip ? " vip" : "") + (t.aof ? " aof" : ""));
+  card.setAttribute("role", "dialog");
+  card.setAttribute("aria-modal", "true");
+  card.setAttribute("aria-label", "Take a seat");
+  const x = el("button", "close", "×");
+  x.type = "button";
+  x.setAttribute("aria-label", "Close");
+  x.onclick = closeSit;
+  const top = el("div", "ls-top");
+  const tt = el("div", "ls-tt");
+  const nm = el("b", "", (t.vip ? "👑 " : "") + t.name);
+  tt.append(nm, el("span", "ls-meta", `${GNAME[g]} · ${fmt(t.sb)}/${fmt(t.bb)}` + (t.bomb ? ` · bomb ${t.bomb / t.bb} BB` : "")));
+  top.append(gameIcon(g, 44), tt);
+  const seats = el("div", "ls-seats");
+  const who = el("span", "", t.seated.length ? `${t.seated.length}/${t.seats} · ${t.seated.map((p) => p.name).join(", ")}` : `empty · ${t.seats} seats`);
+  who.dataset.notr = "";
+  seats.append(seatDots(t, 26), who);
+  const parts = [x, top, seats];
+  const list = t.aof ? [t.min_buyin] : t.buyins || [t.min_buyin];
+  const low = list[0] > bal;
+  let chosen = list.includes(chosenWas) && chosenWas <= bal ? chosenWas : list.find((v) => v <= bal) || list[0];   // самый маленький, что по карману
+  const sit = el("button", "gold ls-sit");
+  sit.type = "button";
+  sit.id = "lsitgo";
+  const line = el("div", "balline" + (low ? " low" : ""));
+  const row = (k, n) => { const r = el("div", "r"); r.append(el("span", "k", k), Dw.dAmt(n)); return r; };
+  const paint = () => {
+    if (!wal) {
+      line.hidden = true;
+      sit.replaceChildren("Sit · ", fmt(chosen));
+      return;
+    }
+    if (low) {
+      const warn = el("p", "warn");
+      warn.append("Not enough for this table — the smallest buy-in is ", Dw.dAmt(list[0]), ".");
+      const parts2 = [row("Your balance", bal), warn, sitCollect(t)];
+      const cheaper = cashTables().filter((c) => !isHU(c) && buyinOf(c) <= bal).sort((a, b) => buyinOf(b) - buyinOf(a))[0];
+      if (cheaper && !t.aof) {                         // ссылка — только если есть стол дешевле баланса
+        const lower = el("a", "lower", "Pick a smaller table →");
+        lower.href = "#cash/" + pageOf(cheaper);
+        lower.onclick = closeSit;
+        parts2.push(lower);
+      }
+      line.replaceChildren(...parts2);
+      sit.disabled = true;
+      sit.textContent = "Not enough balance";
+    } else {
+      line.replaceChildren(row("From your balance", chosen), row("Balance after", bal - chosen),
+        el("p", "note", t.aof ? `Below ${fmt(t.min_buyin)} at the start of a hand — topped back up to ${fmt(t.min_buyin)} from your balance. Win more — you keep it.`
+          : "When you leave, your stack goes back to the balance."));
+      sit.disabled = false;
+      sit.replaceChildren("Sit · ", Dw.dAmt(chosen));
+    }
+  };
+  if (t.aof) {
+    const one = el("div", "ls-one");
+    one.append(el("span", "k", "Everyone sits with"), Dw.dAmt(list[0], { cls: "big" }), el("small", "", `${list[0] / t.bb} BB · auto rebuy`));
+    parts.push(one);
+  } else {
+    parts.push(el("div", "ls-lab", "Buy-in"));
+    const pick = el("div", "choices ls-choices");
+    pick.setAttribute("role", "radiogroup");
+    list.forEach((v) => {
+      const b = el("button", "");
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.append(wal ? Dw.dAmt(v) : fmt(v), el("small", "", `${v / t.bb} BB`));
+      const no = v > bal;
+      b.disabled = no;
+      b.classList.toggle("no", no);
+      const on = v === chosen && !no;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+      b.onclick = () => {
+        chosen = v;
+        save("poker-buyin", v);
+        [...pick.children].forEach((c) => { c.classList.toggle("on", c === b); c.setAttribute("aria-checked", String(c === b)); });
+        paint();
+      };
+      pick.append(b);
+    });
+    parts.push(pick);
+  }
+  paint();
+  sit.onclick = () => doSit(t, chosen);
+  parts.push(line, sit);
+  if (t.aof) {
+    const ask = el("label", "ls-ask");
+    const cb = el("input");
+    cb.type = "checkbox";
+    cb.checked = Boolean(load(AOF_NOASK));
+    cb.onchange = () => save(AOF_NOASK, cb.checked ? "1" : "");
+    ask.append(cb, " ", el("span", "", "Don't ask again for AoF"));
+    parts.push(ask);
+  }
+  const watch = el("a", "ls-watch", "👁 Just watch the table");       // тихая ссылка: смотреть — редкое действие
+  watch.href = tableLink(t);
+  watch.addEventListener("click", closeSit);
+  parts.push(watch);
+  card.append(...parts);
+  ov.replaceChildren(card);
+  ov.hidden = false;
+  sit.focus();
+}
+// не хватает баланса: Collect прямо в окне (или отсчёт до него)
+function sitCollect(t) {
+  const left = walletLeft();
+  if (left > 0) {
+    const w = el("div", "collect wait ls-collect");
+    w.append("⏱ ", el("span", "t", "Next in "), el("b", "", Dw.mmss(Math.min(left, 5999))));
+    clearTimeout(sitCollect.timer);
+    sitCollect.timer = setTimeout(() => { if (sitShown === t.id && !$("lsit").hidden) openSit(t); }, 1000);
+    return w;
+  }
+  const b = el("button", "collect ls-collect");
+  b.type = "button";
+  b.append("Collect ", Dw.dAmt(wal.claim));
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await api("POST", "api/wallet/claim", {});
+      setWallet(r.wallet);
+      if (sitShown === t.id) openSit(t);
+    } catch (e) { toast(e.message); b.disabled = false; }
+  };
+  return b;
+}
+function doSit(t, amount) {
+  if (!lobbyWs || lobbyWs.readyState !== 1) { toast("No connection to the server. Try again in a moment."); return; }
+  const go = $("lsitgo");
+  if (go) { if (go.disabled) return; go.disabled = true; }              // двойной клик: второй запрос не уходит
+  const req = ++sitSeq;
+  let win = null;
+  if (useWindows() && !window.__ndpDesktop) {
+    win = window.open("", "ndp-" + t.id, "popup,width=960,height=720");   // в клике — иначе заблокирует
+  }
+  const timer = setTimeout(() => sitDone({ type: "sit_failed", req, text: "The server didn't answer. Try again." }), 8000);
+  sitWait.set(req, { code: t.id, win, timer, amount });
+  save("poker-buyin", amount);
+  lobbyWs.send(JSON.stringify({ type: "sit_at", table: t.id, buyin: amount, req }));
+}
+function sitDone(msg) {
+  const w = sitWait.get(msg.req);
+  if (!w) return;
+  sitWait.delete(msg.req);
+  clearTimeout(w.timer);
+  let blank = true;
+  try { blank = !w.win || w.win.location.href === "about:blank"; } catch (e) { blank = false; }
+  if (msg.type === "seated") {
+    closeSit();
+    const url = new URL(`table?t=${encodeURIComponent(msg.table)}`, location.href).href;
+    if (w.win && !w.win.closed) {
+      if (blank) w.win.location.href = url;
+      w.win.focus();
+    } else openTable(msg.table, false, true);       // телефон — эта вкладка; программа — своё окно; окна заблокированы — вкладка
+    refresh();
+    return;
+  }
+  if (w.win && !w.win.closed && blank) w.win.close();   // не сели — пустое окно стола закрываем
+  toast(msg.text);
+  const go = $("lsitgo");
+  if (go && sitShown === w.code) go.disabled = false;
+  refresh();
+}
+// Quick seat (компьютер и телефон, Cash и AoF) — то же окно «Take a seat»; срабатывает раньше общего обработчика ссылок
+document.addEventListener("click", (event) => {
+  const a = event.target.closest && event.target.closest("a.quickseat");
+  if (!a || event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const t = data && data.tables.find((x) => x.id === a.dataset.sit);
+  if (t) sitClick(t);
+  else toast(tablesFull() ? TOO_MANY : "All tables are full.");
+}, true);
+document.addEventListener("keydown", (event) => { if (event.key === "Escape" && $("lsit") && !$("lsit").hidden) closeSit(); });
 
 // Кто онлайн: за столами (с Join — сесть к нему) / в лобби
 function renderOnline(me) {
@@ -691,6 +806,7 @@ function renderOnline(me) {
   const person = (p) => {
     const isMe = p.id === me.id;
     const li = el("li", "person st-" + p.state + (isMe ? " me" : ""));   // st-… — чтобы не совпасть с другими стилями
+    li.dataset.where = p.state !== "lobby" ? p.where || "" : "";       // Cash: делим на «за столами этой страницы» / остальные
     const info = el("div", "pinfo");
     info.append(el("div", "pname", p.name + (isMe ? " (you)" : "")), el("div", "pwhere", label[p.state](p.where)));
     if (p.app) { const a = el("span", "papp", `🖥 app ${p.app}`); a.title = "Plays in the desktop app"; info.lastChild.append(" · ", a); }
@@ -705,8 +821,11 @@ function renderOnline(me) {
       join.classList.toggle("off", Boolean(blocked));
       join.onclick = (event) => {
         if (here) return;
-        if (full) { event.preventDefault(); toast("This table is full."); }
-        else if (tablesFull()) { event.preventDefault(); toast(TOO_MANY); }
+        event.preventDefault();
+        if (full) toast("This table is full.");
+        else if (tablesFull()) toast(TOO_MANY);
+        else if (t.mtt || isMttCode(t.id)) openTable(t.id, true, true);
+        else sitClick(t);                                  // сесть к другу — то же окно «Take a seat»
       };
       join.title = `Go to ${t.name}`;
       li.append(join);
@@ -931,7 +1050,7 @@ function closeProfile() {
   $("renameform").hidden = $("pwform").hidden = true;
   $("pwold").value = $("pwnew").value = "";
 }
-$("editprofile").onclick = openProfile;
+$("mmhead").onclick = () => { closeMenu(); openProfile(); };
 $("profileclose").onclick = closeProfile;
 $("profiledlg").onclick = (event) => { if (event.target === $("profiledlg")) closeProfile(); };
 
@@ -1084,6 +1203,7 @@ function presence() {
     if (msg.type === "lobby_chat_deleted") { chat.items = chat.items.filter((m) => m.id !== msg.id); renderChat(false); return; }
     if (msg.type === "error") { toast(msg.text); return; }
     if (msg.type === "mtt_seat") { tableReady(msg.table); return; }      // рассадка / пересадка / ребай в турнире
+    if (msg.type === "seated" || msg.type === "sit_failed") { sitDone(msg); return; }   // ответ на «Sit» из окна в лобби
     if (msg.type === "wallet") { if (!walScene) setWallet(msg.wallet); return; }   // баланс изменился (сел, встал, Collect)
     if (msg.type === "my_tables") {
       const codes = (l) => l.map((x) => x.code || "reg").sort().join();
@@ -1330,10 +1450,8 @@ function renderBalance() {
   }
   box.hidden = pill.hidden = !on;
   document.querySelector(".top .brand").classList.toggle("hasbal", on);
-  const chips = document.querySelector(".rd-chips");
-  let chip = chips && chips.querySelector(".rd-chip.bal"), row = $("balrow");
+  let row = $("balrow");
   if (!on) {
-    if (chip) chip.remove();
     if (row) row.hidden = true;
     return;
   }
@@ -1347,13 +1465,10 @@ function renderBalance() {
   box.replaceChildren(head, lg, sm);
   pill.replaceChildren(Dw.coinEl(20), el("b", "", Dw.dShort(wal.balance)), ...(walletLeft() <= 0 && !walScene ? [el("span", "rdot")] : []));
   pill.setAttribute("aria-label", `Balance ${fmt(wal.balance)}`);
-  if (chips) {
-    if (!chip) { chip = el("span", "rd-chip bal"); chips.prepend(chip); }
-    chip.replaceChildren(Dw.dAmt(wal.balance, { cls: glow.trim() }), " ", "balance");
-    if (!row) { row = el("div", "balrow"); row.id = "balrow"; chips.after(row); }
-    row.hidden = false;
-    row.replaceChildren(collectBtn(false));
-  }
+  // телефон: Collect — под приветствием на Home (плашек в шапке Home больше нет, Саша 2026-11-29)
+  if (!row) { row = el("div", "balrow"); row.id = "balrow"; $("greetonline").after(row); }
+  row.hidden = false;
+  row.replaceChildren(collectBtn(false));
 }
 // раз в секунду — отсчёт до Collect (и конец подсветки)
 setInterval(() => { if (wal) renderBalance(); }, 1000);
@@ -1378,7 +1493,7 @@ function flyCoins(claim, from, to) {
   const visible = (n) => n && n.offsetParent !== null;
   const src = [phoneNow ? document.querySelector("#balrow .collect") : null, document.querySelector(".balbox .collect.lg"),
                document.querySelector(".balbox .collect.sm"), document.querySelector("#balrow .collect")].find(visible);
-  const dst = [phoneNow ? document.querySelector(".rd-chip.bal .damt") : null, document.querySelector(".balbox .damt.big"),
+  const dst = [phoneNow ? $("balpill") : null, document.querySelector(".balbox .damt.big"),
                document.querySelector(".balbox .damt.mid"), $("balpill")].find(visible);
   countUp(from, to);
   if (!src || !dst || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -1408,7 +1523,7 @@ function countUp(from, to) {
   const step = () => {
     const k = Math.min(1, (performance.now() - t0) / dur);
     const v = Math.round(from + (to - from) * (1 - (1 - k) ** 3));
-    document.querySelectorAll(".balbox .damt.big, .rd-chip.bal .damt").forEach((n) => { n.lastChild.textContent = fmt(v); });
+    document.querySelectorAll(".balbox .damt.big").forEach((n) => { n.lastChild.textContent = fmt(v); });
     if (k < 1) requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
