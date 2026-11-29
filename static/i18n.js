@@ -460,6 +460,10 @@
     "Rabbit hunt": "Кролик", "hunted the rabbit · not in play": "открыл кролика · не в игре", "Rabbit card — not in play": "Кроличья карта — не в игре",
     "Rabbit (": "Кролик (", "— not in play": "— не в игре", "Nothing to hunt in this hand.": "В этой раздаче кролика нет.",
     "Too late for the rabbit.": "Кролик уже убежал.",
+    "ON": "ВКЛ", "Got it": "Понятно", "Turn off": "Выключить", "Auto offload is on": "Автовывод включён",
+    "After each hand, everything above your buy-in goes to the balance.": "После каждой раздачи всё, что выше бай-ина, уходит на баланс.",
+    "Remembered on all tables and devices until you turn it off.": "Запомнится на всех столах и устройствах, пока сам не выключишь.",
+    "extra after each hand → balance": "лишнее после раздачи → баланс",
     // админка: баланс
     "💰 Balance": "💰 Баланс", "Journal": "Журнал", "+ Grant": "+ Выдать", "Set": "Поставить", "amount": "сумма",
     "Reset every balance to the start amount": "Сбросить баланс всем до стартовой суммы", "Reset balances": "Сбросить балансы",
@@ -481,6 +485,7 @@
   };
   const PATTERNS = [
     [/^stack back to ([\d,]+)$/, (m) => `стек снова ${m[1]}`],
+    [/^Auto offload on · keeps ([\d,]+)$/, (m) => `Автовывод включён · держит ${m[1]}`],
     // лобби 2026-11-29
     [/^(#\d+|—) leaderboard$/, (m) => `${m[1]} в рейтинге`],
     [/^([\d,]+) hands$/, (m) => ruN(m[1], "раздача", "раздачи", "раздач")],

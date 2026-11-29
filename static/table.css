@@ -2471,3 +2471,36 @@ body.portrait .center:has(#board2:not([hidden])) { top: 56%; }
 @keyframes wonSide { from { opacity: 0; transform: translate(-8px, -50%); } }
 #board .card.slot.rab-slot, #board2 .card.slot.rab-slot { visibility: visible; }   /* кролик: недостающие места — розовым пунктиром */
 body.portrait .center > .rabwrap { top: auto; bottom: calc(100% + 6px); }   /* телефон: над доской (банк уже раздан), чтобы не задевать нижние боковые места */
+/* Rabbit hunt — карта-кнопка на доске: рубашка с нашим знаком, мягкий пульс, рука-курсор (Саша 2026-11-29) */
+.card.rabcard { display: grid; place-items: center; padding: 0; cursor: pointer; border: 2px solid #f39bff; font: inherit;
+  background: radial-gradient(circle at 50% 45%, #3a1d4a, #1a0f28 70%); box-shadow: 0 0 18px #f39bff66, 0 6px 14px #0009;
+  animation: rabPulse 1.6s ease-in-out infinite; }
+.card.rabcard img { width: 72%; height: auto; filter: drop-shadow(0 0 6px #f39bff88); pointer-events: none; }
+.card.rabcard:hover { transform: translateY(-3px); box-shadow: 0 0 28px #f39bffaa, 0 10px 18px #000a; }
+.card.rabcard:disabled { animation: none; opacity: .7; cursor: default; }
+body.portrait .card.rabcard { min-width: 44px; min-height: 44px; }
+@media (prefers-reduced-motion: reduce) { .card.rabcard { animation: none; } }
+/* Auto offload вариант A: включено — золотая таблетка «⤴ ON» (на телефоне видна в шапке) */
+.tools .offbtn .st:empty { display: none; }
+.tools .offbtn .st { font: 900 13px var(--font-display); letter-spacing: .06em; }
+.tools .offbtn.on { background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; border-color: transparent; gap: 5px; padding-right: 12px; }
+.tools .offbtn.on .offic { color: #2a1800; }
+.tools .offbtn.on .dot { display: none; }
+body.portrait .tools .offbtn.on { display: inline-flex; min-height: 36px; padding: 4px 10px 4px 8px; }
+body.portrait .tools .offbtn.on .lbl { display: none; }
+/* объяснение при первом включении и напоминание при посадке */
+.off-note { position: fixed; z-index: 60; display: grid; gap: 4px; padding: 10px 12px; border-radius: 14px; background: linear-gradient(#2a1d0a, #1c1306);
+  border: 1.5px solid #ffc94a; box-shadow: 0 0 22px #ffc94a44, 0 10px 24px #000b; color: #f3e6c4; font-size: 13px; text-align: left; }
+.off-note .nh { display: flex; align-items: center; gap: 8px; }
+.off-note .offic { display: inline-block; width: 22px; height: 22px; color: #ffc94a; flex: none; }
+.off-note .offic svg { display: block; }
+.off-note b { color: #ffd98a; font: 800 15px var(--font-display); }
+.off-note p { margin: 0; line-height: 1.4; } .off-note p.strong { color: #fff; font-weight: 700; }
+.off-note .sub { color: #cdbb8f; font-size: 12px; padding-left: 30px; }
+.off-note button { justify-self: end; min-height: 36px; padding: 6px 14px; border-radius: 10px; border: 1px solid #ffc94a88; background: #ffc94a1a; color: #ffd98a; font: 800 13px var(--font-display); cursor: pointer; }
+.off-note .ok { background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; border: 0; }
+.off-note.first { top: 74px; right: 16px; width: 300px; }
+.off-note.sit { left: 50%; bottom: 150px; transform: translateX(-50%); width: 400px; grid-template-columns: 1fr auto; column-gap: 14px; align-items: center; }
+.off-note.sit .nh, .off-note.sit .sub { grid-column: 1; } .off-note.sit .offb { grid-column: 2; grid-row: 1 / span 2; }
+body.portrait .off-note.first, body.portrait .off-note.sit { left: 12px; right: 12px; top: auto; bottom: calc(14px + env(safe-area-inset-bottom)); transform: none; width: auto; }
+body.portrait .off-note button { min-height: 44px; }

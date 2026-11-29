@@ -475,7 +475,20 @@ function render() {
         card.classList.add("rabbit");
         card.title = "Rabbit card — not in play";
         play(card, `rab:${s.hand_no}:${key}:${i}`, "deal", 450, (i - cards.length) * 90);
-      } else if (!cards[i] && rab && rab.left) card.classList.add("rab-slot");
+      } else if (!cards[i] && i === cards.length && rabbitOpen(s)) {
+        // Кнопка кролика — карта рубашкой вверх с нашим знаком на следующем пустом месте доски (на каждой доске своя)
+        const b = el("button", "card rabcard" + (two ? " md" : ""));
+        b.type = "button";
+        b.title = "Rabbit hunt";
+        b.setAttribute("aria-label", "Rabbit hunt");
+        const logo = el("img");
+        logo.src = "static/logo-mark.webp";
+        logo.alt = "";
+        b.append(logo);
+        b.onclick = () => { document.querySelectorAll(".rabcard").forEach((x) => { x.disabled = true; }); send({ type: "rabbit" }); };
+        node.append(b);
+        continue;
+      }
       node.append(card);
     }
   };
@@ -2532,6 +2545,8 @@ function renderOffloadToggle(s) {
   if (on == null) return;
   b.classList.toggle("on", Boolean(on));
   b.setAttribute("aria-pressed", String(Boolean(on)));
+  b.querySelector(".st").textContent = on ? "ON" : "";
+  offloadSitNote(s);
   b.title = on ? "Auto offload is on: after each hand everything above your buy-in goes to the balance. Click to turn off."
     : "Auto offload is off. Click to keep your stack at the buy-in: after each hand everything above it goes to the balance.";
 }
@@ -2539,7 +2554,9 @@ function toggleOffload() {
   if (!state || state.offload_me == null) return;
   const value = !state.offload_me;
   send({ type: "offload", value });
-  toast(value ? "Auto offload on: everything above your buy-in goes to the balance after each hand." : "Auto offload off.");
+  closeOffNote();
+  if (value && !load("poker-offload-seen")) { save("poker-offload-seen", "1"); offNote("first"); }   // первое включение — объяснить
+  else toast(value ? "Auto offload on: everything above your buy-in goes to the balance after each hand." : "Auto offload off.");
 }
 $("offbtn").onclick = toggleOffload;
 document.querySelector("#offbtn .offic").innerHTML = OFF_SVG;
@@ -2547,6 +2564,14 @@ document.querySelector("#offbtn .offic").innerHTML = OFF_SVG;
 // ---------- Rabbit hunt: «что бы пришло» — кнопка 4 с после раздачи, которая кончилась до ривера ----------
 const RABBIT_SVG = '<svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><ellipse cx="12.2" cy="8" rx="2.7" ry="7" transform="rotate(-14 12.2 8)" fill="#f39bff" stroke="#160f26" stroke-width="1.1"/><ellipse cx="19.8" cy="8" rx="2.7" ry="7" transform="rotate(14 19.8 8)" fill="#f39bff" stroke="#160f26" stroke-width="1.1"/><circle cx="16" cy="16.5" r="6.6" fill="#f39bff" stroke="#160f26" stroke-width="1.1"/><circle cx="13.6" cy="15.6" r="1.1" fill="#160f26"/><circle cx="18.4" cy="15.6" r="1.1" fill="#160f26"/><rect x="5.5" y="18.5" width="21" height="11.5" rx="2.6" fill="#241938" stroke="#f39bff" stroke-width="1.8"/><path d="M14 22.2C14 20.6 18.2 20.6 18.2 22.4C18.2 23.7 16.1 23.8 16.1 25.4M16.1 27.4V27.5" fill="none" stroke="#f39bff" stroke-width="1.7" stroke-linecap="round"/></svg>';
 let rabEnd = { key: null, at: 0 };
+// можно ли ещё нажать кролика (сервер прислал, сколько секунд осталось; дальше считаем по своим часам)
+function rabbitOpen(s) {
+  const r = s.rabbit;
+  if (!r || r.by || !r.left) return false;
+  const key = `${s.hand_no}`;
+  if (rabEnd.key !== key) rabEnd = { key, at: performance.now() + r.left * 1000 };
+  return performance.now() < rabEnd.at;
+}
 function renderRabbit(s) {
   const box = $("rabwrap");
   const r = s.rabbit;
@@ -2560,15 +2585,46 @@ function renderRabbit(s) {
     box.replaceChildren(tag);
     return;
   }
-  const key = `${s.hand_no}`;
-  if (rabEnd.key !== key) rabEnd = { key, at: performance.now() + r.left * 1000 };
-  const left = Math.ceil((rabEnd.at - performance.now()) / 1000);
-  if (left <= 0) { box.replaceChildren(); return; }
-  const b = el("button", "rab-btn");
-  b.type = "button";
-  b.append(ic(), el("span", "", "Rabbit hunt"), el("span", "cd", String(left)));
-  b.onclick = () => { b.disabled = true; send({ type: "rabbit" }); };
-  box.replaceChildren(b);
-  clearTimeout(renderRabbit.t);
-  renderRabbit.t = setTimeout(() => renderRabbit(state), 250);   // отсчёт 4…1; потом кнопка пропадает
+  box.replaceChildren();
+  if (rabbitOpen(s)) {                                 // через 4 с карта-кнопка сама исчезает
+    clearTimeout(renderRabbit.t);
+    renderRabbit.t = setTimeout(render, Math.max(50, rabEnd.at - performance.now() + 30));
+  }
+}
+
+// Объяснение при первом включении и напоминание при каждой посадке (≈5 с, с кнопкой «Turn off»)
+let offNoteTimer, offSatKey = null;
+function closeOffNote() { clearTimeout(offNoteTimer); const n = $("offnote"); if (n) n.remove(); }
+function offNote(kind) {
+  closeOffNote();
+  const n = el("div", "off-note " + kind);
+  n.id = "offnote";
+  n.setAttribute("role", "status");
+  const head = el("div", "nh");
+  const ic = el("span", "offic");
+  ic.innerHTML = OFF_SVG;
+  if (kind === "first") {
+    head.append(ic, el("b", "", "Auto offload is on"));
+    const ok = el("button", "ok", "Got it");
+    ok.type = "button";
+    ok.onclick = closeOffNote;
+    n.append(head, el("p", "", "After each hand, everything above your buy-in goes to the balance."),
+      el("p", "strong", "Remembered on all tables and devices until you turn it off."), ok);
+  } else {
+    const me = state.seats[state.you.seat];
+    const keep = state.aof ? state.aof_stack : me.stack;
+    head.append(ic, el("b", "", `Auto offload on · keeps ${fmt(keep)}`));
+    const off = el("button", "offb", "Turn off");
+    off.type = "button";
+    off.onclick = () => { closeOffNote(); toggleOffload(); };
+    n.append(head, el("span", "sub", "extra after each hand → balance"), off);
+    offNoteTimer = setTimeout(closeOffNote, 5000);
+  }
+  document.body.append(n);
+}
+function offloadSitNote(s) {
+  const seated = Boolean(s.you && s.seats[s.you.seat]);
+  const key = seated ? `${s.code}:${s.you.seat}` : null;
+  if (key && key !== offSatKey && s.offload_me) offNote("sit");   // только что сел — напомнить
+  offSatKey = key;
 }
