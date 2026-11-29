@@ -283,6 +283,8 @@ def save_cash(force=False, extra=()):
             if extra:
                 raise                      # вход / докупка прямо сейчас: не хватило — их отменит тот, кто вызвал
             moves = wallet_fix_short(moves)   # из очереди: невозможное убираем, остальное пишем
+            states = [t.cash_snapshot() for t in TABLES.values()]   # стеки поменялись (снят неоплаченный долив)
+            key = json.dumps(states, sort_keys=True)
             profiles.wallet_commit(moves, states)
     except Exception:
         wallet_requeue(moves)

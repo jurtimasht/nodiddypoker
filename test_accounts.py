@@ -1945,6 +1945,8 @@ async def wallet_stuck_queue():
         assert P.wallet_owner("set", "test", pid["WsAnn"], 0) is None
         assert server.save_cash(force=True)                    # не падает: невозможный долив убран
         assert not A.wallet_debits and a.stack == 3_000 and a.away, "долив снят со стека, игрок в sit out"
+        saved = next(st for st, _ in P.cash_load() if st["code"] == A.code)
+        assert next(ps["stack"] for ps in saved["players"] if ps["name"] == "WsAnn") == a.stack == 3_000, "в базе — стек без долива"
         ok("долив убран")
         c = sit(C, "WsCid", C.buyins[0])                       # посадки снова работают
         assert c.paid and P.wallet_moves(pid["WsCid"])[0]["reason"] == "buyin"
