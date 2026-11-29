@@ -83,7 +83,8 @@ for tc in TABLE_CFG:
     t.on_hand_log = lambda table, hand: log_hand(table, hand)          # вся раздача — в базу (статистика игроков)
     t.on_show_log = lambda table, hand, seat: log_shown(table, hand, seat)
     t.wallet_debits = []                   # баланс Đ: доливы AoF, ещё не записанные в базу (пишутся вместе со снимком)
-    t.pay_topup = (lambda tt: lambda p, amount: pay_topup(tt, p, amount))(t)   # (pay_topup ниже) долив AoF — с баланса
+    t.pay_topup = (lambda tt: lambda p, amount: pay_topup(tt, p, amount))(t)
+    t.offload_ok = lambda: WALLET_ON       # баланс выключили — Auto offload у уже сидящих тоже не работает   # (pay_topup ниже) долив AoF — с баланса
     TABLES[t.code] = t
 DEFAULT_TABLE = next(iter(TABLES))
 connections = set()
@@ -757,15 +758,22 @@ def _handle(conn, data):
         # Без баланса Đ функции нет (выигрыш некуда «выводить»).
         if not WALLET_ON:
             return "The balance is off.", None
+        pid = conn.profile["id"]
+        key = f"offload:{pid}"
+        if too_many(key, limit=40):              # 40 переключений за 10 минут хватит любому
+            return SLOW_DOWN, None
+        failed(key)
         value = data.get("value") is True
-        profiles.set_offload(conn.profile["id"], value)
-        offload_pref[conn.profile["id"]] = value
-        conn.changed = False
-        for t in TABLES.values():
-            for q in t.players():
-                if q.pid == conn.profile["id"] and q.offload != value:
-                    q.offload = value
-                    conn.changed = True
+        conn.offload_tables = []
+        if offload_pref.get(pid) != value:
+            conn.offload_tables.append(conn.table)   # свой открытый стол — переключатель в верхней панели       # в базу и рассылка — только если правда поменялось
+            profiles.set_offload(pid, value)
+            offload_pref[pid] = value
+            conn.offload_tables += [t for t in all_tables() if any(q.pid == pid for q in t.players())]
+            for t in TABLES.values():
+                for q in t.players():
+                    if q.pid == pid:
+                        q.offload = value
         return None, {"type": "offload", "value": value}
 
     # Дальше — только команды окна стола. Вкладка лобби (даже если держит место) за столом не пишет в чат,
@@ -951,8 +959,12 @@ async def ws_handler(request):
             await send_wallet_notes()
             if conn.table:
                 await send_fair_notes(conn.table)
-            if data.get("type") in ("away_all", "offload"):
-                if conn.changed or data.get("type") == "offload":
+            if data.get("type") == "offload":
+                # Auto offload: только столы этого игрока (значок у места) и свой открытый стол (переключатель)
+                for t in {t for t in getattr(conn, "offload_tables", ()) if t is not None}:
+                    await broadcast(t)
+            elif data.get("type") == "away_all":
+                if conn.changed:
                     await broadcast()                   # «Sit out all» меняет все мои столы (без изменений — молчим)
             elif data.get("type") not in QUIET:
                 # окно стола — разослать свой стол; лобби — только при входе, если держит место (онлайн-пометка)

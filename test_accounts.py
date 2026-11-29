@@ -2108,6 +2108,15 @@ async def wallet_offload():
                     await ws.send_json({"type": "offload", "value": True})
                     assert (await until(ws, lambda m: m.get("type") == "offload"))["value"] is True
                     assert P.by_id(pid[n])["offload"] == 1, "настройка — в профиле"
+                    writes = []
+                    real = P.set_offload
+                    P.set_offload = lambda *a: (writes.append(a), real(*a))
+                    try:                                         # то же значение ещё раз — в базу не пишем
+                        await ws.send_json({"type": "offload", "value": True})
+                        await until(ws, lambda m: m.get("type") == "offload")
+                        assert writes == [], writes
+                    finally:
+                        P.set_offload = real
                 await ws.send_json({"type": "sit", "buyin": C.buyins[0]})
                 await until(ws, lambda m: m.get("type") == "token" and m["token"])
                 socks[n] = ws
@@ -2158,6 +2167,15 @@ async def wallet_offload():
                 if m.get("type") in ("error", "offload"):
                     break
             assert m["type"] == "error" and P.by_id(pid["OfBob"])["offload"] == 0, "без баланса — нельзя"
+            # баланс выключили, а за столом сидит игрок с баланса и с offload (восстановлен из снимка) — не переводим
+            q, err = C.add_player("tok-off", "OfOld", C.buyins[0], 999_999)
+            assert q, err
+            q.paid, q.offload, q.stack = True, True, C.buyins[0] * 2
+            C.cashouts.clear()
+            C.auto_offload()
+            assert q.stack == C.buyins[0] * 2 and not C.cashouts, "без баланса offload не работает"
+            C.remove_player(q)
+            C.cashouts.clear()
             await ws.close()
     finally:
         server.WALLET_ON = False

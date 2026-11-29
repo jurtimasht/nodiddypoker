@@ -381,6 +381,7 @@ class Table:
         self.rebuy_sig = ()           # кто сейчас докупается (чтобы заметить начало и конец отсчёта)
         self.settled = False          # раздача доиграна, банк раздан (finish_hand) — см. cash_snapshot
         self.rabbit = None            # Rabbit hunt: карты, что пришли бы (только на сервере, пока никто не нажал)
+        self.offload_ok = lambda: True  # Auto offload разрешён (server.py: только пока включён баланс Đ)
         self.offloaded = None         # последний Auto offload {"id", "seats": {место: сколько}} — сумму видит только сам игрок
         self.offload_seq = 0
         self.cashouts = []            # баланс Đ: (pid, сколько, причина) — встал с фишками с баланса; server.py вернёт их на баланс
@@ -650,7 +651,7 @@ class Table:
     def auto_offload(self):
         """Только кэш (и AoF) с бай-ином с баланса; в турнире нет. Между раздачами, банк уже раздан (settled).
         Лишнее уходит в очередь cashouts (причина «offload»): server.py пишет её вместе со снимком стола."""
-        if self.mtt:
+        if self.mtt or not self.offload_ok():
             return
         done = {}
         for p in self.players():
