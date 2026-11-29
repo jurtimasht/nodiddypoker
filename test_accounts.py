@@ -1902,6 +1902,87 @@ async def wallet_owner_api():
     print("баланс Đ, хозяин: 403 не хозяину, выдать / поставить / сброс — в журнале: OK")
 
 
+async def wallet_stuck_queue():
+    """Движение из очереди, которое записать нельзя (хозяин поменял баланс, пока долив ждал записи; профиль удалили,
+    пока кэш-аут ждал записи), не застревает: хозяйские действия сначала пишут очередь, а страховка в save_cash
+    убирает невозможное — снимки и посадки дальше работают, журнал сходится."""
+    P = server.profiles
+    server.fails.clear()
+    server.MTT = None
+    A, C = server.TABLES["10"], server.TABLES["4"]
+    for t in server.TABLES.values():
+        for p in t.players():
+            t.remove_player(p)
+        t.cashouts.clear()
+        t.wallet_debits.clear()
+    server.save_cash(force=True)
+    server.WALLET_ON = True
+    base = P.wallet_audit()["drift"]
+    def ok(where):
+        server.save_cash(force=True)
+        a = P.wallet_audit(at_tables=wallet_paid_at_tables())
+        assert a["journal_ok"] and a["drift"] == base, (where, a, base)
+    names = ("WsAnn", "WsBob", "WsCid")
+    for n in names:
+        P.db.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, 'x', ?)", (n, n.casefold(), time.time()))
+    P.db.commit()
+    pid = {n: P.by_name(n)["id"] for n in names}
+    def sit(t, n, amount):
+        p, e = t.add_player("tok" + n, n, amount, pid[n])
+        assert not e, e
+        p.paid = True
+        p.connections = p.table_conns = 1
+        server.save_cash(extra=[(pid[n], -amount, "buyin", t.code)])
+        return p
+    try:
+        a = sit(A, "WsAnn", A.aof_stack)
+        b = sit(A, "WsBob", A.aof_stack)
+        # (а) страховка: долив ждёт записи, а баланс уже 0 (хозяин поменял его в обход очереди)
+        b.stack += a.stack - 3_000
+        a.stack = 3_000
+        A.auto_topup()
+        assert A.wallet_debits and a.stack == A.aof_stack
+        assert P.wallet_owner("set", "test", pid["WsAnn"], 0) is None
+        assert server.save_cash(force=True)                    # не падает: невозможный долив убран
+        assert not A.wallet_debits and a.stack == 3_000 and a.away, "долив снят со стека, игрок в sit out"
+        ok("долив убран")
+        c = sit(C, "WsCid", C.buyins[0])                       # посадки снова работают
+        assert c.paid and P.wallet_moves(pid["WsCid"])[0]["reason"] == "buyin"
+        # (б) страховка: кэш-аут ждёт записи, а профиль уже удалён
+        C.leave(c)
+        assert C.cashouts
+        P.delete_profile(pid["WsCid"])
+        assert server.save_cash(force=True) and not C.cashouts, "кэш-аут на удалённый профиль убран, снимки пишутся"
+        assert P.wallet_audit()["journal_ok"]
+        base -= C.buyins[0]                                    # его стек ушёл вместе с профилем (в журнале ошибок)
+        ok("кэш-аут убран")
+        # хозяйские действия сначала пишут очередь: долив записан до «set 0», а не потерян
+        a.away = False
+        P.wallet_owner("set", "test", pid["WsAnn"], 50_000)
+        A.auto_topup()
+        assert A.wallet_debits
+        async with TestClient(TestServer(server.make_app())) as cl:
+            r = await cl.post("/api/wallet/admin", json={"action": "set", "pid": pid["WsAnn"], "amount": 0}, headers=OWNER)
+            assert r.status == 200, await r.text()
+            assert not A.wallet_debits and a.stack == A.aof_stack and not a.away
+            assert [m["reason"] for m in P.wallet_moves(pid["WsAnn"])[:2]] == ["owner_set", "topup"]
+            ok("хозяин после записи очереди")
+            # удаление профиля: его кэш-аут записывается раньше
+            A.leave(b)
+            assert A.cashouts
+            r = await cl.post("/api/admin", json={"action": "delete", "id": pid["WsBob"]}, headers=OWNER)
+            assert r.status == 200 and not A.cashouts
+            assert any(m["reason"] == "cashout" for m in P.wallet_moves(pid["WsBob"]))
+        for p in list(A.players()):
+            A.leave(p)
+        server.save_cash(force=True)
+        a2 = P.wallet_audit(at_tables=wallet_paid_at_tables())
+        assert a2["journal_ok"], a2
+    finally:
+        server.WALLET_ON = False
+    print("баланс Đ: невозможное движение в очереди не застревает, хозяин сначала пишет очередь: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -1932,6 +2013,7 @@ def main():
     asyncio.run(wallet_tables())
     wallet_fuzz()
     asyncio.run(wallet_owner_api())
+    asyncio.run(wallet_stuck_queue())
     print("accounts ok")
 
 

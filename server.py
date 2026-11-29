@@ -221,6 +221,49 @@ def pay_topup(t, p, amount):
     return True
 
 
+def flush_wallet():
+    """Записать накопленные движения баланса прямо сейчас (перед действиями хозяина с балансом и профилями)."""
+    try:
+        save_cash(force=True)
+    except Exception as exc:
+        log_error("cash save", exc)
+
+
+def wallet_fix_short(moves):
+    """Страховка: движение из очереди, которое записать нельзя никогда, иначе застряло бы и держало все снимки.
+    Кэш-аут на удалённый профиль — убрать (в журнал ошибок). Долив, на который баланса уже нет (хозяин успел
+    поменять баланс), — убрать, долитое снять со стека (если раздача не идёт), игрока — в sit out."""
+    ok = []
+    # сначала то, что приходит на баланс (кэш-ауты), потом списания: встал после долива — долив оплачен из его же стека
+    for pid, delta, reason, code in sorted(moves, key=lambda m: m[1] < 0):
+        if profiles.by_id(pid) is None:
+            log_error("wallet", RuntimeError(f"dropped {reason} {delta} for deleted profile {pid} at table {code}"))
+            continue
+        if delta < 0:
+            w = profiles.wallet_get(pid)
+            have = (w["balance"] if w else 0) + sum(d for q, d, _r, _c in ok if q == pid)
+            if have + delta < 0:
+                t = TABLES.get(code)
+                p = next((x for x in t.players() if x.pid == pid), None) if t is not None else None
+                amount = -delta
+                if p is not None and not (t.running and p.in_hand) and p.stack >= amount:
+                    p.stack -= amount              # долив не оплачен — его нет
+                    p.bought -= amount
+                    t.book(p.name)["bought"] -= amount
+                    lost = 0
+                else:
+                    lost = amount - max(0, have)   # фишки уже в игре: берём сколько есть, остальное — в журнал ошибок
+                    if have > 0:
+                        ok.append((pid, -have, reason, code))
+                if p is not None:
+                    p.away = True
+                    t.say(f"{p.name} can't top up: not enough balance. Sitting out.")
+                log_error("wallet", RuntimeError(f"{reason} {delta} for {pid} at table {code}: balance {have}, not paid {lost}"))
+                continue
+        ok.append((pid, delta, reason, code))
+    return ok
+
+
 def save_cash(force=False, extra=()):
     """Снимок кэш-столов. Вместе с ним, ОДНОЙ транзакцией, — движения баланса Đ (накопленные столами и extra:
     вход или докупка прямо сейчас). Не записалось — в базе всё по-старому; extra не повторяем (ошибка — вызвавшему)."""
@@ -234,7 +277,13 @@ def save_cash(force=False, extra=()):
     if not moves and not extra and key == _cash_saved["key"]:
         return False
     try:
-        profiles.wallet_commit(list(extra) + moves, states)
+        try:
+            profiles.wallet_commit(list(extra) + moves, states)
+        except profiles.WalletShort:
+            if extra:
+                raise                      # вход / докупка прямо сейчас: не хватило — их отменит тот, кто вызвал
+            moves = wallet_fix_short(moves)   # из очереди: невозможное убираем, остальное пишем
+            profiles.wallet_commit(moves, states)
     except Exception:
         wallet_requeue(moves)
         raise
@@ -1210,8 +1259,10 @@ async def api_wallet_claim(request):
 
 def wallet_admin_view(pid=None):
     """Для хозяина: включён ли баланс, балансы игроков, журнал (последние 100 или одного игрока), сходимость."""
-    paid = sum(p.stack + p.total for t in TABLES.values() for p in t.players() if p.paid)
-    seated = {p.pid: p.stack + p.total for t in TABLES.values() for p in t.players() if p.paid and p.pid is not None}
+    def held(t, p):                    # как в снимке стола: вложенное в раздачу — пока банк не раздан (settled)
+        return p.stack + (p.total if t.running and not t.settled else 0)
+    paid = sum(held(t, p) for t in TABLES.values() for p in t.players() if p.paid)
+    seated = {p.pid: held(t, p) for t in TABLES.values() for p in t.players() if p.paid and p.pid is not None}
     players = [{**r, "at_tables": seated.get(r["id"], 0)} for r in profiles.wallet_richest(1000)]
     return {"on": WALLET_ON, "start": profiles.WALLET["start"], "claim": profiles.WALLET["claim"],
             "hours": profiles.WALLET["period"] / 3600, "players": players,
@@ -1229,6 +1280,7 @@ async def api_wallet_admin(request):
             return err("No such player.", 404)
         return web.json_response(wallet_admin_view(pid), headers={"Cache-Control": "private, no-store"})
     data = await json_body(request)
+    flush_wallet()                     # ожидающие доливы и кэш-ауты — в базу раньше, чем хозяин поменяет баланс (без await)
     action = data.get("action")
     if action not in ("grant", "set", "reset"):
         return err("Unknown action.")
@@ -1530,6 +1582,7 @@ async def api_admin(request):
     if action == "delete":
         if table_of_pid(target["id"]):
             return err("This player is seated at a table — wait until they leave.", 409)
+        flush_wallet()                       # его кэш-аут (только что встал) — на баланс раньше, чем профиль удалится
         profiles.delete_profile(target["id"])
         for conn in list(connections):       # открытые вкладки этого игрока — закрыть
             if conn.profile and conn.profile["id"] == target["id"]:
