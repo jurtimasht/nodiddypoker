@@ -422,6 +422,16 @@
   // ---------- шаблоны: фразы с ником, суммой, числом ----------
   const A = "([+−-]?\\d[\\d,.]*(?:k)?(?: BB)?)";          // сумма: «1,500», «15 BB», «0.5 BB», «10k»
   const hand = (s) => s.split(" / ").map((x) => RU[x] || x).join(" / ");
+  // баланс Đ (кошелёк): лобби — карточка, Collect, Richest
+  Object.assign(RU, {
+    "Balance": "Баланс", "Collect ": "Забрать ", "Collected": "Забрано", "Next in ": "Ещё через ", "balance": "баланс",
+    "Leaderboard": "Рейтинг", "Diddy points": "Очки Diddy", "Richest": "Богачи",
+    "Who has the most play chips on balance. Updates after every session.": "У кого больше всего фишек на балансе. Обновляется после каждой игры.",
+    "The balance is off.": "Баланс выключен.",
+    "Up to 4 tables at once (cash, AoF and tournament together). Tournaments are not paid from the balance.":
+      "До 4 столов сразу (кэш, AoF и турнир вместе). Турниры — не с баланса.",
+    "· buy-in ": "· бай-ин ",
+  });
   const POT = { "Pot": "Банк", "Main pot": "Основной банк" };
   const potName = (s) => POT[s] || s.replace(/^Side pot (\d+)$/, "Побочный банк $1");
   const MONTHS = { January: "января", February: "февраля", March: "марта", April: "апреля", May: "мая", June: "июня",
@@ -727,6 +737,13 @@
     [/^stack (\S+) · auto rebuy$/, (m) => `стек ${m[1]} · автодокупка`],
     [/^from (\S+) BB$/, (m) => `от ${m[1]} BB`],
     [/^(\S+) · buy-in (\S+)$/, (m) => `${m[1]} · бай-ин ${m[2]}`],
+    // баланс Đ
+    [/^Free ([\d,]+) play chips every hour$/, (m) => `Бесплатно ${m[1]} фишек каждый час`],
+    [/^Next ([\d,]+) in (\d+:\d\d)$/, (m) => `Следующие ${m[1]} через ${m[2]}`],
+    [/^Balance ([\d,]+)$/, (m) => `Баланс ${m[1]}`],
+    [/^(\d+) tables? · (\d+) playing · buy-in from your balance $/, (m) => `${m[1]} столов · играют ${m[2]} · бай-ин с баланса `],
+    [/^Below (\S+) before a hand — topped back up from your balance\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} перед раздачей — доливаем до ${m[1]} с баланса. Выиграл больше — твоё.`],
+    [/^Too early: next free chips in (\d+:\d\d)\.$/, (m) => `Рано: следующие бесплатные фишки через ${m[1]}.`],
     [/^(.+) tops up (.+) to (.+)\.$/, (m) => `${m[1]}: докупка ${m[2]} до ${m[3]}.`],
     [/^(.+ \/ .+)$/, (m) => (m[1].split(" / ").every((x) => RU[x]) ? hand(m[1]) : null)],   // «Two pair / Pair» — и из нескольких слов   // «Flush / Two pair»
   ];

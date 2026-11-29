@@ -216,6 +216,33 @@ def restore_cash():
         print(f"cash tables restored: {seated} players", flush=True)
 
 
+# ---------- баланс Đ: что показать игроку и кому сказать, что баланс изменился ----------
+wallet_notes = []               # (pid, доп. поля) — разослать во все вкладки игрока {"type": "wallet", ...}
+
+
+def wallet_view(pid, force=False):
+    """Баланс для браузера: сумма, сколько секунд до Collect (решает сервер), сколько и как часто.
+    None — баланс выключен (force — показать всё равно: например, вернулись фишки за стол, купленные с баланса)."""
+    if pid is None or not (WALLET_ON or force):
+        return None
+    w = profiles.wallet_get(pid)
+    if w is None:
+        return None
+    return {"balance": w["balance"], "left": profiles.wallet_claim_left(w["last_claim"]),
+            "claim": profiles.WALLET["claim"], "period": profiles.WALLET["period"]}
+
+
+async def send_wallet_notes():
+    while wallet_notes:
+        pid, extra = wallet_notes.pop(0)
+        view = wallet_view(pid, force=bool(extra))
+        if view is None:
+            continue
+        for conn in list(connections):
+            if conn.profile is not None and conn.profile["id"] == pid:
+                await send(conn, {"type": "wallet", "wallet": view, **extra})
+
+
 MAX_TABLES = 4                  # за сколькими столами можно сидеть сразу (кэш + турнир), решение Саши
 
 
@@ -470,6 +497,8 @@ def _handle(conn, data):
         conn.window = not conn.lobby and data.get("window") is True
         token = str(data.get("token") or "")
         pid = conn.profile["id"]
+        if WALLET_ON:
+            wallet_notes.append((pid, {}))      # баланс Đ — в шапку лобби и в окно «Сесть»
         if not conn.lobby and table is None:
             # Окно стола, которого нет (стол турнира закрыли, турнир кончился, старый адрес): не подсовываем чужой Main.
             # Игрок сейчас в турнире — открыть его стол; иначе — экран «стол закрыт».
@@ -727,6 +756,7 @@ async def ws_handler(request):
                         await send(other, note)
             if error:
                 await send(conn, {"type": "error", "text": error})
+            await send_wallet_notes()
             if conn.table:
                 await send_fair_notes(conn.table)
             if data.get("type") == "away_all":
@@ -872,6 +902,8 @@ def lobby_data(request):
         "online": online_list(),                     # кто сейчас на сайте
         "update": update_status() if is_owner(request) else None,   # обновления с GitHub — только хозяину
         "leaders": profiles.leaderboard(),          # рейтинг Diddy
+        "wallet": wallet_view(me["id"]),            # баланс Đ (None — выключен)
+        "richest": profiles.wallet_richest() if WALLET_ON else None,   # вкладка Richest
         "since": profiles.diddy_since(),
         "news": profiles.news_list(),
     }
@@ -1059,6 +1091,27 @@ async def api_login(request):
         failed(ip, name)
         return err(error, 401)
     return web.json_response({"token": token, "me": profiles.public(prof)})
+
+
+async def api_wallet_claim(request):
+    """Collect: бесплатные фишки раз в период. Проверка «прошёл ли час» и запись — в базе одним шагом."""
+    await json_body(request)
+    me = me_from(request)
+    if me is None:
+        return err("Log in first.", 401)
+    if not WALLET_ON:
+        return err("The balance is off.", 404)
+    key = f"claim:{me['id']}"
+    if too_many(key, limit=30):                   # 30 нажатий за 10 минут хватит любому
+        return err(SLOW_DOWN, 429)
+    failed(key)
+    _bal, error = profiles.wallet_claim(me["id"])
+    view = wallet_view(me["id"])
+    if error:
+        return web.json_response({"error": f"Too early: next free chips in {view['left'] // 60:02d}:{view['left'] % 60:02d}.",
+                                  "wallet": view}, status=409)
+    wallet_notes.append((me["id"], {}))           # другие вкладки этого игрока (окна столов) — тоже новый баланс
+    return web.json_response({"wallet": view})
 
 
 async def api_logout(request):
@@ -1516,6 +1569,10 @@ async def ticker(_app):
                 save_cash()
             except Exception as exc:
                 log_error("cash save", exc)
+            try:
+                await send_wallet_notes()
+            except Exception as exc:
+                log_error("wallet notes", exc)
     task = asyncio.create_task(loop())
     yield
     task.cancel()
@@ -1540,6 +1597,7 @@ def make_app():
         web.post("/api/register", api_register),
         web.post("/api/login", api_login),
         web.post("/api/logout", api_logout),
+        web.post("/api/wallet/claim", api_wallet_claim),
         web.post("/api/password", api_password),
         web.post("/api/profile", api_profile),
         web.post("/api/admin", api_admin),

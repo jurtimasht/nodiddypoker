@@ -1133,3 +1133,71 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .rd-tt th { white-space: nowrap; }
 @media (max-width: 1300px) { .rd-tt .who .names { display: none; } }
 @media (min-width: 1181px) and (max-width: 1300px) { .rd-tt th:nth-child(2), .rd-tt td.who { display: none; } }
+
+/* ===== Баланс Đ (макет дизайнера 2026-11-28, финал): знак, карточка в меню, Collect, таблетка на телефоне, Richest ===== */
+:root { --gold-d: #ffd27a; --gold-d2: #d9962b; }
+.dm { display: inline-block; width: .92em; height: .92em; vertical-align: -.1em; margin-right: .16em; }
+.dm svg { display: block; width: 100%; height: 100%; }
+.damt { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.damt .dm { color: var(--gold-d); }
+.coin { display: inline-grid; flex: none; } .coin svg { display: block; }
+/* меню слева (компьютер): карточка баланса над EN/RU */
+.balbox, .balpill, .balrow { display: none; }
+.balbox[hidden], .balpill[hidden], .balrow[hidden] { display: none !important; }
+@media (min-width: 821px) and (min-height: 501px), (min-width: 821px) and (pointer: fine) {
+  .balbox { display: grid; gap: 10px; padding: 12px; margin-bottom: 4px; border-radius: 14px; background: linear-gradient(#1d1530, #140e22);
+    border: 1px solid #ffd27a33; box-shadow: inset 0 1px 0 #ffffff10, 0 0 24px #ffd27a10; }
+  .bal-head { display: flex; align-items: center; gap: 10px; }
+  .bal-txt { display: grid; gap: 1px; min-width: 0; }
+  .bal-txt .k { font: 700 11px var(--font-display); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .bal-txt .damt.big { font: 800 22px/1.1 var(--font-display); color: #fff; }
+  .bal-txt .damt.mid { display: none; }
+  .balbox .collect.sm { display: none; }
+}
+.damt.glow { color: #fff4d6 !important; text-shadow: 0 0 14px #ffd27acc; transition: text-shadow .4s; }
+.collect { display: flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-height: 44px; padding: 8px 10px; border-radius: 11px; border: 0;
+  font: 800 15px var(--font-display); letter-spacing: .02em; color: #2a1800; background: linear-gradient(#ffe08f, #e8a93a); box-shadow: 0 3px 0 #7a4d0c, 0 0 18px #ffd27a55, inset 0 1px 0 #fff8; cursor: pointer; }
+.collect:disabled { cursor: default; }
+.collect .damt .dm { color: #2a1800; }
+.collect.got { background: #1f3a2a; color: #8ff0b8; box-shadow: none; border: 1px solid #3ee08a66; }
+.collect.wait { position: relative; flex-wrap: wrap; gap: 2px 4px; background: #ffffff08; border: 1px dashed #5c4d80; color: var(--muted); box-shadow: none; cursor: default; font: 600 14px var(--font-ui, Inter); overflow: hidden; }
+.collect.wait b { color: #fff; font: 800 15px var(--font-display); font-variant-numeric: tabular-nums; }
+.collect.wait .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #ffffff10; }
+.collect.wait .bar i { display: block; height: 100%; background: linear-gradient(90deg, #d9962b, #ffd27a); }
+/* узкое меню: монета, короткая сумма, маленькая кнопка «+500k» / «42:17» */
+@media (min-width: 821px) and (max-width: 1180px) and (min-height: 501px), (min-width: 821px) and (max-width: 1180px) and (pointer: fine) {
+  .balbox { padding: 8px 6px; gap: 6px; }
+  .bal-head { flex-direction: column; gap: 4px; }
+  .bal-txt { justify-items: center; }
+  .bal-txt .k { font-size: 9.5px; letter-spacing: .08em; }
+  .bal-txt .damt.big { display: none; }
+  .bal-txt .damt.mid { display: inline; font: 800 15px var(--font-display); color: #fff; }
+  .balbox .collect.lg { display: none; }
+  .balbox .collect.sm { display: flex; font-size: 13px; padding: 6px 2px; }
+  .balbox .collect.sm.wait { font-size: 12px; } .balbox .collect.sm.wait b { font-size: 13px; }
+}
+/* телефон: таблетка в шапке, Collect — строкой на Home */
+@media (max-width: 820px), (max-height: 500px) and (pointer: coarse) {
+  .balbox { display: none; }
+  .balpill { display: inline-flex; align-items: center; gap: 6px; height: 40px; min-width: 44px; padding: 0 10px 0 6px; border-radius: 999px; position: relative; flex: none;
+    background: #1d1530; border: 1px solid #ffd27a44; color: #fff; font: 800 15px var(--font-display); cursor: pointer; }
+  .balpill .rdot { position: absolute; top: -2px; right: -2px; width: 11px; height: 11px; border-radius: 50%; background: #3ee08a; box-shadow: 0 0 0 2px #0b0812, 0 0 8px #3ee08a; }
+  .top .brand { min-width: 0; }
+}
+@media (max-width: 820px) { .balrow { display: block; flex-basis: 100%; margin-top: 8px; } .balrow .collect { min-height: 48px; font-size: 16px; } }
+@media (max-width: 480px) { .top .brand.hasbal { font-size: 0; gap: 0; } }   /* телефон с балансом: слово убираем, круглый знак остаётся */
+.rd-chip.bal { border-color: #ffd27a44; }
+.rd-chip.bal .damt { font: 800 1em var(--font-display); color: #fff; }
+/* монеты летят к балансу после Collect */
+.flycoin { position: fixed; z-index: 99; left: 0; top: 0; filter: drop-shadow(0 0 6px #ffd27a99); pointer-events: none; will-change: transform, opacity; }
+.flyplus { position: fixed; z-index: 99; font: 800 18px var(--font-display); color: var(--gold-d); text-shadow: 0 0 12px #ffd27a99; pointer-events: none;
+  animation: flyplus 1.4s ease-out forwards; }
+.flyplus .dm { color: var(--gold-d); }
+@keyframes flyplus { 0% { opacity: 0; transform: translateY(8px); } 15% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-18px); } }
+/* рейтинг: вкладки Diddy points / Richest */
+.lbtabs { display: flex; gap: 6px; margin: 0 0 10px; }
+.lbtabs[hidden] { display: none; }
+.lbtabs button { flex: 1; min-height: 36px; border-radius: 10px; border: 1px solid var(--line); background: #ffffff06; color: var(--muted); font: 700 13px var(--font-display); cursor: pointer; }
+.lbtabs button.on { background: var(--mix); color: #fff; border-color: transparent; }
+.leaders td.rich { text-align: right; white-space: nowrap; font: 800 16px var(--font-display); color: #fff; padding-left: 10px; }
+.rd-tt .dbuy .damt { white-space: nowrap; }

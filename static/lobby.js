@@ -7,6 +7,7 @@ function load(key) { try { return localStorage.getItem(key) || ""; } catch (e) {
 function save(key, value) { try { value ? localStorage.setItem(key, value) : localStorage.removeItem(key); } catch (e) {} }
 
 let data = null;
+let wal = null, walAt = 0, walScene = "", walGlow = 0;   // баланс Đ (см. «баланс Đ» внизу)
 const fmt = (n) => Number(n).toLocaleString("en-US");
 
 function el(tag, className, text) {
@@ -62,6 +63,7 @@ function message(text) {
 async function refresh() {
   try {
     data = await api("GET", "api/lobby");
+    if (!walScene) { wal = data.wallet || null; walAt = performance.now(); }   // баланс Đ (null — выключен)
     render();
   } catch (e) { message(e.message); }
 }
@@ -139,7 +141,8 @@ function tableState(t) {
 
 // Самый людный обычный стол со свободным местом (не heads-up): сначала выбранной игры, иначе любой
 function quickTable(kind, aof = false, stake = "all") {
-  const pick = (list) => list.filter((t) => !isHU(t) && freeSeats(t) > 0 && !seatedAt(t.id))
+  const afford = (t) => !wal || wal.balance >= (t.buyins ? t.buyins[0] : t.min_buyin);   // баланс Đ: только по карману
+  const pick = (list) => list.filter((t) => !isHU(t) && freeSeats(t) > 0 && !seatedAt(t.id) && afford(t))
     .sort((a, b) => b.seated.length - a.seated.length)[0];
   if (aof) return pick(aofTables());
   const pool = cashTables().filter((t) => stakePass(t, stake));
@@ -157,8 +160,12 @@ function tableRow(t, opts = {}) {
   const names = t.seated.map((p) => p.name).join(", ");
   const meta = el("div", "tmeta");
   meta.append(tableState(t), el("span", "mcount", `${t.seated.length}/${t.seats}` + (names ? ` · ${names}` : "")));
-  if (opts.buy) meta.append(el("span", "buy", "· " + (t.aof ? `stack ${fmt(t.min_buyin)} (${t.min_buyin / t.bb} BB) · auto rebuy`
-    : t.buyins ? `buy-in ${t.buyins.map(short).join(" / ")}` : `buy-in from ${short(t.min_buyin)}`)));
+  if (opts.buy) {
+    const buy = el("span", "buy", "· " + (t.aof ? `stack ${fmt(t.min_buyin)} (${t.min_buyin / t.bb} BB) · auto rebuy`
+      : t.buyins ? `buy-in ${t.buyins.map(short).join(" / ")}` : `buy-in from ${short(t.min_buyin)}`));
+    if (wal && !t.aof) buy.replaceChildren("· buy-in ", Dw.dmEl(), t.buyins ? t.buyins.map(short).join(" / ") : `from ${short(t.min_buyin)}`);
+    meta.append(buy);
+  }
   info.append(tableName(t), el("div", "tstakes", gameText(t, opts.short)), meta);
   const who = el("div", "twho");
   const faces = el("div", "faces");
@@ -227,12 +234,13 @@ function render() {
   $("aofcount").textContent = atAof;
 
   renderMe(me);
+  renderBalance();
   renderSeatbar();
   placeSeatbar(view);
   renderUpdate();
   renderQuick();
   renderOnline(me);
-  if (view === "home") { renderLeaders(me); renderNews(); renderHome(); loadMtt(); }
+  if (view === "home") { renderLeaders(me); renderRichTabs(me); renderNews(); renderHome(); loadMtt(); }
   if (view === "mtt") { placeMttCard(); if (mtt) renderMtt(); loadMtt(); }
   if (view === "cash") { renderCash(); if (Date.now() - mttAt > 30000) loadMtt(); }
   if (view === "aof") { renderAof(); if (Date.now() - mttAt > 30000) loadMtt(); }   // и метка LIVE у MTT в меню
@@ -487,7 +495,11 @@ function cashRow(t) {
   const c4 = el("td");
   const c4i = el("div", "tcell");
   if (t.aof) c4i.append(el("span", "", `${fmt(t.min_buyin)} · ${t.min_buyin / t.bb} BB`), el("span", "muted small", "auto rebuy"));
-  else c4i.append(el("span", "", t.buyins ? t.buyins.map(short).join(" / ") : `from ${short(t.min_buyin)}`), el("span", "muted small", buyBB(t)));
+  else {
+    const amt = el("span", "", t.buyins ? t.buyins.map(short).join(" / ") : `from ${short(t.min_buyin)}`);
+    if (wal) amt.prepend(Dw.dmEl());                     // баланс включён: бай-ин — в Đ, с баланса
+    c4i.append(amt, el("span", "muted small", buyBB(t)));
+  }
   c4.append(c4i);
   const c5 = el("td", "fill");
   const bar = el("span", "rd-bar");
@@ -518,7 +530,9 @@ function renderCashTable() {
   const cash = cashTables();
   const players = cash.reduce((n, t) => n + t.seated.length, 0);
   const head = el("div", "rd-chead");
-  head.append(el("h2", "", "Cash tables"), el("span", "muted small", `${cash.length} tables · ${players} playing · you pick the buy-in when you sit`));
+  const sub = el("span", "muted small", `${cash.length} tables · ${players} playing · you pick the buy-in when you sit`);
+  if (wal) sub.replaceChildren(`${cash.length} tables · ${players} playing · buy-in from your balance `, Dw.dAmt(wal.balance, { short: true }));
+  head.append(el("h2", "", "Cash tables"), sub);
   const quick = el("a", "go quickseat", "Quick seat");
   quick.href = "#";
   head.append(quick);                                   // обработчик — общий для всех .quickseat (document click)
@@ -560,7 +574,8 @@ function renderCashTable() {
     tr.append(td);
     tb.append(tr);
   }
-  box.replaceChildren(head, chips, stakeChips(renderCashTable), tb, el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."));
+  box.replaceChildren(head, chips, stakeChips(renderCashTable), tb, el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."
+    + (wal ? " Tournaments are not paid from the balance." : "")));
   renderQuick();                                        // новая кнопка Quick seat — с адресом стола
 }
 
@@ -568,7 +583,8 @@ function renderCashTable() {
 const AOF_RULES = [
   (t) => `Everyone sits with ${fmt(t.min_buyin)} (${t.min_buyin / t.bb} BB).`,
   () => "Only two moves: All-in or Fold. 10 seconds each.",
-  (t) => `Below ${fmt(t.min_buyin)} before a hand — topped back up. Win more — you keep it.`,
+  (t) => wal ? `Below ${fmt(t.min_buyin)} before a hand — topped back up from your balance. Win more — you keep it.`
+    : `Below ${fmt(t.min_buyin)} before a hand — topped back up. Win more — you keep it.`,
   () => "Diddy points count here too.",
 ];
 function renderAof() {
@@ -722,6 +738,7 @@ function renderOnline(me) {
 
 // Diddy leaderboard (кто сколько фаворитов переехал): на Home первые 5, «Full table» — все
 let leadersAll = false;
+let lbMode = load("poker-lb") === "rich" ? "rich" : "diddy";   // вкладка рейтинга: Diddy points / Richest
 // Рейтинг Diddy (кто переезжает фаворитов): на Home первые 5, «Full table» — все
 function renderLeaders(me) {
   $("since").textContent = "since " + new Date(data.since * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -1067,6 +1084,7 @@ function presence() {
     if (msg.type === "lobby_chat_deleted") { chat.items = chat.items.filter((m) => m.id !== msg.id); renderChat(false); return; }
     if (msg.type === "error") { toast(msg.text); return; }
     if (msg.type === "mtt_seat") { tableReady(msg.table); return; }      // рассадка / пересадка / ребай в турнире
+    if (msg.type === "wallet") { if (!walScene) setWallet(msg.wallet); return; }   // баланс изменился (сел, встал, Collect)
     if (msg.type === "my_tables") {
       const codes = (l) => l.map((x) => x.code || "reg").sort().join();
       const changed = !data || codes(msg.tables) !== codes(myList());
@@ -1258,4 +1276,188 @@ function renderMtt() {
     if (window.syncMttCard) syncMttCard();
     $("rd-mlist").querySelectorAll(".rd-mit").forEach((x) => x.classList.toggle("on", x.getAttribute("href") === `#mtt/${first}`));
   }
+}
+
+// ---------- баланс Đ (кошелёк): карточка в меню, таблетка на телефоне, Collect, вкладка Richest ----------
+// Сервер присылает {balance, left (секунд до Collect), claim, period}; отсчёт идёт от времени, когда пришло.
+// Время следующего Collect решает только сервер — браузер лишь показывает отсчёт.
+function walletLeft() { return wal ? Math.max(0, Math.ceil(wal.left - (performance.now() - walAt) / 1000)) : 0; }
+function setWallet(w) {
+  const was = wal ? wal.balance : null;
+  wal = w || null;
+  walAt = performance.now();
+  if (wal && was != null && wal.balance !== was) walGlow = performance.now() + 1600;
+  renderBalance();
+}
+function collectBtn(small) {
+  const claim = wal.claim, left = walletLeft();
+  if (walScene === "got") {
+    const b = el("button", "collect got");
+    b.type = "button";
+    b.disabled = true;
+    b.append("✓ ", "Collected");
+    return b;
+  }
+  if (left <= 0) {
+    const b = el("button", "collect");
+    b.type = "button";
+    if (small) b.append(Dw.dAmt(claim, { plus: true, short: true }));
+    else b.append("Collect ", Dw.dAmt(claim));
+    b.title = `Free ${fmt(claim)} play chips every hour`;
+    b.onclick = () => collect(b);
+    return b;
+  }
+  const w = el("div", "collect wait");
+  w.title = `Next ${fmt(claim)} in ${Dw.mmss(left)}`;
+  const t = el("span", "t");
+  if (!small) t.append("Next in ");
+  t.append(el("b", "", Dw.mmss(Math.min(left, 5999))));
+  const bar = el("i", "bar"), fill = el("i");
+  fill.style.width = `${Math.max(0, Math.min(100, Math.round(100 - (left / wal.period) * 100)))}%`;
+  bar.append(fill);
+  w.append("⏱ ", t, bar);
+  return w;
+}
+function renderBalance() {
+  const on = Boolean(wal && data && data.me);
+  const top = document.querySelector(".top");
+  let box = $("balbox"), pill = $("balpill");
+  if (!box) { box = el("div", "balbox"); box.id = "balbox"; top.insertBefore(box, $("langspot")); }
+  if (!pill) {
+    pill = el("button", "balpill"); pill.id = "balpill"; pill.type = "button";
+    pill.onclick = () => { location.hash = "#home"; setTimeout(() => { const r = $("balrow"); if (r) r.scrollIntoView({ block: "center", behavior: "smooth" }); }, 50); };
+    top.insertBefore(pill, $("langspot"));
+  }
+  box.hidden = pill.hidden = !on;
+  document.querySelector(".top .brand").classList.toggle("hasbal", on);
+  const chips = document.querySelector(".rd-chips");
+  let chip = chips && chips.querySelector(".rd-chip.bal"), row = $("balrow");
+  if (!on) {
+    if (chip) chip.remove();
+    if (row) row.hidden = true;
+    return;
+  }
+  const glow = performance.now() < walGlow ? " glow" : "";
+  const head = el("div", "bal-head"), txt = el("div", "bal-txt");
+  txt.append(el("span", "k", "Balance"), Dw.dAmt(wal.balance, { cls: "big" + glow }), Dw.dAmt(wal.balance, { short: true, cls: "mid" + glow }));
+  head.append(Dw.coinEl(34), txt);
+  const lg = collectBtn(false), sm = collectBtn(true);
+  lg.classList.add("lg");
+  sm.classList.add("sm");
+  box.replaceChildren(head, lg, sm);
+  pill.replaceChildren(Dw.coinEl(20), el("b", "", Dw.dShort(wal.balance)), ...(walletLeft() <= 0 && !walScene ? [el("span", "rdot")] : []));
+  pill.setAttribute("aria-label", `Balance ${fmt(wal.balance)}`);
+  if (chips) {
+    if (!chip) { chip = el("span", "rd-chip bal"); chips.prepend(chip); }
+    chip.replaceChildren(Dw.dAmt(wal.balance, { cls: glow.trim() }), " ", "balance");
+    if (!row) { row = el("div", "balrow"); row.id = "balrow"; chips.after(row); }
+    row.hidden = false;
+    row.replaceChildren(collectBtn(false));
+  }
+}
+// раз в секунду — отсчёт до Collect (и конец подсветки)
+setInterval(() => { if (wal) renderBalance(); }, 1000);
+
+async function collect(btn) {
+  btn.disabled = true;
+  try {
+    const r = await api("POST", "api/wallet/claim", {});
+    const before = wal ? wal.balance : 0;
+    walScene = "got";
+    setWallet(r.wallet);
+    flyCoins(r.wallet.claim, before, r.wallet.balance);
+    setTimeout(() => { walScene = ""; renderBalance(); }, 1600);
+  } catch (e) {
+    toast(e.message);
+    refresh();
+  }
+}
+// 7 монет летят дугой от кнопки к сумме баланса (~0,8 с), над суммой «+Đ 500,000», сумма считается вверх
+function flyCoins(claim, from, to) {
+  const phoneNow = matchMedia("(max-width: 820px)").matches;
+  const visible = (n) => n && n.offsetParent !== null;
+  const src = [phoneNow ? document.querySelector("#balrow .collect") : null, document.querySelector(".balbox .collect.lg"),
+               document.querySelector(".balbox .collect.sm"), document.querySelector("#balrow .collect")].find(visible);
+  const dst = [phoneNow ? document.querySelector(".rd-chip.bal .damt") : null, document.querySelector(".balbox .damt.big"),
+               document.querySelector(".balbox .damt.mid"), $("balpill")].find(visible);
+  countUp(from, to);
+  if (!src || !dst || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const a = src.getBoundingClientRect(), b = dst.getBoundingClientRect();
+  const x0 = a.left + a.width / 2, y0 = a.top + a.height / 2, x1 = b.left + 14, y1 = b.top + b.height / 2;
+  for (let i = 0; i < 7; i++) {
+    const c = Dw.coinEl(18 + i);
+    c.className = "flycoin";
+    document.body.append(c);
+    const path = [];
+    for (let k = 0; k <= 10; k++) {
+      const t = k / 10;
+      const x = x0 + (x1 - x0) * t + Math.sin(t * Math.PI) * (phoneNow ? 60 : 70), y = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * 40;
+      path.push({ transform: `translate(${x - 10}px, ${y - 10}px)`, opacity: t < 0.9 ? 1 : 0 });
+    }
+    c.animate(path, { duration: 800, delay: i * 70, easing: "ease-in", fill: "both" }).onfinish = () => c.remove();
+  }
+  const plus = el("span", "flyplus");
+  plus.append(Dw.dAmt(claim, { plus: true }));
+  plus.style.left = Math.max(8, Math.min(innerWidth - 160, b.left)) + "px";
+  plus.style.top = Math.max(4, b.top - 30) + "px";
+  document.body.append(plus);
+  setTimeout(() => plus.remove(), 1500);
+}
+function countUp(from, to) {
+  const t0 = performance.now(), dur = 900;
+  const step = () => {
+    const k = Math.min(1, (performance.now() - t0) / dur);
+    const v = Math.round(from + (to - from) * (1 - (1 - k) ** 3));
+    document.querySelectorAll(".balbox .damt.big, .rd-chip.bal .damt").forEach((n) => { n.lastChild.textContent = fmt(v); });
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// Рейтинг: вкладки «Diddy points» / «Richest» (Richest — только когда баланс включён)
+function renderRichTabs(me) {
+  const card = document.querySelector(".a-leaders");
+  const inner = card.querySelector(".inner");
+  let tabs = $("lbtabs");
+  if (!tabs) { tabs = el("div", "lbtabs"); tabs.id = "lbtabs"; tabs.setAttribute("role", "tablist"); inner.prepend(tabs); }
+  const on = Boolean(wal && data.richest);
+  tabs.hidden = !on;
+  card.querySelector("h2").textContent = on ? "Leaderboard" : "Diddy leaderboard";
+  if (!on) return;
+  tabs.replaceChildren(...[["diddy", "Diddy points"], ["rich", "Richest"]].map(([k, title]) => {
+    const b = el("button", k === lbMode ? "on" : "", title);
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(k === lbMode));
+    b.onclick = () => { lbMode = k; save("poker-lb", k === "rich" ? "rich" : ""); render(); };
+    return b;
+  }));
+  if (lbMode !== "rich") { $("lbhow").textContent = "Crack a 69%+ favourite in an all-in — cash or tournament. The bigger the favourite, the more Diddy points."; return; }
+  $("lbhow").textContent = "Who has the most play chips on balance. Updates after every session.";
+  $("since").textContent = "";
+  const head = el("tr");
+  for (const h of ["#", "Player", "Balance"]) head.append(el("th", "", h));
+  $("lbhead").replaceChildren(head);
+  const rows = data.richest;
+  const limit = leadersAll ? rows.length : 5;
+  $("leaders").replaceChildren(...rows.slice(0, limit).map((r, i) => {
+    const tr = el("tr", r.id === me.id ? "me" : "");
+    const who = el("td", "player"), pw = el("div", "pwho"), nm = el("span", "", r.name);
+    nm.title = r.name;
+    nm.dataset.notr = "";
+    pw.append(avatar(r.name, r.avatar, 30), nm);
+    who.append(pw);
+    const b = el("td", "rich");
+    b.append(Dw.dAmt(r.balance, { short: true }));
+    tr.append(el("td", "rank", ["🥇", "🥈", "🥉"][i] || String(i + 1)), who, b);
+    return tr;
+  }));
+  if (rows.length) {
+    const nm = el("b", "", rows[0].name);
+    nm.dataset.notr = "";
+    $("leaderspeek").replaceChildren("🥇 ", nm, " ", Dw.dAmt(rows[0].balance, { short: true }));
+  }
+  $("fulltable").hidden = rows.length <= 5;
+  $("fulltable").textContent = leadersAll ? "Show less" : `Full table (${rows.length}) →`;
+  card.classList.remove("lb-diddy");
 }

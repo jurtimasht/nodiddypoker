@@ -1569,6 +1569,49 @@ def wallet_store():
     print("баланс Đ: старт, Collect раз в час, без минуса, одна транзакция со снимком, журнал сходится: OK")
 
 
+async def wallet_api():
+    """Баланс Đ в лобби и Collect через сайт: выключен — его нет; включён — два Collect сразу (двойной клик,
+    две вкладки) дают только один; вкладка получает {"type": "wallet"}."""
+    server.fails.clear()
+    async with TestClient(TestServer(server.make_app())) as c:
+        r = await c.post("/api/register", json={"name": "WalApi", "password": "secret12", "invite": "Royal Flush"})
+        tok = (await r.json())["token"]
+        H = {"X-Profile": tok}
+        server.WALLET_ON = False
+        lob = await (await c.get("/api/lobby", headers=H)).json()
+        assert lob["wallet"] is None and lob["richest"] is None, "выключатель off — баланса нет"
+        assert (await c.post("/api/wallet/claim", json={}, headers=H)).status == 404
+        server.WALLET_ON = True
+        try:
+            lob = await (await c.get("/api/lobby", headers=H)).json()
+            w = lob["wallet"]
+            assert w["balance"] == 1_000_000 and w["left"] == 0 and w["claim"] == 500_000 and w["period"] == 3600, w
+            assert any(x["name"] == "WalApi" for x in lob["richest"])
+            assert (await c.post("/api/wallet/claim", data="{}", headers=H)).status == 400, "только JSON (чужие сайты)"
+            assert (await c.post("/api/wallet/claim", json={})).status == 401
+            ws = await c.ws_connect("/ws")
+            await ws.send_json({"type": "hello", "lobby": True, "profile": tok})
+            for _ in range(10):
+                m = await ws.receive_json(timeout=3)
+                if m.get("type") == "wallet":
+                    break
+            assert m["type"] == "wallet" and m["wallet"]["balance"] == 1_000_000
+            rs = await asyncio.gather(*[c.post("/api/wallet/claim", json={}, headers=H) for _ in range(5)])
+            codes = sorted(x.status for x in rs)
+            assert codes == [200, 409, 409, 409, 409], codes
+            ok = next(x for x in rs if x.status == 200)
+            w = (await ok.json())["wallet"]
+            assert w["balance"] == 1_500_000 and 3590 <= w["left"] <= 3600, w
+            late = await next(x for x in rs if x.status == 409).json()
+            assert "Too early" in late["error"] and late["wallet"]["balance"] == 1_500_000
+            lob = await (await c.get("/api/lobby", headers=H)).json()
+            assert lob["wallet"]["balance"] == 1_500_000
+            await ws.close()
+        finally:
+            server.WALLET_ON = False
+    print("баланс Đ в лобби: выключатель, Collect один раз из пяти одновременных, сообщение вкладке: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -1595,6 +1638,7 @@ def main():
     asyncio.run(mtt_inputs())
     asyncio.run(fair_shuffle())
     wallet_store()
+    asyncio.run(wallet_api())
     print("accounts ok")
 
 
