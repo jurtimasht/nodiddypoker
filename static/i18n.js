@@ -457,7 +457,7 @@
     "Auto offload is on: after each hand everything above your buy-in goes to the balance. Click to turn off.": "Автовывод включён: после каждой раздачи всё, что выше бай-ина, уходит на баланс. Нажми, чтобы выключить.",
     "Auto offload is off. Click to keep your stack at the buy-in: after each hand everything above it goes to the balance.": "Автовывод выключен. Нажми, чтобы держать стек на уровне бай-ина: после каждой раздачи всё, что сверху, уходит на баланс.",
     "Auto offload: the stack stays at the buy-in, the rest goes to the balance after each hand": "Автовывод: стек держится на уровне бай-ина, остальное после каждой раздачи уходит на баланс",
-    "Rabbit hunt": "Кролик", "hunted the rabbit · not in play": "открыл кролика · не в игре", "Rabbit card — not in play": "Кроличья карта — не в игре",
+    "Rabbit hunt": "Кролик", "hunted the rabbit": "открыл кролика", "Rabbit card — not in play": "Кроличья карта — не в игре",
     "Rabbit (": "Кролик (", "— not in play": "— не в игре", "Nothing to hunt in this hand.": "В этой раздаче кролика нет.",
     "Too late for the rabbit.": "Кролик уже убежал.",
     "ON": "ВКЛ", "Got it": "Понятно", "Turn off": "Выключить", "Auto offload is on": "Автовывод включён",

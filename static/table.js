@@ -481,10 +481,13 @@ function render() {
         b.type = "button";
         b.title = "Rabbit hunt";
         b.setAttribute("aria-label", "Rabbit hunt");
-        const logo = el("img");
+        // крупно — кролик (чтобы было понятно, что это), наш знак — маленький в углу
+        const bunny = el("span", "rab-big");
+        bunny.innerHTML = RABBIT_SVG;
+        const logo = el("img", "rab-mark");
         logo.src = "static/logo-mark.webp";
         logo.alt = "";
-        b.append(logo);
+        b.append(bunny, logo);
         b.onclick = () => { document.querySelectorAll(".rabcard").forEach((x) => { x.disabled = true; }); send({ type: "rabbit" }); };
         node.append(b);
         continue;
@@ -2581,7 +2584,7 @@ function renderRabbit(s) {
     const tag = el("div", "rab-tag");
     const who = el("b", "", r.by);
     who.dataset.notr = "";
-    tag.append(ic(), who, " hunted the rabbit · not in play");
+    tag.append(ic(), who, " hunted the rabbit");
     box.replaceChildren(tag);
     return;
   }

@@ -2504,3 +2504,12 @@ body.portrait .tools .offbtn.on .lbl { display: none; }
 .off-note.sit .nh, .off-note.sit .sub { grid-column: 1; } .off-note.sit .offb { grid-column: 2; grid-row: 1 / span 2; }
 body.portrait .off-note.first, body.portrait .off-note.sit { left: 12px; right: 12px; top: auto; bottom: calc(14px + env(safe-area-inset-bottom)); transform: none; width: auto; }
 body.portrait .off-note button { min-height: 44px; }
+/* кролик на карте-кнопке: крупный значок кролика, наш знак — маленький в углу; карта плавно «дышит» вверх-вниз */
+.card.rabcard { position: relative; animation: rabFloat 1.3s ease-in-out infinite, rabPulse 1.6s ease-in-out infinite; }
+.card.rabcard .rab-big { display: grid; place-items: center; width: 78%; pointer-events: none; }
+.card.rabcard .rab-big svg { width: 100%; height: auto; filter: drop-shadow(0 0 6px #f39bff88); }
+.card.rabcard img.rab-mark { position: absolute; right: 6%; bottom: 5%; width: 26%; filter: none; opacity: .9; }
+@keyframes rabFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.card.rabcard:hover { animation-play-state: paused; }
+.card.rabcard:disabled { animation: none; }
+@media (prefers-reduced-motion: reduce) { .card.rabcard { animation: none; } }
