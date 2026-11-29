@@ -31,6 +31,7 @@
     <nav class="atabs" aria-label="Admin sections">
       <a href="#tournaments" data-sec="tournaments">🏆 Tournaments <span class="n" id="livecount" hidden></span></a>
       <a href="#players" data-sec="players">👥 Players</a>
+      <a href="#balance" data-sec="balance">💰 Balance</a>
       <a href="#news" data-sec="news">📰 News</a>
       <a href="#invite" data-sec="invite">🔑 Invite code</a>
       <a href="#site" data-sec="site">⚙️ Site</a>
@@ -50,6 +51,16 @@
     </section>
 
     <!-- Новости в лобби -->
+    <!-- Баланс Đ: балансы игроков, выдать / поставить, сброс у всех, журнал, сходимость -->
+    <section class="card asec admin" id="sec-balance" hidden>
+      <h3>Balance <span class="muted small" id="walstate"></span></h3>
+      <p class="muted small" id="walaudit"></p>
+      <ul class="plist wallist" id="walplayers"></ul>
+      <div class="row walreset"><button type="button" class="danger" id="walreset">Reset every balance to the start amount</button></div>
+      <h3>Journal <span class="muted small" id="walwho"></span></h3>
+      <div class="tscroll"><table class="waljournal"><thead><tr><th>When</th><th>Player</th><th>Change</th><th>Why</th><th>Where / who</th><th>Balance</th></tr></thead><tbody id="walmoves"></tbody></table></div>
+    </section>
+
     <section class="card asec admin" id="sec-news" hidden>
       <h3>News</h3>
       <form id="newsform" class="newsform" autocomplete="off">

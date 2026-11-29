@@ -1208,6 +1208,50 @@ async def api_wallet_claim(request):
     return web.json_response({"wallet": view})
 
 
+def wallet_admin_view(pid=None):
+    """Для хозяина: включён ли баланс, балансы игроков, журнал (последние 100 или одного игрока), сходимость."""
+    paid = sum(p.stack + p.total for t in TABLES.values() for p in t.players() if p.paid)
+    seated = {p.pid: p.stack + p.total for t in TABLES.values() for p in t.players() if p.paid and p.pid is not None}
+    players = [{**r, "at_tables": seated.get(r["id"], 0)} for r in profiles.wallet_richest(1000)]
+    return {"on": WALLET_ON, "start": profiles.WALLET["start"], "claim": profiles.WALLET["claim"],
+            "hours": profiles.WALLET["period"] / 3600, "players": players,
+            "moves": profiles.wallet_moves(pid, 100), "audit": profiles.wallet_audit(at_tables=paid)}
+
+
+async def api_wallet_admin(request):
+    """Инструменты хозяина: выдать (+N), поставить ровно N, сброс всем, журнал. Каждое действие — в журнале (ref = хозяин)."""
+    if not is_owner(request):
+        return err("Only the owner can do this.", 403)
+    if request.method == "GET":
+        try:
+            pid = int(request.query["pid"]) if request.query.get("pid") else None
+        except ValueError:
+            return err("No such player.", 404)
+        return web.json_response(wallet_admin_view(pid), headers={"Cache-Control": "private, no-store"})
+    data = await json_body(request)
+    action = data.get("action")
+    if action not in ("grant", "set", "reset"):
+        return err("Unknown action.")
+    who = (request.headers.get("X-Auth-User") or "").removeprefix("site:")[:40] or ("dev" if DEV else "owner")
+    pid = data.get("pid")
+    if action != "reset" and (isinstance(pid, bool) or not isinstance(pid, int)):
+        return err("No such player.", 404)
+    amount = data.get("amount", 0)
+    if isinstance(amount, bool) or not isinstance(amount, int):
+        return err("Enter the amount as a number.")
+    error = profiles.wallet_owner(action, who, pid, amount)
+    if error:
+        return err(error)
+    if action == "reset":
+        for conn in connections:
+            if conn.profile is not None:
+                wallet_notes.append((conn.profile["id"], {}))
+    else:
+        wallet_notes.append((pid, {}))
+    await send_wallet_notes()
+    return web.json_response(wallet_admin_view())
+
+
 async def api_logout(request):
     await json_body(request)
     profiles.logout(request.headers.get("X-Profile", ""))
@@ -1692,6 +1736,8 @@ def make_app():
         web.post("/api/login", api_login),
         web.post("/api/logout", api_logout),
         web.post("/api/wallet/claim", api_wallet_claim),
+        web.get("/api/wallet/admin", api_wallet_admin),
+        web.post("/api/wallet/admin", api_wallet_admin),
         web.post("/api/password", api_password),
         web.post("/api/profile", api_profile),
         web.post("/api/admin", api_admin),

@@ -439,6 +439,14 @@
     "Not enough balance": "Не хватает баланса", "Sit ·": "Сесть ·", "💰 Rebuy ·": "💰 Докупиться ·", "back to balance": "вернулось на баланс",
     "Couldn't take the buy-in from your balance. Try again.": "Не получилось списать бай-ин с баланса. Попробуй ещё раз.",
     "Couldn't take the rebuy from your balance. Try again.": "Не получилось списать докупку с баланса. Попробуй ещё раз.",
+    // админка: баланс
+    "💰 Balance": "💰 Баланс", "Journal": "Журнал", "+ Grant": "+ Выдать", "Set": "Поставить", "amount": "сумма",
+    "Reset every balance to the start amount": "Сбросить баланс всем до стартовой суммы", "Reset balances": "Сбросить балансы",
+    "When": "Когда", "Change": "Изменение", "Why": "Почему", "Where / who": "Где / кто", "Balances reset.": "Балансы сброшены.",
+    "Enter the amount.": "Введи сумму.", "Deleted player": "Удалённый игрок", "· everyone · last 100": "· все · последние 100",
+    "· off (wallet: false in the server config)": "· выключен (wallet: false в настройке сервера)",
+    "start": "старт", "buy-in": "бай-ин", "rebuy": "докупка", "AoF top-up": "долив AoF", "left the table": "встал из-за стола",
+    "back after restart": "вернулось после перезапуска", "owner: grant": "хозяин: выдал", "owner: set": "хозяин: поставил", "owner: reset": "хозяин: сброс",
   });
   const POT = { "Pot": "Банк", "Main pot": "Основной банк" };
   const potName = (s) => POT[s] || s.replace(/^Side pot (\d+)$/, "Побочный банк $1");

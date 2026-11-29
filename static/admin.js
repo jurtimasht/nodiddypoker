@@ -230,7 +230,7 @@ $("reset").onclick = async () => {
 
 
 // ---------- разделы: Tournaments / Players / News / Invite code / Site (адрес #players и т.д.) ----------
-const SECTIONS = ["tournaments", "players", "news", "invite", "site"];
+const SECTIONS = ["tournaments", "players", "balance", "news", "invite", "site"];
 function currentSection() {
   const s = location.hash.replace("#", "");
   return SECTIONS.includes(s) ? s : "tournaments";      // #new, #edit-…, #console — тоже раздел турниров
@@ -255,6 +255,7 @@ async function refresh() {
 }
 function render() {
   renderAdmin();
+  if (currentSection() === "balance") loadWallet();
   renderNewsAdmin();
   renderUpdate();
   if (mttView() === "form" && mttui.form) {          // форму не перерисовываем — сотрётся то, что печатаешь
@@ -267,3 +268,78 @@ function render() {
 showSection();
 refresh();
 setInterval(refresh, 5000);
+
+
+// ---------- баланс Đ: выдать (+N), поставить ровно N, сброс у всех, журнал (каждое действие пишется в журнал) ----------
+let wal = null, walPid = null, walBusy = false;
+async function loadWallet() {
+  if (walBusy) return;
+  walBusy = true;
+  try { wal = await api("GET", "api/wallet/admin" + (walPid ? `?pid=${walPid}` : "")); renderWallet(); }
+  catch (e) { toast(e.message); }
+  finally { walBusy = false; }
+}
+async function walletAction(body) {
+  try { wal = await api("POST", "api/wallet/admin", body); walPid = null; renderWallet(); return true; }
+  catch (e) { toast(e.message); return false; }
+}
+const WHY = { start: "start", claim: "Collect", buyin: "buy-in", rebuy: "rebuy", topup: "AoF top-up", cashout: "left the table",
+  restore: "back after restart", owner_grant: "owner: grant", owner_set: "owner: set", owner_reset: "owner: reset" };
+function renderWallet() {
+  if (!wal) return;
+  const a = wal.audit;
+  $("walstate").textContent = wal.on ? `· on · start ${fmt(wal.start)} · Collect ${fmt(wal.claim)} every ${wal.hours} h` : "· off (wallet: false in the server config)";
+  $("walaudit").textContent = (a.journal_ok ? "✓ Journal matches every balance." : `⚠ Journal does not match the balance of players ${a.bad_pids.join(", ")}.`)
+    + ` On balances ${fmt(a.balances)}, at tables ${fmt(a.at_tables)}, given out ${fmt(a.issued)}`
+    + (a.drift === 0 ? " — adds up." : ` — difference ${fmt(a.drift)}.`);
+  const box = $("walplayers");
+  const focus = document.activeElement && box.contains(document.activeElement);
+  if (!focus) {
+    box.replaceChildren(...wal.players.map((p) => {
+      const li = el("li");
+      const who = el("span", "pwho");
+      const nm = el("b", "", p.name);
+      nm.dataset.notr = "";
+      who.append(avatar(p.name, p.avatar, 28), nm);
+      const bal = el("span", "walbal", fmt(p.balance) + (p.at_tables ? ` + ${fmt(p.at_tables)} at tables` : ""));
+      const input = el("input");
+      input.type = "number"; input.min = "0"; input.step = "1000"; input.placeholder = "amount"; input.className = "walamt";
+      input.setAttribute("aria-label", `Amount for ${p.name}`);
+      const num = () => { const v = Number(input.value); return Number.isInteger(v) && v >= 0 ? v : null; };
+      const give = el("button", "mini", "+ Grant");
+      give.type = "button";
+      give.onclick = async () => { const v = num(); if (!v) { toast("Enter the amount."); return; } if (await walletAction({ action: "grant", pid: p.id, amount: v })) toast(`${p.name}: +${fmt(v)}.`); };
+      const set = el("button", "mini", "Set");
+      set.type = "button";
+      set.onclick = async () => {
+        const v = num(); if (v === null) { toast("Enter the amount."); return; }
+        if (!await Dialog.ask({ text: `Set ${p.name}'s balance to exactly ${fmt(v)}?`, ok: "Set" })) return;
+        if (await walletAction({ action: "set", pid: p.id, amount: v })) toast(`${p.name}: ${fmt(v)}.`);
+      };
+      const log = el("button", "mini", "Journal");
+      log.type = "button";
+      log.onclick = () => { walPid = p.id; loadWallet(); };
+      const acts = el("span", "row");
+      acts.append(input, give, set, log);
+      li.append(who, bal, acts);
+      return li;
+    }));
+  }
+  $("walwho").textContent = walPid ? `· ${(wal.players.find((p) => p.id === walPid) || {}).name || ""} · last 100` : "· everyone · last 100";
+  $("walmoves").replaceChildren(...wal.moves.map((m) => {
+    const tr = el("tr");
+    const nm = el("td", "", m.name || "Deleted player");
+    nm.dataset.notr = "";
+    const ref = el("td", "", m.ref || "");
+    ref.dataset.notr = "";
+    tr.append(el("td", "", new Date(m.t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
+      nm, el("td", m.delta < 0 ? "neg" : "pos", (m.delta > 0 ? "+" : "") + fmt(m.delta)), el("td", "", WHY[m.reason] || m.reason), ref, el("td", "", fmt(m.balance_after)));
+    return tr;
+  }));
+}
+$("walreset").onclick = async () => {
+  if (!wal) return;
+  if (!await Dialog.ask({ text: `Set EVERY player's balance back to ${fmt(wal.start)}? Chips at tables stay. This is written to the journal.`, ok: "Reset balances", danger: true })) return;
+  if (await walletAction({ action: "reset" })) toast("Balances reset.");
+};
+window.addEventListener("hashchange", () => { if (currentSection() === "balance") { walPid = null; loadWallet(); } });

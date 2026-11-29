@@ -1048,8 +1048,10 @@ def wallet_moves(pid=None, limit=100):
 
 def wallet_richest(limit=50):
     """Вкладка Richest: у кого больше всего фишек на балансе."""
-    rows = db.execute("""SELECT p.id, p.name, p.avatar, w.balance FROM wallet w JOIN profiles p ON p.id = w.pid
-                         ORDER BY w.balance DESC, p.name_key LIMIT ?""", (int(limit),)).fetchall()
+    # кто ещё не открывал лобби с балансом — со стартовой суммой (её он получит при первом заходе)
+    rows = db.execute("""SELECT p.id, p.name, p.avatar, COALESCE(w.balance, ?) AS balance FROM profiles p
+                         LEFT JOIN wallet w ON w.pid = p.id
+                         ORDER BY balance DESC, p.name_key LIMIT ?""", (WALLET["start"], int(limit))).fetchall()
     return [{"id": r["id"], "name": r["name"], "avatar": avatar_url(r["avatar"]), "balance": r["balance"]} for r in rows]
 
 

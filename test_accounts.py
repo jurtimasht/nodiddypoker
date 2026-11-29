@@ -1869,6 +1869,39 @@ def wallet_fuzz(hands=2000):
     print(f"баланс Đ: {hands} случайных раздач с посадками, докупками, доливами и «падениями» — фишки сходятся: OK")
 
 
+async def wallet_owner_api():
+    """Инструменты хозяина для баланса Đ: не хозяину — 403; выдать / поставить / сброс — в журнале с именем хозяина."""
+    P = server.profiles
+    server.fails.clear()
+    async with TestClient(TestServer(server.make_app())) as c:
+        r = await c.post("/api/register", json={"name": "WoAnn", "password": "secret12", "invite": "Royal Flush"})
+        tok = (await r.json())["token"]
+        pid = P.by_name("WoAnn")["id"]
+        H = {"X-Profile": tok}
+        assert (await c.get("/api/wallet/admin", headers=H)).status == 403
+        assert (await c.post("/api/wallet/admin", json={"action": "grant", "pid": pid, "amount": 5}, headers=H)).status == 403
+        assert P.wallet_get(pid)["balance"] == 1_000_000
+        async def owner(body):
+            r = await c.post("/api/wallet/admin", json=body, headers=OWNER)
+            return r.status, await r.json()
+        st, v = await owner({"action": "grant", "pid": pid, "amount": 250_000})
+        assert st == 200 and next(x for x in v["players"] if x["id"] == pid)["balance"] == 1_250_000
+        assert v["moves"][0]["reason"] == "owner_grant" and v["moves"][0]["ref"] == "sanya"
+        assert (await owner({"action": "grant", "pid": pid, "amount": -5}))[0] == 400
+        assert (await owner({"action": "grant", "pid": pid, "amount": "9"}))[0] == 400
+        assert (await owner({"action": "grant", "pid": True, "amount": 9}))[0] == 404
+        assert (await owner({"action": "steal", "pid": pid, "amount": 9}))[0] == 400
+        st, v = await owner({"action": "set", "pid": pid, "amount": 42})
+        assert st == 200 and P.wallet_get(pid)["balance"] == 42 and v["moves"][0]["reason"] == "owner_set"
+        st, v = await owner({"action": "reset"})
+        assert st == 200 and P.wallet_get(pid)["balance"] == P.WALLET["start"]
+        r = await c.get(f"/api/wallet/admin?pid={pid}", headers=OWNER)
+        v = await r.json()
+        assert r.status == 200 and [m["reason"] for m in v["moves"][:4]] == ["owner_reset", "owner_set", "owner_grant", "start"]
+        assert v["audit"]["journal_ok"]
+    print("баланс Đ, хозяин: 403 не хозяину, выдать / поставить / сброс — в журнале: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -1898,6 +1931,7 @@ def main():
     asyncio.run(wallet_api())
     asyncio.run(wallet_tables())
     wallet_fuzz()
+    asyncio.run(wallet_owner_api())
     print("accounts ok")
 
 

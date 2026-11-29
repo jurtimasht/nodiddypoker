@@ -207,3 +207,14 @@ a.mini:hover { border-color: var(--accent); }
   .atabs a { flex: 1 1 auto; justify-content: center; }
   a.mini { min-height: 44px; padding: 0 14px; }
 }
+
+/* баланс Đ: строки игроков с суммой и кнопками, журнал */
+.wallist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.wallist .pwho { display: flex; align-items: center; gap: 8px; min-width: 140px; flex: 1 1 140px; }
+.wallist .walbal { font: 800 15px var(--font-display); font-variant-numeric: tabular-nums; flex: 1 1 160px; }
+.wallist .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wallist .walamt { width: 120px; min-height: 40px; }
+.walreset { margin: 12px 0 18px; }
+.waljournal { width: 100%; border-collapse: collapse; font-size: 13px; }
+.waljournal th, .waljournal td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.waljournal td.pos { color: #3ee08a; font-weight: 700; } .waljournal td.neg { color: #ff8a8a; font-weight: 700; }
