@@ -764,8 +764,8 @@
     [/^(.+) \(time\)$/, (m) => `${T(m[1])} (время)`],
     // All-in or Fold: метка стола, строка над кнопками, автодокупка
     [/^(\S+) · stack (\S+) \((\S+) BB\) · auto rebuy$/, (m) => `${m[1]} · стек ${m[2]} (${m[3]} BB) · автодокупка`],
-    [/^is all-in: (\S+) \((\S+) BB\)$/, (m) => `— All-in ${m[1]} (${m[2]} BB)`],
-    [/^Rebuy \+(\S+)$/, (m) => `Докупка +${m[1]}`],
+    [/^is all-in: (.+)$/, (m) => `— All-in ${m[1]}`],
+    [/^Rebuy \+(.+)$/, (m) => `Докупка +${m[1]}`],
     [/^Everyone sits with (\S+) \((\S+) BB\)\.$/, (m) => `Все садятся с ${m[1]} (${m[2]} BB).`],
     [/^Below (\S+) before a hand — topped back up\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} перед раздачей — стек снова ${m[1]}. Выиграл больше — твоё.`],
     [/^(\d+) tables? · (\d+) playing · 5 max · everyone (\S+) BB$/, (m) => {
@@ -787,7 +787,7 @@
     [/^Not enough balance: this buy-in is ([\d,]+)\.$/, (m) => `Не хватает баланса: бай-ин ${m[1]}.`],
     [/^Not enough balance: this rebuy is ([\d,]+)\.$/, (m) => `Не хватает баланса: докупка ${m[1]}.`],
     [/^(.+) can't top up: not enough balance\. Sitting out\.$/, (m) => `${m[1]}: не хватает баланса на долив — пропускает раздачи.`],
-    [/^Below ([\d,]+) at the start of a hand — topped back up to ([\d,]+) from your balance\. Win more — you keep it\.$/,
+    [/^Below (.+?) at the start of a hand — topped back up to (.+?) from your balance\. Win more — you keep it\.$/,
       (m) => `Меньше ${m[1]} перед раздачей — стек снова ${m[2]} (с баланса). Выиграл больше — остаётся у тебя.`],
     [/^Below (\S+) before a hand — topped back up from your balance\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} перед раздачей — доливаем до ${m[1]} с баланса. Выиграл больше — твоё.`],
     [/^Too early: next free chips in (\d+:\d\d)\.$/, (m) => `Рано: следующие бесплатные фишки через ${m[1]}.`],

@@ -473,7 +473,8 @@ function seatDots(t, size) {
 }
 function gtRow(t) {
   const here = seatedAt(t.id), full = freeSeats(t) <= 0;
-  const row = el("div", "gt-row" + (here ? " mine" : "") + (t.seated.length ? " busy" : " empty") + (t.vip ? " vip" : "") + (t.aof ? " aof" : ""));
+  // VIP-AoF — в золотом виде, как любой AoF: VIP там только группа и корона (Саша 2026-11-29)
+  const row = el("div", "gt-row" + (here ? " mine" : "") + (t.seated.length ? " busy" : " empty") + (t.vip && !t.aof ? " vip" : "") + (t.aof ? " aof" : ""));
   row.title = t.name;
   const ic = el("span", "gt-ic");
   ic.append(gameIcon(gameKey(t), 34));
@@ -650,7 +651,7 @@ function openSit(t, chosenWas) {
   sitShown = t.id;
   const bal = wal ? wal.balance : Infinity;            // баланс выключен — бай-ин бесплатный, как раньше
   const g = gameKey(t);
-  const card = el("section", "card dialog lsit" + (t.vip ? " vip" : "") + (t.aof ? " aof" : ""));
+  const card = el("section", "card dialog lsit" + (t.vip && !t.aof ? " vip" : "") + (t.aof ? " aof" : ""));
   card.setAttribute("role", "dialog");
   card.setAttribute("aria-modal", "true");
   card.setAttribute("aria-label", "Take a seat");

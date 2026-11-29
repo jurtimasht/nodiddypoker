@@ -2336,12 +2336,7 @@ body.portrait .aofbadge { display: none; }
 #blinds .aof-mark { height: 22px; font-size: 13px; padding: 0 6px; margin-right: 6px; vertical-align: 2px; }
 body.portrait #blinds .aof-mark { font-size: 13px; }               /* в шапке телефона font-size: 0 у строки — вернуть */
 
-/* олл-ин: плашка места в цвет стола, значок ALL-IN крупнее; в первый миг — короткая вспышка */
-.seat.aof-shove .plate { border-color: var(--aof); box-shadow: 0 0 0 2px var(--aof), 0 0 34px var(--aof-glow); }
-.seat.aof-shove .actbadge.allin { background: linear-gradient(135deg, var(--aof), var(--aof2)); color: var(--aof-ink); box-shadow: 0 0 18px var(--aof-glow); }
-.plate.aofFlash { animation: aofFlash .45s ease-out; }
-@keyframes aofFlash { 0% { box-shadow: 0 0 0 2px var(--aof), 0 0 0 0 var(--aof-glow); } 40% { box-shadow: 0 0 0 6px var(--aof), 0 0 60px 18px var(--aof-glow); } }
-@media (prefers-reduced-motion: reduce) { .plate.aofFlash { animation: none; } }
+/* олл-ин на AoF выглядит как на любом столе (Саша 2026-11-29): своих цветов у плашки ALL-IN нет */
 
 /* автодокупка: зелёная плашка над местом */
 .aof-rebuy { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); z-index: 6; white-space: nowrap; pointer-events: none;
@@ -2349,16 +2344,12 @@ body.portrait #blinds .aof-mark { font-size: 13px; }               /* в шап�
   background: #0f2a1ce8; border: 1px solid #3ee08a88; box-shadow: 0 0 16px #3ee08a40; }
 .aof-rebuy span { color: #3ee08a; }
 
-/* ходы: две большие кнопки вместо ползунка и трёх кнопок */
+/* ходы: две большие кнопки вместо ползунка и трёх кнопок; цвета — обычные .act.fold / .act.call / .act.raise */
+#aofbtns .aof-fold .l, #aofbtns .aof-shove-btn .l { font-size: 26px; }
+#aofbtns .aof-shove-btn .v { font-size: 18px; }
 #aofbtns { display: grid; grid-template-columns: 1fr 1.55fr; gap: 10px; }
 #aofbtns[hidden] { display: none; }
 #aofbtns .act { min-height: 92px; display: grid; place-content: center; gap: 6px; }
-#aofbtns .aof-fold { background: linear-gradient(#3a2f52, #241c38); border: 1px solid #5c4d80; box-shadow: 0 4px 0 #000a, inset 0 1px 0 #ffffff22; }
-#aofbtns .aof-fold .l { color: #ff8a95; font-size: 24px; }
-#aofbtns .aof-shove-btn { background: linear-gradient(135deg, var(--aof), var(--aof2)); color: var(--aof-ink);
-  box-shadow: 0 4px 0 #000a, 0 0 30px color-mix(in srgb, var(--aof-glow) 55%, transparent), inset 0 1px 0 #ffffff55; }
-#aofbtns .aof-shove-btn .l { font-size: 28px; font-weight: 800; color: var(--aof-ink); }
-#aofbtns .aof-shove-btn .v { font-size: 17px; color: var(--aof-ink); opacity: .92; }
 .aof-info { grid-column: 1 / -1; text-align: center; font: 600 15px var(--font-ui, Inter); color: #d9d0ef; }
 .aof-info b { color: #ffd27a; font-weight: 800; }
 .aof-keys { grid-column: 1 / -1; text-align: right; font-size: 12px; color: var(--muted); opacity: .8; }
@@ -2366,7 +2357,7 @@ body.portrait #blinds .aof-mark { font-size: 13px; }               /* в шап�
 html.aof #pre { grid-template-columns: 1fr 1fr; }
 body.portrait #aofbtns { gap: 8px; }
 body.portrait #aofbtns .act { min-height: 72px; }
-body.portrait #aofbtns .aof-shove-btn .l { font-size: 24px; }
+body.portrait #aofbtns .aof-fold .l, body.portrait #aofbtns .aof-shove-btn .l { font-size: 22px; }
 body.portrait .aof-keys { display: none; }
 body.portrait .aof-info { font-size: 16px; padding: 4px 0 2px; }
 .aof-rebuy.below { top: auto; bottom: -32px; }

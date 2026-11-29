@@ -397,7 +397,7 @@ function render() {
   if (!s.mtt) blinds.title = blinds.textContent;
   // All-in or Fold: свой вид стола (золотой край, тёмное сукно), метка слева вверху; на телефоне — «AoF» перед названием
   document.documentElement.classList.toggle("aof", Boolean(s.aof));
-  document.documentElement.classList.toggle("vipt", Boolean(s.vip));   // VIP: сукно Ember (AoF 500/1000+ тоже — кнопки AoF в Ember)
+  document.documentElement.classList.toggle("vipt", Boolean(s.vip && !s.aof));   // VIP: сукно Ember; VIP-AoF — золотой, как любой AoF
   if (s.aof) blinds.prepend(el("span", "aof-mark", "AoF"));
   else if (s.vip) blinds.prepend(el("span", "aof-mark", "👑"));
   renderAofBadge(s);
@@ -730,16 +730,12 @@ function render() {
     }
 
     box.append(plate, timer, tag);
-    if (s.aof && s.running && p.all_in && p.in_hand && !p.folded) {
-      box.classList.add("aof-shove");                     // олл-ин: место в цвет стола, короткая вспышка в первый миг
-      play(plate, `shove:${s.hand_no}:${i}`, "aofFlash", 450);
-    }
     const topped = s.aof && aofTopupShown(i);
     if (topped) {                                        // автодокупка: «↻ Rebuy +N» над местом, ~3,5 с
       // у верхних мест сверху — метка стола и край; на телефоне у боковых — прижата к краю места со стороны центра
       const side = portrait && pos[0] < 30 ? " l" : portrait && pos[0] > 70 ? " r" : "";
       const t = el("div", "aof-rebuy" + (pos[1] < 30 ? " below" : "") + side);
-      t.append(el("span", "", "↻"), " ", `Rebuy +${fmt(topped)}`);
+      t.append(el("span", "", "↻"), " ", `Rebuy +${amt(topped)}`);
       box.append(t);
     }
     if (profit) {                                        // «+сумма» над плашкой (все банки вместе; при сплите — у каждого своя)
@@ -1206,7 +1202,7 @@ let foldAsking = null;               // открыто окно «Fold anyway?»
 // Метка стола слева вверху: «AoF · All-in or Fold» и строка с блайндами, стеком и автодокупкой
 function renderAofBadge(s) {
   const b = $("aofbadge");
-  b.hidden = !s.aof && !(s.vip && !s.mtt);
+  b.hidden = Boolean(s.aof) || !(s.vip && !s.mtt);     // AoF: без плашки — ставки и так в заголовке окна (Саша 2026-11-29)
   if (b.hidden) return;
   if (!s.aof) {                                       // VIP-стол: «👑 VIP», название и бай-ины
     const txt = el("div", "aof-txt");
@@ -1276,12 +1272,15 @@ function renderAofActions(me, mySeat) {
   if (facing && shover) {
     const n = el("b", "", shover.name);
     n.dataset.notr = "";
-    info.replaceChildren(n, ` is all-in: ${fmt(shover.bet)} (${+(shover.bet / s.bb).toFixed(1)} BB)`);
+    info.replaceChildren(n, ` is all-in: ${amt(shover.bet)}`);          // фишки или BB — по переключателю (правый клик)
   } else info.replaceChildren(o.check ? "Nothing to pay" : "Folded to you");
   const fold = $("aoffold"), shove = $("aofshove");
   fold.querySelector(".l").textContent = o.check ? "Check" : "Fold";
   shove.querySelector(".l").textContent = facing ? "Call all-in" : "All-in";
-  shove.querySelector(".v").textContent = `${fmt(amount)} · ${+(amount / s.bb).toFixed(1)} BB`;
+  shove.querySelector(".v").textContent = amt(amount);
+  // цвета — как у обычных ходов: Fold красная, Call all-in — как Call, All-in — как Raise (Саша 2026-11-29)
+  shove.classList.toggle("call", facing);
+  shove.classList.toggle("raise", !facing);
   fold.onclick = () => act(o.check ? "check" : "fold");
   shove.onclick = () => act("allin");
 }
@@ -2432,7 +2431,7 @@ function walletSit(pickId, inputId, lineId, btn, full) {
   const row = (k, n) => { const r = el("div", "r"); r.append(el("span", "k", k), Dw.dAmt(n)); return r; };
   if (!low) {
     const parts = [row("From your balance", chosen), row("Balance after", bal - chosen)];
-    parts.push(el("p", "note", state.aof ? `Below ${fmt(state.aof_stack)} at the start of a hand — topped back up to ${fmt(state.aof_stack)} from your balance. Win more — you keep it.`
+    parts.push(el("p", "note", state.aof ? `Below ${amt(state.aof_stack)} at the start of a hand — topped back up to ${amt(state.aof_stack)} from your balance. Win more — you keep it.`
       : "When you leave, your stack goes back to the balance."));
     line.replaceChildren(...parts);
   } else {
