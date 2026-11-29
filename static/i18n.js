@@ -444,7 +444,6 @@
     "The server didn't answer. Try again.": "Сервер не ответил. Попробуй ещё раз.",
     // стол: окно «Сесть» и докупка с баланса, тост
     "From your balance": "С баланса", "Balance after": "Останется", "Your balance": "Твой баланс",
-    "When you leave, your stack goes back to the balance.": "Когда встанешь из-за стола, стек вернётся на баланс.",
     "Not enough for this table — the smallest buy-in is": "Не хватает на этот стол — самый маленький бай-ин",
     "Free": "Бесплатные", "— collect it in the lobby": "— забери в лобби", "Pick a smaller table →": "Стол поменьше →",
     "Not enough balance": "Не хватает баланса", "Sit ·": "Сесть ·", "💰 Rebuy ·": "💰 Докупиться ·", "back to balance": "вернулось на баланс",

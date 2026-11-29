@@ -2431,8 +2431,7 @@ function walletSit(pickId, inputId, lineId, btn, full) {
   const row = (k, n) => { const r = el("div", "r"); r.append(el("span", "k", k), Dw.dAmt(n)); return r; };
   if (!low) {
     const parts = [row("From your balance", chosen), row("Balance after", bal - chosen)];
-    parts.push(el("p", "note", state.aof ? `Below ${amt(state.aof_stack)} at the start of a hand — topped back up to ${amt(state.aof_stack)} from your balance. Win more — you keep it.`
-      : "When you leave, your stack goes back to the balance."));
+    if (state.aof) parts.push(el("p", "note", `Below ${amt(state.aof_stack)} at the start of a hand — topped back up to ${amt(state.aof_stack)} from your balance. Win more — you keep it.`));
     line.replaceChildren(...parts);
   } else {
     const warn = el("p", "warn");

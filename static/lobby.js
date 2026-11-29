@@ -666,7 +666,7 @@ function openSit(t, chosenWas) {
   top.append(gameIcon(g, 44), tt);
   const seats = el("div", "ls-seats");
   const who = el("span", "", t.seated.length ? `${t.seated.length}/${t.seats} · ${t.seated.map((p) => p.name).join(", ")}` : `empty · ${t.seats} seats`);
-  who.dataset.notr = "";
+  if (t.seated.length) who.dataset.notr = "";          // ники не переводим; «empty · 7 seats» — переводим
   seats.append(seatDots(t, 26), who);
   const parts = [x, top, seats];
   const list = t.aof ? [t.min_buyin] : t.buyins || [t.min_buyin];
@@ -699,8 +699,7 @@ function openSit(t, chosenWas) {
       sit.textContent = "Not enough balance";
     } else {
       line.replaceChildren(row("From your balance", chosen), row("Balance after", bal - chosen),
-        el("p", "note", t.aof ? `Below ${fmt(t.min_buyin)} at the start of a hand — topped back up to ${fmt(t.min_buyin)} from your balance. Win more — you keep it.`
-          : "When you leave, your stack goes back to the balance."));
+        ...(t.aof ? [el("p", "note", `Below ${fmt(t.min_buyin)} at the start of a hand — topped back up to ${fmt(t.min_buyin)} from your balance. Win more — you keep it.`)] : []));
       sit.disabled = false;
       sit.replaceChildren("Sit · ", Dw.dAmt(chosen));
     }
