@@ -592,6 +592,41 @@ def handle(conn, data):
         recount()
 
 
+def seat_player(conn, table, buyin):
+    """Посадить профиль этой вкладки за кэш-стол. Возвращает (ошибка, игрок). Проверка лимита, баланса и посадка —
+    без await между ними (asyncio не перемешает две вкладки: второй клик получит «уже за столом»)."""
+    if conn.profile is None:
+        return "Pick a nickname in the lobby first.", None
+    if table.mtt:
+        return "This is a tournament table — register in the lobby (MTT tab).", None
+    if any(x.pid == conn.profile["id"] for x in table.players()):
+        return "You are already at this table.", None
+    if slots(conn.profile["id"]) >= MAX_TABLES:
+        return TOO_MANY_TABLES, None
+    prof = profiles.by_id(conn.profile["id"])            # свежие данные (ник или фото могли поменяться)
+    paid = WALLET_ON                                     # баланс Đ включён: вход — с баланса
+    amount = 0
+    if paid:
+        amount, error = table.check_buyin(buyin)
+        if error:
+            return error, None
+        if wallet_available(prof["id"]) < amount:
+            return f"Not enough balance: this buy-in is {amount:,}.", None
+    token = secrets.token_urlsafe(16)
+    player, error = table.add_player(token, prof["name"], buyin, prof["id"], profiles.avatar_url(prof["avatar"]))
+    if error:
+        return error, None
+    if paid:
+        player.paid = True
+        try:                                             # списание + снимок стола с ним за столом — одной записью
+            save_cash(extra=[(prof["id"], -amount, "buyin", table.code)])
+        except Exception as exc:
+            table.undo_sit(player, amount)
+            log_error("wallet buy-in", exc)
+            return "Couldn't take the buy-in from your balance. Try again.", None
+    return None, player
+
+
 def _handle(conn, data):
     kind = data.get("type")
     p = conn.player
@@ -699,6 +734,18 @@ def _handle(conn, data):
                         t.act(q, "check" if q.bet >= t.current_bet else "fold")
         return None, None
 
+    if kind == "sit_at" and conn.lobby:
+        # Окно «Take a seat» в лобби: сесть за кэш-стол с выбранным бай-ином. Те же проверки, что и у окна стола
+        # (место, 4 стола, сумма, баланс). Ответ — «seated»: лобби откроет стол, а ты там уже сидишь.
+        req = data.get("req") if isinstance(data.get("req"), int) and not isinstance(data.get("req"), bool) else None
+        target = TABLES.get(str(data.get("table") or ""))
+        if target is None:
+            return None, {"type": "sit_failed", "req": req, "text": "No such table."}
+        error, _player = seat_player(conn, target, data.get("buyin"))
+        if error:
+            return None, {"type": "sit_failed", "req": req, "text": error}
+        return None, {"type": "seated", "req": req, "table": target.code}
+
     # Дальше — только команды окна стола. Вкладка лобби (даже если держит место) за столом не пишет в чат,
     # не садится и не ходит; окно несуществующего стола (table None) — тоже ничего не делает.
     if conn.lobby or table is None:
@@ -745,35 +792,11 @@ def _handle(conn, data):
     if kind == "sit":
         if p:
             return "You are already at the table.", None
-        if conn.profile is None:
-            return "Pick a nickname in the lobby first.", None
-        if any(x.pid == conn.profile["id"] for x in table.players()):
-            return "You are already at this table.", None
-        # проверка лимита и посадка — без await между ними (asyncio не перемешает два окна)
-        if slots(conn.profile["id"]) >= MAX_TABLES:
-            return TOO_MANY_TABLES, None
-        prof = profiles.by_id(conn.profile["id"])            # свежие данные (ник или фото могли поменяться)
-        paid = WALLET_ON                                     # баланс Đ включён: вход — с баланса
-        if paid:
-            amount, error = table.check_buyin(data.get("buyin"))
-            if error:
-                return error, None
-            if wallet_available(prof["id"]) < amount:
-                return f"Not enough balance: this buy-in is {amount:,}.", None
-        token = secrets.token_urlsafe(16)
-        player, error = table.add_player(token, prof["name"], data.get("buyin"), prof["id"], profiles.avatar_url(prof["avatar"]))
+        error, player = seat_player(conn, table, data.get("buyin"))
         if error:
             return error, None
-        if paid:
-            player.paid = True
-            try:                                             # списание + снимок стола с ним за столом — одной записью
-                save_cash(extra=[(prof["id"], -amount, "buyin", table.code)])
-            except Exception as exc:
-                table.undo_sit(player, amount)
-                log_error("wallet buy-in", exc)
-                return "Couldn't take the buy-in from your balance. Try again.", None
         hold(conn, player)
-        return None, {"type": "token", "token": token}
+        return None, {"type": "token", "token": player.token}
 
     if conn.lobby:                          # из лобби за столом не играют
         return None, None
@@ -911,6 +934,8 @@ async def ws_handler(request):
                 # окно стола — разослать свой стол; лобби — только при входе, если держит место (онлайн-пометка)
                 if conn.table is not None and (not conn.lobby or data.get("type") == "hello"):
                     await broadcast(conn.table)
+                if data.get("type") == "sit_at" and str(data.get("table") or "") in TABLES:
+                    await broadcast(TABLES[str(data.get("table"))])      # сел из лобби — за столом это видно сразу
                 if conn.profile is not None:            # сел, встал, перешёл — сводка «мои столы» и самому себе
                     await push_my_tables({conn.profile["id"]})
             if data.get("type") == "hello" and conn.table and conn.table.shuffle and not conn.lobby:

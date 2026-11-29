@@ -1985,6 +1985,72 @@ async def wallet_stuck_queue():
     print("баланс Đ: невозможное движение в очереди не застревает, хозяин сначала пишет очередь: OK")
 
 
+async def lobby_sit():
+    """Окно «Take a seat» в лобби: sit_at сажает за стол (с балансом — списывает один раз, даже при двойном клике),
+    отказ — sit_failed с текстом; окно стола потом находит своё место по профилю."""
+    P = server.profiles
+    server.fails.clear()
+    server.MTT = None
+    C = server.TABLES["1"]
+    for t in server.TABLES.values():
+        for p in t.players():
+            t.remove_player(p)
+        t.cashouts.clear()
+    server.save_cash(force=True)
+    server.WALLET_ON = True
+    try:
+        async with TestClient(TestServer(server.make_app())) as c:
+            r = await c.post("/api/register", json={"name": "LsAnn", "password": "secret12", "invite": "Royal Flush"})
+            tok = (await r.json())["token"]
+            pid = P.by_name("LsAnn")["id"]
+            first = P.db.execute("SELECT COALESCE(MAX(id), 0) FROM chip_moves").fetchone()[0]   # номер профиля мог достаться от удалённого
+            lobby = await c.ws_connect("/ws")
+            await lobby.send_json({"type": "hello", "profile": tok, "lobby": True})
+            async def answer(req):
+                for _ in range(30):
+                    m = await lobby.receive_json(timeout=3)
+                    if m.get("type") in ("seated", "sit_failed") and m.get("req") == req:
+                        return m
+                raise AssertionError("нет ответа")
+            buy = C.buyins[0]
+            await lobby.send_json({"type": "sit_at", "table": "nope", "buyin": buy, "req": 1})
+            assert (await answer(1))["text"] == "No such table."
+            await lobby.send_json({"type": "sit_at", "table": C.code, "buyin": 123, "req": 2})
+            assert (await answer(2))["type"] == "sit_failed"
+            await lobby.send_json({"type": "sit_at", "table": C.code, "buyin": buy, "req": 3})   # двойной клик
+            await lobby.send_json({"type": "sit_at", "table": C.code, "buyin": buy, "req": 4})
+            m3, m4 = await answer(3), await answer(4)
+            assert m3["type"] == "seated" and m3["table"] == C.code, m3
+            assert m4["type"] == "sit_failed" and "already" in m4["text"], m4
+            assert [p.name for p in C.players()] == ["LsAnn"] and C.players()[0].paid
+            assert P.wallet_get(pid)["balance"] == 1_000_000 - buy, "списано один раз"
+            assert sum(1 for m in P.wallet_moves(pid) if m["reason"] == "buyin" and m["id"] > first) == 1
+            # окно стола находит своё место по профилю
+            win = await c.ws_connect(f"/ws?t={C.code}")
+            await win.send_json({"type": "hello", "profile": tok, "window": True})
+            for _ in range(20):
+                m = await win.receive_json(timeout=3)
+                if m.get("type") == "state":
+                    break
+            assert m["you"] and m["seats"][m["you"]["seat"]]["name"] == "LsAnn", "в окне стола уже сидишь"
+            # не хватает баланса — отказ, ничего не списано
+            P.wallet_owner("set", "test", pid, buy - 1)
+            D = server.TABLES["2"]
+            await lobby.send_json({"type": "sit_at", "table": D.code, "buyin": buy, "req": 5})
+            m5 = await answer(5)
+            assert m5["type"] == "sit_failed" and "Not enough balance" in m5["text"] and not D.players()
+            for w in (win, lobby):
+                await w.close()
+    finally:
+        server.WALLET_ON = False
+        for t in server.TABLES.values():
+            for p in t.players():
+                t.remove_player(p)
+            t.cashouts.clear()
+        server.save_cash(force=True)
+    print("посадка из лобби: sit_at, двойной клик — одно списание, отказ — sit_failed, окно стола видит место: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -2016,6 +2082,7 @@ def main():
     wallet_fuzz()
     asyncio.run(wallet_owner_api())
     asyncio.run(wallet_stuck_queue())
+    asyncio.run(lobby_sit())
     print("accounts ok")
 
 
