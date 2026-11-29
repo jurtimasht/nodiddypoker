@@ -1382,3 +1382,4 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .lsit.vip.aof .ls-one { border-color: #ff8a3d88; background: #ff8a3d12; }
 .lsit.vip.aof .ls-one small { color: #ffd2b0; }
 .lsit.vip.aof .ls-sit:not(:disabled) { background: linear-gradient(135deg, #ff8a3d, #e8402a); color: #fff; }
+.lsit.aof .ls-tt b { white-space: normal; }   /* «All-in or Fold 10,000/20,000» — в две строки, без «…» */

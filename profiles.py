@@ -984,20 +984,31 @@ def wallet_get(pid):
     return {"balance": row["balance"], "last_claim": row["last_claim"]} if row else None
 
 
+def claim_window(now):
+    """Начало текущего окна Collect: окна идут по часам на часах, одинаково для всех (19:00–20:00, 20:00–21:00 …,
+    по серверному времени UTC; решение Саши 2026-11-29). При периоде в N часов — каждые N часов от полуночи UTC."""
+    period = WALLET["period"]
+    return now - (now % period)
+
+
 def wallet_claim_left(last_claim, now=None):
-    """Сколько секунд ещё ждать бесплатные фишки (0 — можно забрать)."""
+    """Сколько секунд ещё ждать бесплатные фишки (0 — можно забрать): до начала следующего окна."""
     now = time.time() if now is None else now
-    return max(0, int(last_claim + WALLET["period"] - now + 0.999))
+    start = claim_window(now)
+    if last_claim < start:
+        return 0
+    return max(1, int(start + WALLET["period"] - now + 0.999))
 
 
 def wallet_claim(pid, now=None):
-    """Collect: +WALLET["claim"], если с прошлого раза прошёл период. Проверка и запись — один UPDATE, поэтому
-    две вкладки или двойной клик не дадут двух сборов. Пропущенные часы не копятся. Возвращает (баланс, ошибка)."""
+    """Collect: +WALLET["claim"] один раз в каждом часовом окне (по часам UTC). Проверка и запись — один UPDATE
+    («забирал ли уже в этом окне»), поэтому две вкладки или двойной клик не дадут двух сборов. Пропущенные часы
+    не копятся. Возвращает (баланс, ошибка)."""
     now = time.time() if now is None else now
     try:
         _wallet_open(pid, now)
-        cur = db.execute("UPDATE wallet SET balance = balance + ?, last_claim = ? WHERE pid = ? AND last_claim <= ?",
-                         (WALLET["claim"], now, pid, now - WALLET["period"]))
+        cur = db.execute("UPDATE wallet SET balance = balance + ?, last_claim = ? WHERE pid = ? AND last_claim < ?",
+                         (WALLET["claim"], now, pid, claim_window(now)))
         if cur.rowcount != 1:
             db.commit()                     # стартовая строка (если только что создана) остаётся
             row = _wallet_row(pid)

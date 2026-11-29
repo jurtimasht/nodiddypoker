@@ -500,15 +500,19 @@ function gtList(list) {
   const box = el("div", "gt-list");
   // по блайндам; в одной ставке — Hold'em раньше Omaha (страница VIP), потом столы с людьми; heads-up — отдельной
   // группой в самом конце (Саша 2026-11-29)
-  const order = (a, b) => a.sb - b.sb || (kindOf(a) === "omaha") - (kindOf(b) === "omaha") || b.seated.length - a.seated.length
+  // страница VIP Cash: сначала по игре (Hold'em, потом Omaha в самом конце), внутри игры — по ставкам
+  const byGame = list.length > 0 && list.every((t) => t.vip && !t.aof);
+  const omaha = (t) => (kindOf(t) === "omaha" ? 1 : 0);
+  const order = (a, b) => (byGame ? omaha(a) - omaha(b) : 0) || a.sb - b.sb || omaha(a) - omaha(b) || b.seated.length - a.seated.length
     || Number(tableNum(a)) - Number(tableNum(b));
-  // AoF: VIP-ставки (500/1000 и выше) — своей группой «VIP» в самом конце (Саша 2026-11-29)
+  // AoF: VIP-ставки (5000/10000 и выше) — своей группой «VIP» в самом конце (Саша 2026-11-29)
   const vipEnd = (t) => t.aof && t.vip;
   const rows = list.filter((t) => !isHU(t) && !vipEnd(t)).sort(order), hu = list.filter(isHU).sort(order), vips = list.filter(vipEnd).sort(order);
   let last = null;
   for (const t of rows) {
-    if (last !== null && t.sb !== last) box.append(el("div", "gt-gap"));
-    last = t.sb;
+    const key = byGame ? `${omaha(t)}:${t.sb}` : t.sb;
+    if (last !== null && key !== last) box.append(el("div", "gt-gap"));
+    last = key;
     box.append(gtRow(t));
   }
   if (hu.length) {

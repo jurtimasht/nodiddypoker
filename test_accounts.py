@@ -1118,11 +1118,13 @@ def seats_from_config():
     # All-in or Fold: те же ставки, что в кэше (Саша 2026-11-29) — везде 5 мест, стек 10 BB, вход только стек, 10 с на ход
     aof = {c: t for c, t in server.TABLES.items() if t.aof}
     assert set(aof) == {"10", "18", "19", "20", "21"}, set(aof)
-    assert sorted((t.sb, t.bb) for t in aof.values()) == [(50, 100), (100, 200), (200, 400), (500, 1000), (1000, 2000)]
+    assert sorted((t.sb, t.bb) for t in aof.values()) == [(500, 1000), (1000, 2000), (2000, 4000), (5000, 10000), (10000, 20000)]
+    assert {c: (t.bb, t.vip) for c, t in aof.items()} == {"18": (1000, False), "19": (2000, False), "20": (4000, False),
+                                                        "10": (10000, True), "21": (20000, True)}
     for t in aof.values():
         assert len(t.seats) == 5 and t.aof_stack == 10 * t.bb and t.buyins == [t.aof_stack] and t.turn_seconds == 10, t.code
         assert t.check_buyin(t.aof_stack) == (t.aof_stack, None) and t.check_buyin(t.aof_stack + t.bb)[1], t.code
-        assert t.vip == (t.bb >= 1000), t.code                    # AoF 500/1000 и выше — VIP (Саша 2026-11-29)
+        assert t.vip == (t.bb >= 10_000), t.code                  # AoF 5000/10000 и 10000/20000 — VIP (Саша 2026-11-29)
     assert [server.TABLES[i].name for i in ("1", "2", "3")] == ["Hold'em #1", "Omaha #1", "Bomb Pot #1"]
 
 
@@ -1521,14 +1523,23 @@ def wallet_store():
     P.db.commit()
     a, b = pids
     assert P.wallet_get(a)["balance"] == 1_000_000 and P.wallet_get(a)["balance"] == 1_000_000, "старт выдаётся один раз"
-    now = time.time()
-    bal, e = P.wallet_claim(a, now)
+    # окна Collect — по часам на часах (UTC): 19:00–20:00, 20:00–21:00 … В каждом окне — один сбор
+    h19 = (int(time.time()) // 3600) * 3600 + 3600 * 5           # какое-то «19:00» в будущем (начало часа)
+    bal, e = P.wallet_claim(a, h19 + 10 * 60)                    # 19:10
     assert e is None and bal == 1_500_000
-    bal, e = P.wallet_claim(a, now + 1)
+    bal, e = P.wallet_claim(a, h19 + 10 * 60 + 1)
     assert e == "too early" and bal == 1_500_000, "два сбора подряд — только один"
-    assert P.wallet_claim_left(P.wallet_get(a)["last_claim"], now + 10) == 3600 - 10
-    bal, e = P.wallet_claim(a, now + 3 * 3600)
-    assert e is None and bal == 2_000_000, "пропущенные часы не копятся: +500k, а не +1.5M"
+    bal, e = P.wallet_claim(a, h19 + 59 * 60)                    # 19:59 — тот же час
+    assert e == "too early", "два сбора в одном часе — только один"
+    assert P.wallet_claim_left(P.wallet_get(a)["last_claim"], h19 + 59 * 60) == 60, "отсчёт — до начала следующего часа"
+    assert P.wallet_claim_left(P.wallet_get(a)["last_claim"], h19 + 3600) == 0
+    bal, e = P.wallet_claim(a, h19 + 3600)                       # 20:00 — новый час
+    assert e is None and bal == 2_000_000
+    h21 = h19 + 2 * 3600
+    assert P.wallet_claim(a, h21 + 3599)[1] is None and P.wallet_claim(a, h21 + 3600)[1] is None, "21:59:59 и 22:00 — оба"
+    bal, e = P.wallet_claim(a, h21 + 3600 * 5)
+    assert e is None and bal == 3_500_000, "пропущенные часы не копятся: +500k, а не +1.5M"
+    assert P.wallet_owner("set", "test", a, 2_000_000) is None     # дальше проверки — от 2 000 000
     try:
         P.wallet_commit([(a, -2_000_001, "buyin", "1")])
         raise AssertionError("в минус нельзя")
@@ -1605,7 +1616,8 @@ async def wallet_api():
             assert codes == [200, 409, 409, 409, 409], codes
             ok = next(x for x in rs if x.status == 200)
             w = (await ok.json())["wallet"]
-            assert w["balance"] == 1_500_000 and 3590 <= w["left"] <= 3600, w
+            nxt = (int(time.time()) // 3600 + 1) * 3600                  # отсчёт — до начала следующего часа (UTC)
+            assert w["balance"] == 1_500_000 and abs(w["left"] - (nxt - time.time())) <= 3, w
             late = await next(x for x in rs if x.status == 409).json()
             assert "Too early" in late["error"] and late["wallet"]["balance"] == 1_500_000
             lob = await (await c.get("/api/lobby", headers=H)).json()
@@ -1639,7 +1651,7 @@ async def wallet_tables():
         t.cashouts.clear()
     server.save_cash(force=True)
     C = server.TABLES["4"]                    # кэш, бай-ин из списка
-    A = server.TABLES["10"]                   # All-in or Fold 500/1000, стек 10 000
+    A = server.TABLES["18"]                   # All-in or Fold 500/1000, стек 10 000
     fair = (C.fair, A.fair)
     C.fair = A.fair = False
     server.WALLET_ON = True
@@ -1783,7 +1795,7 @@ def wallet_fuzz(hands=2000):
     P = server.profiles
     rnd = random.Random(11)
     server.WALLET_ON = True
-    C, A = server.TABLES["4"], server.TABLES["10"]
+    C, A = server.TABLES["4"], server.TABLES["18"]
     fair = (C.fair, A.fair)
     C.fair = A.fair = False
     base = P.wallet_audit()["drift"]
@@ -1913,7 +1925,7 @@ async def wallet_stuck_queue():
     P = server.profiles
     server.fails.clear()
     server.MTT = None
-    A, C = server.TABLES["10"], server.TABLES["4"]
+    A, C = server.TABLES["18"], server.TABLES["4"]
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
