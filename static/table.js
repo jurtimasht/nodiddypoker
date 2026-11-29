@@ -401,6 +401,7 @@ function render() {
   if (s.aof) blinds.prepend(el("span", "aof-mark", "AoF"));
   else if (s.vip) blinds.prepend(el("span", "aof-mark", "👑"));
   renderAofBadge(s);
+  renderOffloadToggle(s);
   if (s.aof) aofSeen(s);
 
   const now = performance.now();
@@ -460,12 +461,21 @@ function render() {
 
   // Общие карты. При двух досках — два ряда карт поменьше (верхняя доска — 1-я, нижняя — 2-я)
   const two = Boolean(s.board2);
+  // Rabbit hunt: открытые «кроличьи» карты — бледные, в штриховке (не в игре); пока можно нажать — места пунктиром
+  const rab = s.rabbit || null;
   const drawBoard = (node, cards, key) => {
     node.replaceChildren();
     node.classList.toggle("double", two);
+    const extra = rab && rab.by ? (key === "board2" ? rab.board2 : rab.board) || [] : [];
     for (let i = 0; i < 5; i++) {
-      const card = cardEl(cards[i] || "", two ? "md" : "");
+      const r = !cards[i] ? extra[i - cards.length] : null;
+      const card = cardEl(cards[i] || r || "", two ? "md" : "");
       if (cards[i]) play(card, `${key}:${i}`, "deal", 450, (i < 3 ? i * 70 : 0) + (key === "board2" ? 120 : 0));   // новая карта переворачивается и ложится
+      if (r) {
+        card.classList.add("rabbit");
+        card.title = "Rabbit card — not in play";
+        play(card, `rab:${s.hand_no}:${key}:${i}`, "deal", 450, (i - cards.length) * 90);
+      } else if (!cards[i] && rab && rab.left) card.classList.add("rab-slot");
       node.append(card);
     }
   };
@@ -474,6 +484,7 @@ function render() {
   if (two) drawBoard($("board2"), s.board2, "board2");
   // Кто выиграл — не текстом в центре, а золотой аурой у победителя и «+сумма» над ним (см. места ниже)
   $("result").replaceChildren();
+  renderRabbit(s);
 
   // Олл-ин или вскрытие: всё затемняется, кроме игроков, которые борются за банк (и общих карт)
   const involved = new Set();
@@ -609,6 +620,12 @@ function render() {
     }
     if (anims.has(`stackup:${i}:${p.stack}:delay`)) play(stack, `stackup:${i}:${p.stack}`, "bump", 420, anims.get(`stackup:${i}:${p.stack}:delay`));
     plate.append(el("div", "name" + (p.name.length > 12 ? " long" : ""), p.name), stack);   // ник 13–16 букв — мельче, а не «Konstantino…»
+    if (p.offload) {                                     // Auto offload: золотой значок у плашки — видят все
+      const mark = el("span", "off-mark");
+      mark.innerHTML = OFF_SVG;
+      mark.title = "Auto offload: the stack stays at the buy-in, the rest goes to the balance after each hand";
+      plate.append(mark);
+    }
     // Правый клик по любой плашке игрока: все суммы за столом (и средний стек в панели турнира) — фишки <-> BB
     plate.oncontextmenu = (e) => { e.preventDefault(); toggleUnits(); };
     if (isMe) plate.title = "Right-click any stack: show amounts in chips or BB";
@@ -738,11 +755,21 @@ function render() {
       t.append(el("span", "", "↻"), " ", `Rebuy +${amt(topped)}`);
       box.append(t);
     }
-    if (profit) {                                        // «+сумма» над плашкой (все банки вместе; при сплите — у каждого своя)
+    const off = isMe ? offloadShown(s) : null;
+    if (off) {                                           // Auto offload: «+6,500 → balance» вместо «+сумма» (только себе)
+      const t = el("div", "off-float" + (pos[1] < 30 ? " below" : ""));
+      const top = el("b");
+      top.append("⤴ ", amtNode(off.amount, "+"), " → balance");
+      t.append(top, el("span", "sub", units === "bb" ? `Đ ${fmt(off.amount)}` : `stack back to ${fmt(off.level)}`));
+      play(t, `offload:${off.id}`, "offIn", 400);          // появляется один раз, перерисовка стола её не «мигает»
+      box.append(t);
+    } else if (profit) {                                 // «+сумма» над плашкой (все банки вместе; при сплите — у каждого своя)
       // у верхних мест над плашкой — край стола и шапка, поэтому там «+сумма» под плашкой
       // «+сумма» — прибыль за раздачу (net), а не всё, что забрал: пошёл олл-ин на 200 и выиграл ещё 200 — «+200».
       // Фишки банка к нему при этом летят без числа (призрак с p.won выше).
-      const plus = el("div", "wonamt" + (pos[1] < 30 ? " below" : ""));
+      // heads-up на компьютере: под верхним местом — доска, поэтому «+сумма» сбоку от плашки
+      const beside = !portrait && s.seats.length === 2 && pos[1] < 30;
+      const plus = el("div", "wonamt" + (beside ? " beside" : pos[1] < 30 ? " below" : ""));
       plus.append(amtNode(p.net, "+"));
       play(plus, `won:${s.hand_no}:${i}`, "wonUp", 400, 700);
       box.append(plus);
@@ -1844,6 +1871,19 @@ function renderReplay() {
         for (const c of e.board2) mini2.append(cardEl(c, "xs"));
         li.append(" | ", mini2);
       }
+    } else if (e.k === "rabbit") {                          // Rabbit hunt: «🐇 Rabbit (Sanya): J♠ 3♦ — not in play»
+      li = el("li", "rp-rabbit", "🐇 ");
+      const who = el("b", "", e.by);
+      who.dataset.notr = "";
+      const mini = el("span", "mini");
+      for (const c of e.board || []) mini.append(cardEl(c, "xs"));
+      li.append("Rabbit (", who, "): ", mini);
+      if (e.board2 && e.board2.length) {
+        const mini2 = el("span", "mini");
+        for (const c of e.board2) mini2.append(cardEl(c, "xs"));
+        li.append(" | ", mini2);
+      }
+      li.append(" — not in play");
     } else if (e.k === "result") {
       li = el("li", "rp-result", "🏆 " + txt(e.text));
     } else if (e.k === "reveal") {
@@ -2291,6 +2331,13 @@ function openMenu() {
     items.push(menuItem("📊", "Results", "who is up and down", () => $("ledgerbtn").click()));
     items.push(menuItem("🔗", "Invite", "copy the link", () => $("invite").click()));
   }
+  if (s && s.offload_me != null) {                    // Auto offload — строка с переключателем
+    const sw = el("span", "sw" + (s.offload_me ? " on" : ""));
+    const row = menuItem("⤴", "Auto offload", s.offload_me ? "on · extra → balance" : "keep the buy-in, extra → balance", toggleOffload, sw);
+    row.classList.add("off-row");
+    row.classList.toggle("on", Boolean(s.offload_me));
+    items.push(row);
+  }
   const away = document.querySelector("#mine button.away");
   if (me && away) items.push(menuItem(me.away ? "▶" : "☕", me.away ? "I'm back" : "Sit out", me.away ? "deal me in" : "cards fold for you", () => away.click()));
   const leave = document.querySelector("#mine button.leave");
@@ -2465,4 +2512,63 @@ function balanceToast(back, balance) {
   t.classList.add("show");
   clearTimeout(balToastTimer);
   balToastTimer = setTimeout(() => t.classList.remove("show"), 4000);
+}
+
+
+// ---------- Auto offload: значок у мест, табличка «+X → balance», переключатель (верхняя панель, на телефоне — меню ☰) ----------
+const OFF_SVG = '<svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><ellipse cx="9" cy="18.5" rx="6.5" ry="2.6" fill="#ffc94a" stroke="#2a1800" stroke-width="1.1"/><path d="M2.5 15.5V18.5M15.5 15.5V18.5" stroke="#2a1800" stroke-width="1.1"/><ellipse cx="9" cy="15.5" rx="6.5" ry="2.6" fill="#ffc94a" stroke="#2a1800" stroke-width="1.1"/><path d="M12.5 10.5L20 3M14.5 3H20V8.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const OFF_SHOW_MS = 3200;
+let offSeen = { id: null, at: 0 };
+function offloadShown(s) {
+  const o = s.you && s.you.offloaded;
+  if (!o) return null;
+  if (offSeen.id !== o.id) { offSeen = { id: o.id, at: performance.now() }; setTimeout(render, OFF_SHOW_MS + 50); }
+  return performance.now() - offSeen.at < OFF_SHOW_MS ? o : null;
+}
+function renderOffloadToggle(s) {
+  const b = $("offbtn");
+  const on = s.offload_me;
+  b.hidden = on == null;                               // без баланса Đ и в турнире переключателя нет
+  if (on == null) return;
+  b.classList.toggle("on", Boolean(on));
+  b.setAttribute("aria-pressed", String(Boolean(on)));
+  b.title = on ? "Auto offload is on: after each hand everything above your buy-in goes to the balance. Click to turn off."
+    : "Auto offload is off. Click to keep your stack at the buy-in: after each hand everything above it goes to the balance.";
+}
+function toggleOffload() {
+  if (!state || state.offload_me == null) return;
+  const value = !state.offload_me;
+  send({ type: "offload", value });
+  toast(value ? "Auto offload on: everything above your buy-in goes to the balance after each hand." : "Auto offload off.");
+}
+$("offbtn").onclick = toggleOffload;
+document.querySelector("#offbtn .offic").innerHTML = OFF_SVG;
+
+// ---------- Rabbit hunt: «что бы пришло» — кнопка 4 с после раздачи, которая кончилась до ривера ----------
+const RABBIT_SVG = '<svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><ellipse cx="12.2" cy="8" rx="2.7" ry="7" transform="rotate(-14 12.2 8)" fill="#f39bff" stroke="#160f26" stroke-width="1.1"/><ellipse cx="19.8" cy="8" rx="2.7" ry="7" transform="rotate(14 19.8 8)" fill="#f39bff" stroke="#160f26" stroke-width="1.1"/><circle cx="16" cy="16.5" r="6.6" fill="#f39bff" stroke="#160f26" stroke-width="1.1"/><circle cx="13.6" cy="15.6" r="1.1" fill="#160f26"/><circle cx="18.4" cy="15.6" r="1.1" fill="#160f26"/><rect x="5.5" y="18.5" width="21" height="11.5" rx="2.6" fill="#241938" stroke="#f39bff" stroke-width="1.8"/><path d="M14 22.2C14 20.6 18.2 20.6 18.2 22.4C18.2 23.7 16.1 23.8 16.1 25.4M16.1 27.4V27.5" fill="none" stroke="#f39bff" stroke-width="1.7" stroke-linecap="round"/></svg>';
+let rabEnd = { key: null, at: 0 };
+function renderRabbit(s) {
+  const box = $("rabwrap");
+  const r = s.rabbit;
+  if (!r) { box.replaceChildren(); return; }
+  const ic = () => { const i = el("span", "rab-ic"); i.innerHTML = RABBIT_SVG; return i; };
+  if (r.by) {                                          // открыто: «🐇 Sanya hunted the rabbit · not in play»
+    const tag = el("div", "rab-tag");
+    const who = el("b", "", r.by);
+    who.dataset.notr = "";
+    tag.append(ic(), who, " hunted the rabbit · not in play");
+    box.replaceChildren(tag);
+    return;
+  }
+  const key = `${s.hand_no}`;
+  if (rabEnd.key !== key) rabEnd = { key, at: performance.now() + r.left * 1000 };
+  const left = Math.ceil((rabEnd.at - performance.now()) / 1000);
+  if (left <= 0) { box.replaceChildren(); return; }
+  const b = el("button", "rab-btn");
+  b.type = "button";
+  b.append(ic(), el("span", "", "Rabbit hunt"), el("span", "cd", String(left)));
+  b.onclick = () => { b.disabled = true; send({ type: "rabbit" }); };
+  box.replaceChildren(b);
+  clearTimeout(renderRabbit.t);
+  renderRabbit.t = setTimeout(() => renderRabbit(state), 250);   // отсчёт 4…1; потом кнопка пропадает
 }

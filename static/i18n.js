@@ -449,13 +449,24 @@
     "Not enough balance": "Не хватает баланса", "Sit ·": "Сесть ·", "💰 Rebuy ·": "💰 Докупиться ·", "back to balance": "вернулось на баланс",
     "Couldn't take the buy-in from your balance. Try again.": "Не получилось списать бай-ин с баланса. Попробуй ещё раз.",
     "Couldn't take the rebuy from your balance. Try again.": "Не получилось списать докупку с баланса. Попробуй ещё раз.",
+    // Auto offload и Rabbit hunt
+    "Auto offload": "Автовывод", "Offload": "Автовывод", "→ balance": "→ на баланс",
+    "on · extra → balance": "вкл · лишнее → баланс", "keep the buy-in, extra → balance": "держать бай-ин, лишнее → баланс",
+    "Auto offload off.": "Автовывод выключен.",
+    "Auto offload on: everything above your buy-in goes to the balance after each hand.": "Автовывод включён: после каждой раздачи всё, что выше бай-ина, уходит на баланс.",
+    "Auto offload is on: after each hand everything above your buy-in goes to the balance. Click to turn off.": "Автовывод включён: после каждой раздачи всё, что выше бай-ина, уходит на баланс. Нажми, чтобы выключить.",
+    "Auto offload is off. Click to keep your stack at the buy-in: after each hand everything above it goes to the balance.": "Автовывод выключен. Нажми, чтобы держать стек на уровне бай-ина: после каждой раздачи всё, что сверху, уходит на баланс.",
+    "Auto offload: the stack stays at the buy-in, the rest goes to the balance after each hand": "Автовывод: стек держится на уровне бай-ина, остальное после каждой раздачи уходит на баланс",
+    "Rabbit hunt": "Кролик", "hunted the rabbit · not in play": "открыл кролика · не в игре", "Rabbit card — not in play": "Кроличья карта — не в игре",
+    "Rabbit (": "Кролик (", "— not in play": "— не в игре", "Nothing to hunt in this hand.": "В этой раздаче кролика нет.",
+    "Too late for the rabbit.": "Кролик уже убежал.",
     // админка: баланс
     "💰 Balance": "💰 Баланс", "Journal": "Журнал", "+ Grant": "+ Выдать", "Set": "Поставить", "amount": "сумма",
     "Reset every balance to the start amount": "Сбросить баланс всем до стартовой суммы", "Reset balances": "Сбросить балансы",
     "When": "Когда", "Change": "Изменение", "Why": "Почему", "Where / who": "Где / кто", "Balances reset.": "Балансы сброшены.",
     "Enter the amount.": "Введи сумму.", "Deleted player": "Удалённый игрок", "· everyone · last 100": "· все · последние 100",
     "· off (wallet: false in the server config)": "· выключен (wallet: false в настройке сервера)",
-    "start": "старт", "buy-in": "бай-ин", "rebuy": "докупка", "AoF top-up": "долив AoF", "left the table": "встал из-за стола",
+    "start": "старт", "buy-in": "бай-ин", "rebuy": "докупка", "AoF top-up": "долив AoF", "left the table": "встал из-за стола", "auto offload": "автовывод",
     "back after restart": "вернулось после перезапуска", "owner: grant": "хозяин: выдал", "owner: set": "хозяин: поставил", "owner: reset": "хозяин: сброс",
   });
   const POT = { "Pot": "Банк", "Main pot": "Основной банк" };
@@ -469,6 +480,7 @@
     return `${n} ${k > 10 && k < 20 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many}`;
   };
   const PATTERNS = [
+    [/^stack back to ([\d,]+)$/, (m) => `стек снова ${m[1]}`],
     // лобби 2026-11-29
     [/^(#\d+|—) leaderboard$/, (m) => `${m[1]} в рейтинге`],
     [/^([\d,]+) hands$/, (m) => ruN(m[1], "раздача", "раздачи", "раздач")],

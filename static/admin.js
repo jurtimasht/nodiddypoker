@@ -283,7 +283,7 @@ async function walletAction(body) {
   try { wal = await api("POST", "api/wallet/admin", body); walPid = null; renderWallet(); return true; }
   catch (e) { toast(e.message); return false; }
 }
-const WHY = { start: "start", claim: "Collect", buyin: "buy-in", rebuy: "rebuy", topup: "AoF top-up", cashout: "left the table",
+const WHY = { start: "start", claim: "Collect", buyin: "buy-in", rebuy: "rebuy", topup: "AoF top-up", cashout: "left the table", offload: "auto offload",
   restore: "back after restart", owner_grant: "owner: grant", owner_set: "owner: set", owner_reset: "owner: reset" };
 function renderWallet() {
   if (!wal) return;

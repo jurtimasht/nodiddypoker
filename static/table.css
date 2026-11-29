@@ -2403,3 +2403,71 @@ html.vipt .aof-txt b { text-transform: none; letter-spacing: .01em; }
 .baltoast .tx > span { font-size: 14px; color: var(--muted); }
 .baltoast .tx > span .damt { color: #fff; font-weight: 700; }
 @media (max-width: 420px) { .baltoast b { font-size: 17px; } .baltoast { padding-right: 14px; } }
+
+/* ===== Auto offload и Rabbit hunt (макет дизайнера 2026-11-29, вариант A) ===== */
+/* offload: значок у плашки (видят все) */
+.plate .off-mark { position: absolute; top: -10px; right: -10px; z-index: 3; width: 24px; height: 24px; padding: 3px; border-radius: 50%;
+  background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; box-shadow: 0 0 0 2px #120d1f, 0 2px 8px #0008; pointer-events: auto; }
+.plate .off-mark svg { display: block; }
+.plate .off-mark svg ellipse { fill: #2a1800; stroke: #ffd27a; } .plate .off-mark svg path { stroke: #2a1800; }
+/* после раздачи: «⤴ +6,500 → balance» над своим местом (вместо «+сумма») */
+.off-float { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 6; display: grid; justify-items: center; gap: 1px;
+  padding: 6px 12px; border-radius: 12px; white-space: nowrap; pointer-events: none; background: linear-gradient(135deg, #2a1d0a, #1c1306); border: 1.5px solid #ffc94a;
+  box-shadow: 0 0 18px #ffc94a55, 0 6px 16px #000a; }
+.off-float.offIn { animation: offUp .4s ease-out both; }
+.off-float.below { bottom: auto; top: calc(100% + 6px); }
+.off-float b { color: #ffd98a; font: 800 17px var(--font-display); letter-spacing: .01em; }
+.off-float b .amt .u { color: #ffd98a; }
+.off-float .sub { color: #cdbb8f; font-size: 11.5px; font-weight: 600; }
+@keyframes offUp { 0% { opacity: 0; transform: translate(-50%, 10px); } 100% { opacity: 1; transform: translate(-50%, 0); } }
+/* переключатель в верхней панели: включено — золотая кнопка с зелёной точкой */
+.tools .offbtn { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.tools .offbtn[hidden] { display: none; }
+.tools .offbtn .offic { display: inline-block; width: 22px; height: 22px; color: #ffc94a; }
+.tools .offbtn .offic svg { display: block; }
+.tools .offbtn .dot { width: 8px; height: 8px; border-radius: 50%; background: #ffffff33; margin-left: 2px; }
+.tools .offbtn.on { border-color: #ffc94a; box-shadow: 0 0 14px #ffc94a55; color: #ffd98a; }
+.tools .offbtn.on .dot { background: #3ee08a; box-shadow: 0 0 6px #3ee08a; }
+body.portrait .tools .offbtn { display: none; }
+/* телефон: строка в меню ☰ */
+.pitem.off-row .sw { position: relative; width: 40px; height: 24px; border-radius: 999px; background: #ffffff1f; margin-left: auto; flex: none; }
+.pitem.off-row .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #cfc6e4; }
+.pitem.off-row.on { border-color: #ffc94a88 !important; }
+.pitem.off-row.on .sw { background: linear-gradient(135deg, #ffe08f, #d9962b); }
+.pitem.off-row.on .sw::after { left: 19px; background: #2a1800; }
+body.portrait .off-float { padding: 4px 9px; border-radius: 10px; }
+body.portrait .off-float b { font-size: 14px; } body.portrait .off-float .sub { font-size: 10.5px; }
+
+/* Rabbit hunt: кнопка под доской с отсчётом, бледные карты в штриховке, строка «X hunted the rabbit» */
+.rabwrap { display: flex; justify-content: center; margin-top: 10px; position: relative; z-index: 5; }
+.rabwrap:empty { display: none; }
+.rab-btn { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px 7px 10px; min-height: 40px; border-radius: 999px; cursor: pointer;
+  border: 1.5px solid #f39bff; background: linear-gradient(135deg, #3a1d4a, #24123a); color: #fff; font: 800 15px var(--font-display);
+  letter-spacing: .03em; box-shadow: 0 0 18px #f39bff55, 0 6px 16px #0009; animation: rabPulse 1.6s ease-in-out infinite; }
+.rab-btn:disabled { opacity: .6; animation: none; }
+.rab-ic { display: inline-flex; line-height: 0; }
+.rab-btn .cd { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #f39bff33; color: #f9d2ff; font-size: 12px; }
+@keyframes rabPulse { 50% { box-shadow: 0 0 28px #f39bff88, 0 6px 16px #0009; } }
+@media (prefers-reduced-motion: reduce) { .rab-btn { animation: none; } }
+.card.rab-slot { border: 1.5px dashed #f39bff88 !important; background: #f39bff0d !important; }
+.card.rabbit { opacity: .62; filter: saturate(.55) brightness(.92); outline: 2px dashed #f39bff; outline-offset: 2px; position: relative; }
+.card.rabbit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: repeating-linear-gradient(135deg, #f39bff1a 0 6px, transparent 6px 12px); pointer-events: none; }
+.rab-tag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px 5px 8px; border-radius: 999px; background: #1c1029e6; border: 1px solid #f39bff66;
+  color: #e9d5f5; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.rab-tag b { color: #f9c8ff; }
+body.portrait .rab-btn { min-height: 44px; font-size: 14px; }
+body.portrait .rab-tag { font-size: 12px; }
+/* повтор и история: строка кролика, карты — с пунктиром */
+.rp-rabbit { color: #e9d5f5; }
+.rp-rabbit .card { opacity: .7; outline: 1.5px dashed #f39bff; outline-offset: 1px; }
+/* кнопка кролика — под центром стола, не раздвигает доску (иначе доска уезжает вверх к боковым местам) */
+.center > .rabwrap { position: absolute; left: 50%; top: calc(100% + 4px); transform: translateX(-50%); margin: 0; }
+/* heads-up (компьютер): «+сумма» у верхнего места — сбоку от плашки, а не на доске */
+.wonamt.beside { bottom: auto; top: 50%; left: calc(100% + 12px); margin: 0; transform: translateY(-50%); }
+/* телефон: при панели турнира под доской (MTT) и при двух досках центр ниже — 5 карт не наезжают на боковые места */
+body.portrait.mtt .center { top: 56%; }
+body.portrait .center:has(#board2:not([hidden])) { top: 56%; }
+.wonamt.beside.wonUp { animation-name: wonSide; }
+@keyframes wonSide { from { opacity: 0; transform: translate(-8px, -50%); } }
+#board .card.slot.rab-slot, #board2 .card.slot.rab-slot { visibility: visible; }   /* кролик: недостающие места — розовым пунктиром */
+body.portrait .center > .rabwrap { top: auto; bottom: calc(100% + 6px); }   /* телефон: над доской (банк уже раздан), чтобы не задевать нижние боковые места */

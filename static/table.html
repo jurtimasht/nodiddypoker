@@ -28,6 +28,7 @@
       <button type="button" class="turnchip" id="turnchip" hidden></button>
       <a class="lobbylink" href="./" title="Lobby: profile, photo, leaderboard">← Lobby</a>
       <span class="meinfo" id="meinfo"></span>
+      <button id="offbtn" class="offbtn" type="button" aria-label="Auto offload" aria-pressed="false" hidden><span class="offic" aria-hidden="true"></span><span class="lbl"> Offload</span><span class="dot" aria-hidden="true"></span></button>
       <button id="chatbtn" title="Chat" aria-label="Chat">💬<span class="lbl"> Chat</span><span class="count" id="chatcount" hidden></span></button>
       <button id="ledgerbtn" title="Who is up and who is down" aria-label="Results">📊<span class="lbl"> Results</span></button>
       <button id="logbtn" title="Hand history: pick any hand and replay it" aria-label="History">📜<span class="lbl"> History</span></button>
@@ -81,6 +82,8 @@
         <div class="result" id="result"></div>
         <!-- Телефон вертикально: уровень, блайнды, время, приз и место — две строки на сукне (тап — подробности) -->
         <button type="button" class="pinfo" id="pinfo" hidden></button>
+        <!-- Rabbit hunt: кнопка / «X hunted the rabbit» — под центром, место на столе не сдвигает -->
+        <div class="rabwrap" id="rabwrap"></div>
       </div>
       <div id="seats"></div>
       <!-- Телефон вертикально: меню и чат в нижних углах стола (под большим пальцем) -->
