@@ -235,7 +235,7 @@
     "Hand history: pick any hand and replay it": "История раздач: выбери любую и посмотри повтор", "Copy the link": "Скопировать ссылку",
     "Check / Fold": "Check / Fold", "Call any": "Call любую",            // «any» — не покерное слово
     // All-in or Fold (стол, где ходы — только All-in и Fold; покерные слова — по-английски)
-    "All-in or Fold": "All-in или Fold", "Folded to you": "Все сбросили до тебя", "Nothing to pay": "Платить нечего",
+    "All-in or Fold": "All-in или Fold", "VIP All-in or Fold": "VIP All-in или Fold", "Folded to you": "Все сбросили до тебя", "Nothing to pay": "Платить нечего",
     // лобби: страница AoF, ставки и VIP в Cash
     "All stakes": "Все ставки", "Regular": "Обычные", "Stack": "Стек", "How it works": "Как играть", "auto rebuy": "автодокупка",
     "NL Hold'em · 5 max · 10 s per move": "NL Hold'em · 5 мест · 10 с на ход",
@@ -655,8 +655,8 @@
     [/^(.+) is waiting for an opponent$/, (m) => `${m[1]} ждёт соперника`],
     [/^(.+) is waiting — needs 1 more$/, (m) => `${m[1]} ждёт — нужен ещё 1`],
     [/^(\d+) playing$/, (m) => `${m[1]} играют`],
-    [/^(.+) tables$/, (m) => `${m[1]} — столы`],
     [/^playing · (\d+) tables$/, (m) => `играет · ${ruN(m[1], "стол", "стола", "столов")}`],   // «Кто где»: у себя
+    [/^(.+) tables$/, (m) => `${m[1]} — столы`],
     [/^playing · (.+)$/, (m) => `играет · ${T(m[1])}`],
     [/^sitting out · (.+)$/, (m) => `отошёл · ${T(m[1])}`],
     [/^watching · (.+)$/, (m) => `смотрит · ${m[1]}`],

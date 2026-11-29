@@ -1370,3 +1370,15 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
   .cp-tab .kname .gicon { width: 20px; height: 20px; }
   .cp-tab .kname .kcrown { font-size: 15px; line-height: 20px; }
 }
+/* v3: значок VIP (корона над фишкой), значки подпунктов 20 px, VIP-группа на странице AoF (Ember) */
+.top .nav .navsub .semo.gi { width: 20px; line-height: 0; }
+@media (min-width: 821px) and (max-width: 1180px) { .top .nav .navsub .semo.gi { width: auto; } }
+.cp-tab.cp-vip.on .kname .gicon-w { background: #0007; border-radius: 50%; padding: 2px; }   /* на оранжевой вкладке значок не сливается */
+.gt-grp-vip { display: flex; align-items: center; gap: 6px; color: #ffb37a; }
+.gt-row.vip.aof { box-shadow: inset 3px 0 0 #ff8a3d; }
+.gt-row.vip.aof .gt-go:not(.off) { background: linear-gradient(135deg, #ff8a3d, #e8402a); color: #fff; }
+.lsit.vip.aof { border-color: #ff8a3d88; }
+.lsit.vip.aof .ls-tt b { color: #ffb37a; }
+.lsit.vip.aof .ls-one { border-color: #ff8a3d88; background: #ff8a3d12; }
+.lsit.vip.aof .ls-one small { color: #ffd2b0; }
+.lsit.vip.aof .ls-sit:not(:disabled) { background: linear-gradient(135deg, #ff8a3d, #e8402a); color: #fff; }

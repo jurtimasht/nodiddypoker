@@ -87,7 +87,7 @@ const CPAGES = [
   { id: "holdem", icon: "nlh", title: "Hold'em", desc: "No-limit, 2 cards. The classic." },
   { id: "omaha", icon: "omaha", title: "Omaha", desc: "Pot-limit, 4 cards, use exactly 2." },
   { id: "bomb", icon: "bomb", title: "Bomb Pot", desc: "Everyone puts 5 BB, straight to the flop, two boards." },
-  { id: "vip", icon: "", title: "VIP", desc: "High stakes: Hold'em and Omaha." },
+  { id: "vip", icon: "vip", title: "VIP", desc: "High stakes: Hold'em and Omaha." },
 ];
 const freeSeats = (t) => t.seats - t.seated.length;
 const pageOf = (t) => (t.vip ? "vip" : kindOf(t));
@@ -416,7 +416,7 @@ function renderQuick() {
 
 // ---------- значки игр (макет дизайнера 2026-11-29, выбор Саши): Hold'em — две карты, Omaha — веер,
 // Bomb Pot — взрыв из-под карт, AoF — карта с молнией. SVG 32×32 без шрифтов; цвет — у каждой игры свой.
-const GCOL = { nlh: "#b48cff", omaha: "#4cc9ff", bomb: "#ff6a3d", aof: "#ffc94a" };
+const GCOL = { nlh: "#b48cff", omaha: "#4cc9ff", bomb: "#ff6a3d", aof: "#ffc94a", vip: "#ff8a3d" };
 const CARD_BG = "#241938", INK = "#160f26", SPARK = "#ffd27a";
 const SPADE = "M0 -5.2C-2.6 -2.6-5 -0.8-5 1.8C-5 3.9-3.1 5-1.2 3.7L-2 6.2H2L1.2 3.7C3.1 5 5 3.9 5 1.8C5 -0.8 2.6 -2.6 0 -5.2Z";
 const DIAM = "M0 -5.5L4.4 0L0 5.5L-4.4 0Z";
@@ -442,6 +442,12 @@ const GICONS = {
     + `<rect x="13.5" y="7.5" width="11.5" height="16.5" rx="2.3" transform="rotate(9 19.25 15.75)" fill="${CARD_BG}" stroke="${c}" stroke-width="1.8"/>`
     + `<circle cx="19.2" cy="16.6" r="3.4" fill="${c}"/><path d="M21.4 13.8L23 12.2" stroke="${c}" stroke-width="1.6" stroke-linecap="round"/>`,
   aof: (c) => twoCards(c, BOLT),
+  // VIP (вариант 2, выбор Саши): корона над фишкой Ember с золотым пунктиром
+  vip: () => `<circle cx="16" cy="20.5" r="9.6" fill="#e8402a" stroke="#ff8a3d" stroke-width="1.8"/>`
+    + `<circle cx="16" cy="20.5" r="7.2" fill="none" stroke="#ffd27a" stroke-width="2.2" stroke-dasharray="2.6 2.9" opacity=".9"/>`
+    + `<circle cx="16" cy="20.5" r="3.4" fill="${INK}" opacity=".55"/>`
+    + `<g transform="translate(16 8.6) scale(0.95)"><path d="M-6.4 3.6L-7 -4.2L-3.3 -0.9L0 -6L3.3 -0.9L7 -4.2L6.4 3.6Z" fill="#ffd27a" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/>`
+    + `<rect x="-6.6" y="4.4" width="13.2" height="2.6" rx="1" fill="#ffd27a" stroke="${INK}" stroke-width="1.1"/><circle cx="0" cy="-6" r="1.2" fill="#ffd27a" stroke="${INK}" stroke-width=".9"/></g>`,
 };
 function gameIcon(game, size = 32) {
   const span = el("span", "gicon-w");
@@ -496,7 +502,9 @@ function gtList(list) {
   // группой в самом конце (Саша 2026-11-29)
   const order = (a, b) => a.sb - b.sb || (kindOf(a) === "omaha") - (kindOf(b) === "omaha") || b.seated.length - a.seated.length
     || Number(tableNum(a)) - Number(tableNum(b));
-  const rows = list.filter((t) => !isHU(t)).sort(order), hu = list.filter(isHU).sort(order);
+  // AoF: VIP-ставки (500/1000 и выше) — своей группой «VIP» в самом конце (Саша 2026-11-29)
+  const vipEnd = (t) => t.aof && t.vip;
+  const rows = list.filter((t) => !isHU(t) && !vipEnd(t)).sort(order), hu = list.filter(isHU).sort(order), vips = list.filter(vipEnd).sort(order);
   let last = null;
   for (const t of rows) {
     if (last !== null && t.sb !== last) box.append(el("div", "gt-gap"));
@@ -506,6 +514,12 @@ function gtList(list) {
   if (hu.length) {
     box.append(el("div", "gt-grp", "Heads-up"));
     hu.forEach((t) => box.append(gtRow(t)));
+  }
+  if (vips.length) {
+    const g = el("div", "gt-grp gt-grp-vip");
+    g.append(gameIcon("vip", 20), "VIP");
+    box.append(g);
+    vips.forEach((t) => box.append(gtRow(t)));
   }
   if (!list.length) box.append(el("p", "muted small", "No tables here yet."));
   return box;
@@ -520,7 +534,7 @@ const pageIcon = (info, size) => (info.icon ? gameIcon(info.icon, size) : el("sp
 // подпункты Cash в меню: значки игр вместо эмодзи (VIP — пока корона, значок рисует дизайнер)
 document.querySelectorAll("#navsub a").forEach((a) => {
   const info = CPAGES.find((p) => p.id === a.dataset.sub);
-  if (info && info.icon) a.querySelector(".semo").replaceChildren(gameIcon(info.icon, 18));
+  if (info && info.icon) { const e = a.querySelector(".semo"); e.classList.add("gi"); e.replaceChildren(gameIcon(info.icon, 20)); }
 });
 
 // ---------- Cash: компьютер — страница одной игры ----------

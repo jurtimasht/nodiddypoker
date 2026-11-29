@@ -1110,7 +1110,7 @@ def seats_from_config():
     assert len(seats) == 21 and seats["Hold'em Heads-up"] == 2 and seats["Bomb Pot #2"] == 7, seats
     # ставки: 100/200 и 200/400; VIP 500/1000 и 1000/2000; бай-ины 100/150/200 BB; VIP помечены, остальные нет
     vip = {c for c, t in server.TABLES.items() if t.vip}
-    assert vip == {"15", "16", "17"}, vip
+    assert vip == {"15", "16", "17", "10", "21"}, vip          # VIP-кэш и AoF 500/1000, 1000/2000
     for c in ("11", "12", "13", "14", "15", "16", "17"):
         t = server.TABLES[c]
         assert t.buyins == [t.bb * 100, t.bb * 150, t.bb * 200] and t.min_buyin == t.bb * 100, (c, t.buyins)
@@ -1122,7 +1122,7 @@ def seats_from_config():
     for t in aof.values():
         assert len(t.seats) == 5 and t.aof_stack == 10 * t.bb and t.buyins == [t.aof_stack] and t.turn_seconds == 10, t.code
         assert t.check_buyin(t.aof_stack) == (t.aof_stack, None) and t.check_buyin(t.aof_stack + t.bb)[1], t.code
-        assert not t.vip                                         # VIP-вид для AoF пока не решён — у всех золотой
+        assert t.vip == (t.bb >= 1000), t.code                    # AoF 500/1000 и выше — VIP (Саша 2026-11-29)
     assert [server.TABLES[i].name for i in ("1", "2", "3")] == ["Hold'em #1", "Omaha #1", "Bomb Pot #1"]
 
 

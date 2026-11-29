@@ -397,7 +397,7 @@ function render() {
   if (!s.mtt) blinds.title = blinds.textContent;
   // All-in or Fold: свой вид стола (золотой край, тёмное сукно), метка слева вверху; на телефоне — «AoF» перед названием
   document.documentElement.classList.toggle("aof", Boolean(s.aof));
-  document.documentElement.classList.toggle("vipt", Boolean(s.vip && !s.aof));   // VIP: сукно Ember, ходы обычные
+  document.documentElement.classList.toggle("vipt", Boolean(s.vip));   // VIP: сукно Ember (AoF 500/1000+ тоже — кнопки AoF в Ember)
   if (s.aof) blinds.prepend(el("span", "aof-mark", "AoF"));
   else if (s.vip) blinds.prepend(el("span", "aof-mark", "👑"));
   renderAofBadge(s);
@@ -1218,9 +1218,9 @@ function renderAofBadge(s) {
     return;
   }
   const txt = el("div", "aof-txt");
-  txt.append(el("b", "", "All-in or Fold"),
+  txt.append(el("b", "", s.vip ? "VIP All-in or Fold" : "All-in or Fold"),
     el("span", "", `${fmt(s.sb)}/${fmt(s.bb)} · stack ${fmt(s.aof_stack)} (${s.aof_stack / s.bb} BB) · auto rebuy`));
-  b.replaceChildren(el("span", "aof-mark", "AoF"), txt);
+  b.replaceChildren(el("span", "aof-mark", s.vip ? "👑 AoF" : "AoF"), txt);
 }
 
 const short = (n) => n >= 1000 && n % 1000 === 0 ? `${n / 1000}k` : fmt(n);   // 100000 → 100k

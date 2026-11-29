@@ -108,7 +108,8 @@
       "seats": 5,
       "aof": true,
       "aof_stack": 10000,
-      "turn_seconds": 10
+      "turn_seconds": 10,
+      "vip": true
     },
     {
       "id": "11",
@@ -257,7 +258,8 @@
       "seats": 5,
       "aof": true,
       "aof_stack": 20000,
-      "turn_seconds": 10
+      "turn_seconds": 10,
+      "vip": true
     }
   ]
 }
