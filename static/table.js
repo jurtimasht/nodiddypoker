@@ -413,7 +413,8 @@ function render() {
   if (!firstPaint && prev && prev.hand === s.hand_no && prev.running) {
     if (prev.street !== s.street || !s.running) {
       for (const [seat, bet] of Object.entries(prev.bets)) {
-        ghosts.push({ text: amt(bet), from: betSpots[seat] || toward(spot(Number(seat)), 0.4), to: POT_POS, start: now, ms: 380 });
+        // любые летящие фишки — без числа (решение Саши 2026-11-28): сумма видна у ставки до полёта и в «+прибыли»
+        ghosts.push({ chips: bet, from: betSpots[seat] || toward(spot(Number(seat)), 0.4), to: POT_POS, start: now, ms: 380 });
       }
     }
     if (!s.running && s.result) {
@@ -428,7 +429,7 @@ function render() {
   if (s.refund && s.refund.id !== lastRefundId) {
     if (!firstPaint) {
       const rp = spot(s.refund.seat);
-      ghosts.push({ text: amt(s.refund.amount), from: betSpots[s.refund.seat] || toward(rp, 0.4), to: rp, start: now, ms: 550, back: true });
+      ghosts.push({ chips: s.refund.amount, from: betSpots[s.refund.seat] || toward(rp, 0.4), to: rp, start: now, ms: 550, back: true });
     }
     lastRefundId = s.refund.id;
   }
