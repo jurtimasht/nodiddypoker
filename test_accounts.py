@@ -5,6 +5,7 @@ import asyncio
 import time
 
 import aiohttp
+import json
 import os
 import tempfile
 
@@ -1114,17 +1115,18 @@ def seats_from_config():
     for c in ("11", "12", "13", "14", "15", "16", "17"):
         t = server.TABLES[c]
         assert t.buyins == [t.bb * 100, t.bb * 150, t.bb * 200] and t.min_buyin == t.bb * 100, (c, t.buyins)
-    assert {(server.TABLES[c].sb, server.TABLES[c].bb) for c in ("11", "13", "15", "17")} == {(100, 200), (200, 400), (500, 1000), (1000, 2000)}
+    assert {(server.TABLES[c].sb, server.TABLES[c].bb) for c in ("11", "13", "15", "17")} == {(10, 20), (20, 40), (50, 100), (100, 200)}   # ÷10 (2026-11-29)
+    assert all(server.TABLES[c].buyins == [1000, 1500, 2000] and server.TABLES[c].bb == 10 for c in "123456789")
     # All-in or Fold: те же ставки, что в кэше (Саша 2026-11-29) — везде 5 мест, стек 10 BB, вход только стек, 10 с на ход
     aof = {c: t for c, t in server.TABLES.items() if t.aof}
     assert set(aof) == {"10", "18", "19", "20", "21"}, set(aof)
-    assert sorted((t.sb, t.bb) for t in aof.values()) == [(500, 1000), (1000, 2000), (2000, 4000), (5000, 10000), (10000, 20000)]
-    assert {c: (t.bb, t.vip) for c, t in aof.items()} == {"18": (1000, False), "19": (2000, False), "20": (4000, False),
-                                                        "10": (10000, True), "21": (20000, True)}
+    assert sorted((t.sb, t.bb) for t in aof.values()) == [(50, 100), (100, 200), (200, 400), (500, 1000), (1000, 2000)]
+    assert {c: (t.bb, t.vip) for c, t in aof.items()} == {"18": (100, False), "19": (200, False), "20": (400, False),
+                                                        "10": (1000, True), "21": (2000, True)}
     for t in aof.values():
         assert len(t.seats) == 5 and t.aof_stack == 10 * t.bb and t.buyins == [t.aof_stack] and t.turn_seconds == 10, t.code
         assert t.check_buyin(t.aof_stack) == (t.aof_stack, None) and t.check_buyin(t.aof_stack + t.bb)[1], t.code
-        assert t.vip == (t.bb >= 10_000), t.code                  # AoF 5000/10000 и 10000/20000 — VIP (Саша 2026-11-29)
+        assert t.vip == (t.bb >= 1000), t.code                    # AoF 500/1000 и 1000/2000 — VIP (Саша 2026-11-29)
     assert [server.TABLES[i].name for i in ("1", "2", "3")] == ["Hold'em #1", "Omaha #1", "Bomb Pot #1"]
 
 
@@ -1651,7 +1653,7 @@ async def wallet_tables():
         t.cashouts.clear()
     server.save_cash(force=True)
     C = server.TABLES["4"]                    # кэш, бай-ин из списка
-    A = server.TABLES["18"]                   # All-in or Fold 500/1000, стек 10 000
+    A = server.TABLES["10"]                   # All-in or Fold 500/1000, стек 10 000
     fair = (C.fair, A.fair)
     C.fair = A.fair = False
     server.WALLET_ON = True
@@ -1795,7 +1797,7 @@ def wallet_fuzz(hands=2000):
     P = server.profiles
     rnd = random.Random(11)
     server.WALLET_ON = True
-    C, A = server.TABLES["4"], server.TABLES["18"]
+    C, A = server.TABLES["4"], server.TABLES["10"]
     fair = (C.fair, A.fair)
     C.fair = A.fair = False
     base = P.wallet_audit()["drift"]
@@ -1926,7 +1928,7 @@ async def wallet_stuck_queue():
     P = server.profiles
     server.fails.clear()
     server.MTT = None
-    A, C = server.TABLES["18"], server.TABLES["4"]
+    A, C = server.TABLES["10"], server.TABLES["4"]
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -2135,15 +2137,16 @@ async def wallet_offload():
                     q = C.seats[C.actor]
                     assert C.act(q, "fold") is None
                 return a.stack
-            hand_with_extra(4_000)
-            assert a.stack == C.buyins[0] or a.stack < C.buyins[0] + 4_000
+            x1 = C.buyins[0] * 2 // 5
+            hand_with_extra(x1)
+            assert a.stack == C.buyins[0] or a.stack < C.buyins[0] + x1
             got = sum(x[1] for x in C.cashouts if x[0] == pid["OfAnn"] and x[2] == "offload")
             assert got > 0
             ok("после раздачи")
             assert P.wallet_get(pid["OfAnn"])["balance"] == bal + got and P.wallet_moves(pid["OfAnn"])[0]["reason"] == "offload"
             # «падение» между раздачей и записью: в базе — снимок с полным стеком (из конца раздачи), баланс прежний
             bal = P.wallet_get(pid["OfAnn"])["balance"]
-            hand_with_extra(3_000)
+            hand_with_extra(C.buyins[0] * 3 // 10)
             assert any(x[2] == "offload" for x in C.cashouts)
             C.seats = [None] * len(C.seats)
             C.running = False
@@ -2187,6 +2190,62 @@ async def wallet_offload():
     print("Auto offload с балансом: настройка в профиле, лишнее — на баланс со снимком, падение не удваивает: OK")
 
 
+def rescale_script():
+    """rescale_balances.py на копии базы: без --yes ничего не меняет; отказ, пока покер запущен или кто-то сидит в снимке;
+    с --yes — копия базы, балансы // 10, строки «rescale» в журнале, сходимость та же."""
+    import shutil, socket, sqlite3, subprocess, sys
+    P = server.profiles
+    work = tempfile.mkdtemp(prefix="poker-rescale-")
+    with sqlite3.connect(os.path.join(work, "poker.db")) as dst:
+        P.db.backup(dst)
+    con = sqlite3.connect(os.path.join(work, "poker.db"))
+    con.row_factory = sqlite3.Row
+    con.execute("DELETE FROM cash_tables")
+    con.execute("INSERT INTO profiles (name, name_key, password, created) VALUES ('RsAnn', 'rsann', 'x', 0)")
+    pid = con.execute("SELECT id FROM profiles WHERE name_key = 'rsann'").fetchone()[0]
+    con.execute("INSERT OR REPLACE INTO wallet (pid, balance, last_claim) VALUES (?, 1234567, 0)", (pid,))
+    con.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, 0, 1234567, 'start', '', 1234567)", (pid,))
+    con.commit()
+    before = {r["pid"]: r["balance"] for r in con.execute("SELECT pid, balance FROM wallet")}
+    here = os.path.dirname(os.path.abspath(__file__))
+    free = socket.socket()
+    free.bind(("127.0.0.1", 0))
+    port = free.getsockname()[1]
+    free.close()
+    env = {**os.environ, "POKER_DATA": work, "POKER_PORT": str(port)}
+    run = lambda *a: subprocess.run([sys.executable, os.path.join(here, "rescale_balances.py"), *a], env=env, capture_output=True, text=True, cwd=here)
+    r = run()
+    assert r.returncode == 0 and "dry run" in r.stdout, r.stdout + r.stderr
+    assert {x["pid"]: x["balance"] for x in con.execute("SELECT pid, balance FROM wallet")} == before, "без --yes ничего не меняется"
+    busy = socket.socket()                                  # «покер запущен» — кто-то слушает порт
+    busy.bind(("127.0.0.1", port))
+    busy.listen()
+    try:
+        r = run("--yes")
+        assert r.returncode == 3 and "running" in r.stdout, r.stdout
+    finally:
+        busy.close()
+    con.execute("INSERT INTO cash_tables (code, state, saved) VALUES ('x', ?, 0)", (json.dumps({"code": "x", "players": [{"name": "A"}]}),))
+    con.commit()
+    r = run("--yes")
+    assert r.returncode == 4 and "seated" in r.stdout, r.stdout
+    con.execute("DELETE FROM cash_tables")
+    con.commit()
+    r = run("--yes")
+    assert r.returncode == 0 and "done" in r.stdout, r.stdout + r.stderr
+    after = {x["pid"]: x["balance"] for x in con.execute("SELECT pid, balance FROM wallet")}
+    assert after == {k: v // 10 for k, v in before.items()} and after[pid] == 123456
+    moves = con.execute("SELECT delta, balance_after FROM chip_moves WHERE pid = ? AND reason = 'rescale'", (pid,)).fetchall()
+    assert [tuple(m) for m in moves] == [(123456 - 1234567, 123456)]
+    bad = con.execute("""SELECT w.pid FROM wallet w LEFT JOIN chip_moves m ON m.pid = w.pid GROUP BY w.pid
+                         HAVING COALESCE(SUM(m.delta), 0) != w.balance""").fetchall()
+    assert not bad, "журнал сходится с балансами"
+    assert any(f.startswith("poker.db.bak-rescale-") for f in os.listdir(work)), "копия базы сделана"
+    con.close()
+    shutil.rmtree(work, ignore_errors=True)
+    print("rescale_balances.py: пробный запуск, отказы (покер запущен, кто-то сидит), ÷10 с журналом и копией: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -2220,6 +2279,7 @@ def main():
     asyncio.run(wallet_stuck_queue())
     asyncio.run(lobby_sit())
     asyncio.run(wallet_offload())
+    rescale_script()
     print("accounts ok")
 
 

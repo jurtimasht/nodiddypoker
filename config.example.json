@@ -1,76 +1,76 @@
 {
   "wallet": false,
-  "wallet_start": 1000000,
-  "wallet_claim": 500000,
+  "wallet_start": 100000,
+  "wallet_claim": 50000,
   "wallet_claim_hours": 1,
-  "max_buyin": 1000000,
+  "max_buyin": 100000,
   "turn_seconds": 10,
   "buyins": [
-    10000,
-    15000,
-    20000
+    1000,
+    1500,
+    2000
   ],
   "tables": [
     {
       "id": "1",
       "name": "Hold'em #1",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "nlhe",
       "seats": 7
     },
     {
       "id": "4",
       "name": "Hold'em #2",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "nlhe",
       "seats": 7
     },
     {
       "id": "7",
       "name": "Hold'em Heads-up",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "nlhe",
       "seats": 2
     },
     {
       "id": "2",
       "name": "Omaha #1",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "plo4",
       "seats": 7
     },
     {
       "id": "5",
       "name": "Omaha #2",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "plo4",
       "seats": 7
     },
     {
       "id": "8",
       "name": "Omaha Heads-up",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "plo4",
       "seats": 2
     },
     {
       "id": "3",
       "name": "Bomb Pot #1",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "plo5",
       "bomb_bb": 5,
       "double_board": true,
@@ -79,9 +79,9 @@
     {
       "id": "6",
       "name": "Bomb Pot #2",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "plo5",
       "bomb_bb": 5,
       "double_board": true,
@@ -90,9 +90,9 @@
     {
       "id": "9",
       "name": "Bomb Pot Heads-up",
-      "small_blind": 50,
-      "big_blind": 100,
-      "min_buyin": 10000,
+      "small_blind": 5,
+      "big_blind": 10,
+      "min_buyin": 1000,
       "game": "plo5",
       "bomb_bb": 5,
       "double_board": true,
@@ -100,120 +100,6 @@
     },
     {
       "id": "10",
-      "name": "All-in or Fold 5,000/10,000",
-      "small_blind": 5000,
-      "big_blind": 10000,
-      "min_buyin": 100000,
-      "game": "nlhe",
-      "seats": 5,
-      "aof": true,
-      "aof_stack": 100000,
-      "turn_seconds": 10,
-      "vip": true
-    },
-    {
-      "id": "11",
-      "name": "Hold'em #3",
-      "small_blind": 100,
-      "big_blind": 200,
-      "min_buyin": 20000,
-      "buyins": [
-        20000,
-        30000,
-        40000
-      ],
-      "game": "nlhe",
-      "seats": 7
-    },
-    {
-      "id": "12",
-      "name": "Omaha #3",
-      "small_blind": 100,
-      "big_blind": 200,
-      "min_buyin": 20000,
-      "buyins": [
-        20000,
-        30000,
-        40000
-      ],
-      "game": "plo4",
-      "seats": 7
-    },
-    {
-      "id": "13",
-      "name": "Hold'em #4",
-      "small_blind": 200,
-      "big_blind": 400,
-      "min_buyin": 40000,
-      "buyins": [
-        40000,
-        60000,
-        80000
-      ],
-      "game": "nlhe",
-      "seats": 7
-    },
-    {
-      "id": "14",
-      "name": "Omaha #4",
-      "small_blind": 200,
-      "big_blind": 400,
-      "min_buyin": 40000,
-      "buyins": [
-        40000,
-        60000,
-        80000
-      ],
-      "game": "plo4",
-      "seats": 7
-    },
-    {
-      "id": "15",
-      "name": "VIP Hold'em #1",
-      "small_blind": 500,
-      "big_blind": 1000,
-      "min_buyin": 100000,
-      "buyins": [
-        100000,
-        150000,
-        200000
-      ],
-      "game": "nlhe",
-      "seats": 7,
-      "vip": true
-    },
-    {
-      "id": "16",
-      "name": "VIP Omaha",
-      "small_blind": 500,
-      "big_blind": 1000,
-      "min_buyin": 100000,
-      "buyins": [
-        100000,
-        150000,
-        200000
-      ],
-      "game": "plo4",
-      "seats": 7,
-      "vip": true
-    },
-    {
-      "id": "17",
-      "name": "VIP Hold'em #2",
-      "small_blind": 1000,
-      "big_blind": 2000,
-      "min_buyin": 200000,
-      "buyins": [
-        200000,
-        300000,
-        400000
-      ],
-      "game": "nlhe",
-      "seats": 7,
-      "vip": true
-    },
-    {
-      "id": "18",
       "name": "All-in or Fold 500/1,000",
       "small_blind": 500,
       "big_blind": 1000,
@@ -222,10 +108,148 @@
       "seats": 5,
       "aof": true,
       "aof_stack": 10000,
+      "turn_seconds": 10,
+      "vip": true
+    },
+    {
+      "id": "11",
+      "name": "Hold'em #3",
+      "small_blind": 10,
+      "big_blind": 20,
+      "min_buyin": 2000,
+      "buyins": [
+        2000,
+        3000,
+        4000
+      ],
+      "game": "nlhe",
+      "seats": 7
+    },
+    {
+      "id": "12",
+      "name": "Omaha #3",
+      "small_blind": 10,
+      "big_blind": 20,
+      "min_buyin": 2000,
+      "buyins": [
+        2000,
+        3000,
+        4000
+      ],
+      "game": "plo4",
+      "seats": 7
+    },
+    {
+      "id": "13",
+      "name": "Hold'em #4",
+      "small_blind": 20,
+      "big_blind": 40,
+      "min_buyin": 4000,
+      "buyins": [
+        4000,
+        6000,
+        8000
+      ],
+      "game": "nlhe",
+      "seats": 7
+    },
+    {
+      "id": "14",
+      "name": "Omaha #4",
+      "small_blind": 20,
+      "big_blind": 40,
+      "min_buyin": 4000,
+      "buyins": [
+        4000,
+        6000,
+        8000
+      ],
+      "game": "plo4",
+      "seats": 7
+    },
+    {
+      "id": "15",
+      "name": "VIP Hold'em #1",
+      "small_blind": 50,
+      "big_blind": 100,
+      "min_buyin": 10000,
+      "buyins": [
+        10000,
+        15000,
+        20000
+      ],
+      "game": "nlhe",
+      "seats": 7,
+      "vip": true
+    },
+    {
+      "id": "16",
+      "name": "VIP Omaha",
+      "small_blind": 50,
+      "big_blind": 100,
+      "min_buyin": 10000,
+      "buyins": [
+        10000,
+        15000,
+        20000
+      ],
+      "game": "plo4",
+      "seats": 7,
+      "vip": true
+    },
+    {
+      "id": "17",
+      "name": "VIP Hold'em #2",
+      "small_blind": 100,
+      "big_blind": 200,
+      "min_buyin": 20000,
+      "buyins": [
+        20000,
+        30000,
+        40000
+      ],
+      "game": "nlhe",
+      "seats": 7,
+      "vip": true
+    },
+    {
+      "id": "18",
+      "name": "All-in or Fold 50/100",
+      "small_blind": 50,
+      "big_blind": 100,
+      "min_buyin": 1000,
+      "game": "nlhe",
+      "seats": 5,
+      "aof": true,
+      "aof_stack": 1000,
       "turn_seconds": 10
     },
     {
       "id": "19",
+      "name": "All-in or Fold 100/200",
+      "small_blind": 100,
+      "big_blind": 200,
+      "min_buyin": 2000,
+      "game": "nlhe",
+      "seats": 5,
+      "aof": true,
+      "aof_stack": 2000,
+      "turn_seconds": 10
+    },
+    {
+      "id": "20",
+      "name": "All-in or Fold 200/400",
+      "small_blind": 200,
+      "big_blind": 400,
+      "min_buyin": 4000,
+      "game": "nlhe",
+      "seats": 5,
+      "aof": true,
+      "aof_stack": 4000,
+      "turn_seconds": 10
+    },
+    {
+      "id": "21",
       "name": "All-in or Fold 1,000/2,000",
       "small_blind": 1000,
       "big_blind": 2000,
@@ -234,30 +258,6 @@
       "seats": 5,
       "aof": true,
       "aof_stack": 20000,
-      "turn_seconds": 10
-    },
-    {
-      "id": "20",
-      "name": "All-in or Fold 2,000/4,000",
-      "small_blind": 2000,
-      "big_blind": 4000,
-      "min_buyin": 40000,
-      "game": "nlhe",
-      "seats": 5,
-      "aof": true,
-      "aof_stack": 40000,
-      "turn_seconds": 10
-    },
-    {
-      "id": "21",
-      "name": "All-in or Fold 10,000/20,000",
-      "small_blind": 10000,
-      "big_blind": 20000,
-      "min_buyin": 200000,
-      "game": "nlhe",
-      "seats": 5,
-      "aof": true,
-      "aof_stack": 200000,
       "turn_seconds": 10,
       "vip": true
     }

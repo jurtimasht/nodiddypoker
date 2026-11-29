@@ -940,8 +940,9 @@ def mtt_leaderboard():
 # chip_moves. Переход «баланс ↔ стол» пишется одной транзакцией вместе со снимком стола (wallet_commit): после
 # падения сервера в базе либо всё старое, либо всё новое — фишки не пропадают и не двоятся. Турниры — отдельно.
 # Настройки (старт, сколько и как часто забирать) задаёт server.py из config.json: wallet_setup().
-WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "offload", "restore", "owner_grant", "owner_set", "owner_reset")
-WALLET = {"start": 1_000_000, "claim": 500_000, "period": 3600}
+WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "offload", "restore", "owner_grant", "owner_set", "owner_reset",
+                  "rescale")         # rescale — разовая смена масштаба балансов (rescale_balances.py)
+WALLET = {"start": 100_000, "claim": 50_000, "period": 3600}     # по умолчанию; на сервере — из config.json
 
 
 class WalletShort(Exception):
@@ -1122,6 +1123,6 @@ def wallet_audit(at_tables=0):
                         LEFT JOIN chip_moves m ON m.pid = w.pid GROUP BY w.pid HAVING j != w.balance""").fetchall()
     balances = db.execute("SELECT COALESCE(SUM(balance), 0) FROM wallet").fetchone()[0]
     issued = db.execute("""SELECT COALESCE(SUM(delta), 0) FROM chip_moves
-                           WHERE reason IN ('start', 'claim', 'owner_grant', 'owner_set', 'owner_reset')""").fetchone()[0]
+                           WHERE reason IN ('start', 'claim', 'owner_grant', 'owner_set', 'owner_reset', 'rescale')""").fetchone()[0]
     return {"journal_ok": not bad, "bad_pids": [r["pid"] for r in bad], "balances": balances,
             "at_tables": at_tables, "issued": issued, "drift": balances + at_tables - issued}

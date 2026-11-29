@@ -55,7 +55,7 @@ cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
 # Баланс игровых фишек Đ (кошелёк): выключатель "wallet": true/false (по умолчанию выключен). Выключен — столы
 # бесплатные, как раньше. Сумма старта, сколько и раз в сколько часов можно забрать — тоже в настройке.
 WALLET_ON = cfg.get("wallet") is True
-profiles.wallet_setup(start=cfg.get("wallet_start", 1_000_000), claim=cfg.get("wallet_claim", 500_000),
+profiles.wallet_setup(start=cfg.get("wallet_start", 100_000), claim=cfg.get("wallet_claim", 50_000),
                       hours=cfg.get("wallet_claim_hours", 1))
 # Список столов. Старый формат (один стол без "tables") тоже понимаем.
 TABLE_CFG = cfg.get("tables") or [{"id": "main", "name": "Main", "small_blind": cfg["small_blind"],
