@@ -1107,7 +1107,7 @@ async def mtt_inputs():
 def seats_from_config():
     """Число мест берётся из конфига: heads-up — 2, остальные — 7. Старые номера столов 1/2/3 на месте."""
     seats = {t.name: len(t.seats) for t in server.TABLES.values()}
-    assert len(seats) == 17 and seats["Hold'em Heads-up"] == 2 and seats["Bomb Pot #2"] == 7, seats
+    assert len(seats) == 21 and seats["Hold'em Heads-up"] == 2 and seats["Bomb Pot #2"] == 7, seats
     # ставки: 100/200 и 200/400; VIP 500/1000 и 1000/2000; бай-ины 100/150/200 BB; VIP помечены, остальные нет
     vip = {c for c, t in server.TABLES.items() if t.vip}
     assert vip == {"15", "16", "17"}, vip
@@ -1115,10 +1115,14 @@ def seats_from_config():
         t = server.TABLES[c]
         assert t.buyins == [t.bb * 100, t.bb * 150, t.bb * 200] and t.min_buyin == t.bb * 100, (c, t.buyins)
     assert {(server.TABLES[c].sb, server.TABLES[c].bb) for c in ("11", "13", "15", "17")} == {(100, 200), (200, 400), (500, 1000), (1000, 2000)}
-    # All-in or Fold: 5 мест, 500/1000, стек 10 BB, вход только 10 000, 10 с на ход; остальные столы — не AoF
-    f = server.TABLES["10"]
-    assert f.aof and len(f.seats) == 5 and (f.sb, f.bb, f.aof_stack, f.buyins, f.turn_seconds) == (500, 1000, 10_000, [10_000], 10)
-    assert not any(t.aof for c, t in server.TABLES.items() if c != "10")
+    # All-in or Fold: те же ставки, что в кэше (Саша 2026-11-29) — везде 5 мест, стек 10 BB, вход только стек, 10 с на ход
+    aof = {c: t for c, t in server.TABLES.items() if t.aof}
+    assert set(aof) == {"10", "18", "19", "20", "21"}, set(aof)
+    assert sorted((t.sb, t.bb) for t in aof.values()) == [(50, 100), (100, 200), (200, 400), (500, 1000), (1000, 2000)]
+    for t in aof.values():
+        assert len(t.seats) == 5 and t.aof_stack == 10 * t.bb and t.buyins == [t.aof_stack] and t.turn_seconds == 10, t.code
+        assert t.check_buyin(t.aof_stack) == (t.aof_stack, None) and t.check_buyin(t.aof_stack + t.bb)[1], t.code
+        assert not t.vip                                         # VIP-вид для AoF пока не решён — у всех золотой
     assert [server.TABLES[i].name for i in ("1", "2", "3")] == ["Hold'em #1", "Omaha #1", "Bomb Pot #1"]
 
 

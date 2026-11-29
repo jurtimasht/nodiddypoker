@@ -492,14 +492,22 @@ function gtRow(t) {
 // по блайндам; внутри — сначала столы с людьми, heads-up последним; между ставками — пунктир
 function gtList(list) {
   const box = el("div", "gt-list");
-  const rows = [...list].sort((a, b) => a.sb - b.sb || isHU(a) - isHU(b) || b.seated.length - a.seated.length || Number(tableNum(a)) - Number(tableNum(b)));
+  // по блайндам; в одной ставке — Hold'em раньше Omaha (страница VIP), потом столы с людьми; heads-up — отдельной
+  // группой в самом конце (Саша 2026-11-29)
+  const order = (a, b) => a.sb - b.sb || (kindOf(a) === "omaha") - (kindOf(b) === "omaha") || b.seated.length - a.seated.length
+    || Number(tableNum(a)) - Number(tableNum(b));
+  const rows = list.filter((t) => !isHU(t)).sort(order), hu = list.filter(isHU).sort(order);
   let last = null;
   for (const t of rows) {
     if (last !== null && t.sb !== last) box.append(el("div", "gt-gap"));
     last = t.sb;
     box.append(gtRow(t));
   }
-  if (!rows.length) box.append(el("p", "muted small", "No tables here yet."));
+  if (hu.length) {
+    box.append(el("div", "gt-grp", "Heads-up"));
+    hu.forEach((t) => box.append(gtRow(t)));
+  }
+  if (!list.length) box.append(el("p", "muted small", "No tables here yet."));
   return box;
 }
 function gtHead() {
@@ -508,6 +516,12 @@ function gtHead() {
   return cols;
 }
 const pageIcon = (info, size) => (info.icon ? gameIcon(info.icon, size) : el("span", "cp-hemo", "👑"));
+
+// подпункты Cash в меню: значки игр вместо эмодзи (VIP — пока корона, значок рисует дизайнер)
+document.querySelectorAll("#navsub a").forEach((a) => {
+  const info = CPAGES.find((p) => p.id === a.dataset.sub);
+  if (info && info.icon) a.querySelector(".semo").replaceChildren(gameIcon(info.icon, 18));
+});
 
 // ---------- Cash: компьютер — страница одной игры ----------
 function renderCashTable() {
@@ -528,11 +542,12 @@ function renderCashTable() {
 }
 
 // ---------- All-in or Fold: своя страница ----------
+// AoF — те же ставки, что в кэше; у всех столов стек 10 BB (на 50/100 это 1,000, на 1,000/2,000 — 20,000)
 const AOF_RULES = [
-  (t) => `Everyone sits with ${fmt(t.min_buyin)} (${t.min_buyin / t.bb} BB).`,
+  (t) => `Everyone sits with ${t.min_buyin / t.bb} BB: ${fmt(t.min_buyin)} at ${fmt(t.sb)}/${fmt(t.bb)}.`,
   () => "Only two moves: All-in or Fold. 10 seconds each.",
-  (t) => wal ? `Below ${fmt(t.min_buyin)} before a hand — topped back up from your balance. Win more — you keep it.`
-    : `Below ${fmt(t.min_buyin)} before a hand — topped back up. Win more — you keep it.`,
+  (t) => wal ? `Below ${t.min_buyin / t.bb} BB before a hand — topped back up from your balance. Win more — you keep it.`
+    : `Below ${t.min_buyin / t.bb} BB before a hand — topped back up. Win more — you keep it.`,
   () => "Diddy points count here too.",
 ];
 function renderAof() {
@@ -548,7 +563,7 @@ function renderAof() {
   head.append(h, el("span", "muted small", `${list.length} ${list.length === 1 ? "table" : "tables"} · ${players} playing · 5 max · everyone ${t0 ? t0.min_buyin / t0.bb : 10} BB`), quick);
   box.replaceChildren(head, gtHead(), gtList(list), el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."));
   // телефон: те же строки
-  $("aofsubp").textContent = t0 ? `5 max · ${fmt(t0.sb)}/${fmt(t0.bb)} · everyone ${t0.min_buyin / t0.bb} BB · All-in or Fold only · auto rebuy` : "";
+  $("aofsubp").textContent = t0 ? `5 max · everyone ${t0.min_buyin / t0.bb} BB · All-in or Fold only · auto rebuy` : "";
   $("aoftables").replaceChildren(gtList(list));
   $("aofphead").replaceChildren(gameIcon("aof", 26), "All-in or Fold");
   $("aofrules").replaceChildren(...(t0 ? AOF_RULES.map((f) => el("li", "", f(t0))) : []));
@@ -566,7 +581,9 @@ function renderCash() {
     a.setAttribute("role", "tab");
     a.setAttribute("aria-selected", p.id === page ? "true" : "false");
     const n = pagePlayers(p.id);
-    a.append(el("span", "kname", p.title), el("span", "kcount" + (n ? " live" : ""), n ? `${n} playing` : "nobody"));
+    const nm = el("span", "kname");
+    nm.append(p.icon ? gameIcon(p.icon, 18) : el("span", "kcrown", "👑"), p.title);
+    a.append(nm, el("span", "kcount" + (n ? " live" : ""), n ? `${n} playing` : "nobody"));
     return a;
   }));
   $("kindsub").textContent = info.desc;
