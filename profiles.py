@@ -184,6 +184,10 @@ def open_db():
     for col in ("prize", "paid"):
         if col not in cols:
             con.execute(f"ALTER TABLE mtt_results ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+    # Auto offload: настройка игрока (держать стек на уровне бай-ина, лишнее — на баланс), по умолчанию выключено
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(profiles)")}
+    if "offload" not in cols:
+        con.execute("ALTER TABLE profiles ADD COLUMN offload INTEGER NOT NULL DEFAULT 0")
     # База старше Diddy factor: дописываем новые столбцы (старые числа остаются)
     cols = {r["name"] for r in con.execute("PRAGMA table_info(stats)")}
     for col in ("diddy", "badbeats", "sickest"):
@@ -425,6 +429,11 @@ def rename(pid, name):
     db.execute("UPDATE profiles SET name = ?, name_key = ? WHERE id = ?", (name, name.casefold(), pid))
     db.commit()
     return None
+
+
+def set_offload(pid, value):
+    db.execute("UPDATE profiles SET offload = ? WHERE id = ?", (int(bool(value)), pid))
+    db.commit()
 
 
 def delete_profile(pid):
@@ -931,7 +940,7 @@ def mtt_leaderboard():
 # chip_moves. Переход «баланс ↔ стол» пишется одной транзакцией вместе со снимком стола (wallet_commit): после
 # падения сервера в базе либо всё старое, либо всё новое — фишки не пропадают и не двоятся. Турниры — отдельно.
 # Настройки (старт, сколько и как часто забирать) задаёт server.py из config.json: wallet_setup().
-WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "restore", "owner_grant", "owner_set", "owner_reset")
+WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "offload", "restore", "owner_grant", "owner_set", "owner_reset")
 WALLET = {"start": 1_000_000, "claim": 500_000, "period": 3600}
 
 

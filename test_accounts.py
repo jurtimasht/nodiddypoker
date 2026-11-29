@@ -1820,6 +1820,7 @@ def wallet_fuzz(hands=2000):
         if err:
             return
         p.paid = True
+        p.offload = rnd.random() < 0.5                  # Auto offload у половины — фишки тоже должны сходиться
         p.connections = p.table_conns = 1
         server.save_cash(extra=[(pids[n], -amount, "buyin", t.code)])
     played = 0
@@ -2067,6 +2068,107 @@ async def lobby_sit():
     print("посадка из лобби: sit_at, двойной клик — одно списание, отказ — sit_failed, окно стола видит место: OK")
 
 
+async def wallet_offload():
+    """Auto offload с балансом: включается с окна стола (настройка профиля), после раздачи лишнее — на баланс одной
+    записью со снимком (строка журнала «offload»); «падение» сервера между раздачей и записью ничего не удваивает;
+    без баланса включить нельзя."""
+    P = server.profiles
+    server.fails.clear()
+    server.MTT = None
+    C = server.TABLES["4"]
+    for t in server.TABLES.values():
+        for p in t.players():
+            t.remove_player(p)
+        t.cashouts.clear()
+    server.save_cash(force=True)
+    fair_was = C.fair
+    C.fair = False
+    server.WALLET_ON = True
+    base = P.wallet_audit()["drift"]
+    def ok(where):
+        server.save_cash(force=True)
+        a = P.wallet_audit(at_tables=wallet_paid_at_tables())
+        assert a["journal_ok"] and a["drift"] == base, (where, a, base)
+    try:
+        async with TestClient(TestServer(server.make_app())) as c:
+            async def until(ws, test, tries=40):
+                for _ in range(tries):
+                    m = await ws.receive_json(timeout=3)
+                    if test(m):
+                        return m
+                raise AssertionError("не дождались")
+            socks, pid = {}, {}
+            for n in ("OfAnn", "OfBob"):
+                r = await c.post("/api/register", json={"name": n, "password": "secret12", "invite": "Royal Flush"})
+                tok = (await r.json())["token"]
+                pid[n] = P.by_name(n)["id"]
+                ws = await c.ws_connect(f"/ws?t={C.code}")
+                await ws.send_json({"type": "hello", "profile": tok})
+                if n == "OfAnn":
+                    await ws.send_json({"type": "offload", "value": True})
+                    assert (await until(ws, lambda m: m.get("type") == "offload"))["value"] is True
+                    assert P.by_id(pid[n])["offload"] == 1, "настройка — в профиле"
+                await ws.send_json({"type": "sit", "buyin": C.buyins[0]})
+                await until(ws, lambda m: m.get("type") == "token" and m["token"])
+                socks[n] = ws
+            a = next(p for p in C.players() if p.name == "OfAnn")
+            b = next(p for p in C.players() if p.name == "OfBob")
+            assert a.offload and not b.offload and a.offload_level == C.buyins[0]
+            m = await until(socks["OfAnn"], lambda m: m.get("type") == "state")
+            assert m["offload_me"] is True
+            bal = P.wallet_get(pid["OfAnn"])["balance"]
+            def hand_with_extra(extra):
+                b.stack -= extra
+                a.stack += extra                     # Ann «выиграла» extra у Bob (фишки не из воздуха)
+                C.next_hand_at = 0
+                assert C.start_hand()
+                while C.running:
+                    q = C.seats[C.actor]
+                    assert C.act(q, "fold") is None
+                return a.stack
+            hand_with_extra(4_000)
+            assert a.stack == C.buyins[0] or a.stack < C.buyins[0] + 4_000
+            got = sum(x[1] for x in C.cashouts if x[0] == pid["OfAnn"] and x[2] == "offload")
+            assert got > 0
+            ok("после раздачи")
+            assert P.wallet_get(pid["OfAnn"])["balance"] == bal + got and P.wallet_moves(pid["OfAnn"])[0]["reason"] == "offload"
+            # «падение» между раздачей и записью: в базе — снимок с полным стеком (из конца раздачи), баланс прежний
+            bal = P.wallet_get(pid["OfAnn"])["balance"]
+            hand_with_extra(3_000)
+            assert any(x[2] == "offload" for x in C.cashouts)
+            C.seats = [None] * len(C.seats)
+            C.running = False
+            C.ledger = {}
+            C.cashouts.clear()
+            server._cash_restored = False
+            server.restore_cash()
+            ra = next(p for p in C.players() if p.name == "OfAnn")
+            assert P.wallet_get(pid["OfAnn"])["balance"] == bal and ra.offload and ra.stack > C.buyins[0], "не удвоилось"
+            ok("после падения")
+            for ws in socks.values():
+                await ws.close()
+        server.WALLET_ON = False
+        async with TestClient(TestServer(server.make_app())) as c:
+            r = await c.post("/api/login", json={"name": "OfBob", "password": "secret12"})
+            ws = await c.ws_connect(f"/ws?t={C.code}")
+            await ws.send_json({"type": "hello", "profile": (await r.json())["token"]})
+            await ws.send_json({"type": "offload", "value": True})
+            for _ in range(20):
+                m = await ws.receive_json(timeout=3)
+                if m.get("type") in ("error", "offload"):
+                    break
+            assert m["type"] == "error" and P.by_id(pid["OfBob"])["offload"] == 0, "без баланса — нельзя"
+            await ws.close()
+    finally:
+        server.WALLET_ON = False
+        C.fair = fair_was
+        for p in C.players():
+            C.remove_player(p)
+        C.cashouts.clear()
+        server.save_cash(force=True)
+    print("Auto offload с балансом: настройка в профиле, лишнее — на баланс со снимком, падение не удваивает: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -2099,6 +2201,7 @@ def main():
     asyncio.run(wallet_owner_api())
     asyncio.run(wallet_stuck_queue())
     asyncio.run(lobby_sit())
+    asyncio.run(wallet_offload())
     print("accounts ok")
 
 

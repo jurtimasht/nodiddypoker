@@ -1,4 +1,5 @@
 """Проверки правил покера. Запуск: /opt/poker/.venv/bin/python test_engine.py"""
+import json
 import random
 import time
 
@@ -1509,6 +1510,120 @@ def snapshot_at_hand_end():
     print("снимок стола в конце раздачи: банк не считается дважды: OK")
 
 
+def rabbit_hunt():
+    """Rabbit hunt: раздача кончилась до ривера — «кролик» это ровно те карты, что пришли бы при игре (та же колода,
+    со сжигаемыми). До нажатия их нет ни в одном виде стола и ни в одной истории; нажать может только сидящий,
+    один раз, в первые RABBIT_SECS секунд; новая раздача кролика убирает. После ривера и олл-ина кролика нет."""
+    rnd = random.Random(5)
+    def play(t, fold_at):
+        """Все коллируют/чекают; на улице fold_at — все, кроме одного, сбрасывают (None — до вскрытия)."""
+        while t.running:
+            if t.street_end_at is not None:
+                t.street_end_at = 0
+                t.tick()
+                continue
+            p = t.seats[t.actor]
+            o = t.options(p)
+            if t.street == fold_at and len(t.active()) > 1:
+                assert t.act(p, "fold") is None
+            else:
+                assert t.act(p, "check" if o["check"] else "call") is None
+    for game, kw, n in (("nlhe", {}, 3), ("nlhe", {}, 2), ("plo5", {"bomb_bb": 5, "double_board": True}, 4)):
+        for fold_at in ("preflop", "flop", "turn"):
+            if kw.get("bomb_bb") and fold_at == "preflop":
+                continue                                   # бомб-пот начинается сразу с флопа
+            deck = REAL_DECK()
+            rnd.shuffle(deck)
+            engine.new_deck = lambda: list(deck)
+            full = table_with(n, game=game, **kw)          # та же колода, сыграли до ривера
+            assert full.start_hand()
+            play(full, None)
+            assert len(full.board) == 5 and full.rabbit is None, "дошли до ривера — кролика нет"
+            t = table_with(n, game=game, **kw)
+            assert t.start_hand()
+            play(t, fold_at)
+            assert len(t.board) < 5 and t.rabbit
+            r = t.rabbit
+            assert t.board + r["board"] == full.board, (fold_at, t.board, r["board"], full.board)
+            if kw.get("double_board"):
+                assert t.board2 + r["board2"] == full.board2
+            secret = set(r["board"] + r["board2"])
+            viewers = list(t.players()) + [None]
+            for v in viewers:                              # до нажатия карт кролика не видит никто
+                blob = json.dumps(t.view(v)) + json.dumps(t.history_hand(t.hand_no, v)) + json.dumps(t.history_list(v))
+                assert not any(f'"{c}"' in blob for c in secret), (fold_at, v and v.name)
+                if v is not None:
+                    assert t.view(v)["rabbit"] == {"left": t.view(v)["rabbit"]["left"]} and t.view(v)["rabbit"]["left"] > 0
+            assert t.view(None)["rabbit"] is None, "зритель кнопку не видит"
+            ghost = engine.Player("x", "Ghost", 0, 100)
+            assert t.rabbit_hunt(ghost, time.time()), "не сидит за столом — нельзя"
+            hunter = t.players()[-1]
+            r["until"] = time.time() - 0.1
+            assert t.rabbit_hunt(hunter, time.time()) and not r["by"], "время вышло — нельзя"
+            r["until"] = time.time() + 3
+            assert t.rabbit_hunt(hunter, time.time()) is None and r["by"] == hunter.name
+            other = t.players()[0]
+            assert t.rabbit_hunt(other, time.time()) is None and r["by"] == hunter.name, "второе нажатие ничего не меняет"
+            for v in viewers:
+                rv = t.view(v)["rabbit"]
+                assert rv["by"] == hunter.name and rv["board"] == r["board"], "открытого кролика видят все"
+            h = t.history_hand(t.hand_no, None)
+            assert h["rabbit"]["board"] == r["board"] and h["events"][-1]["k"] == "rabbit"
+            t.next_hand_at = 0
+            assert t.start_hand() and t.rabbit is None and t.view(None)["rabbit"] is None
+    # олл-ин с открытием доски до конца — кролика нет
+    engine.new_deck = REAL_DECK
+    t = table_with(2)
+    assert t.start_hand()
+    assert t.act(t.seats[t.actor], "allin") is None and t.act(t.seats[t.actor], "call") is None
+    finish_runout(t)
+    assert len(t.board) == 5 and t.rabbit is None
+    print("Rabbit hunt: те же карты, что пришли бы; до нажатия не видны; один раз, только сидящим, 4 с: OK")
+
+
+def auto_offload():
+    """Auto offload: после раздачи всё сверх бай-ина (AoF — сверх стека) — в очередь на баланс; без баланса и в турнире
+    не работает; фишки сходятся (за столом + ушло = было)."""
+    t = table_with(3)
+    a, b, c = t.players()
+    for p in (a, b):
+        p.paid, p.pid, p.offload = True, 10 + p.seat, True
+    c.paid, c.pid, c.offload = False, 99, True                   # сел бесплатно (баланс выключен) — offload не работает
+    a.offload_level = b.offload_level = c.offload_level = 1000
+    b.stack -= 400
+    a.stack += 400                                              # у A 1400 (из них 400 «лишние»)
+    total = sum(p.stack for p in t.players())
+    assert t.start_hand()
+    while t.running:
+        p = t.seats[t.actor]
+        assert t.act(p, "fold") is None
+    after = sum(p.stack for p in t.players())
+    out = sum(x[1] for x in t.cashouts if x[2] == "offload")
+    assert after + out == total, "фишки не появились и не пропали"
+    assert all(p.stack <= 1000 for p in (a, b)) and c.offload and not any(x[0] == 99 for x in t.cashouts)
+    assert t.offloaded and all(t.view(p)["you"].get("offloaded", {}).get("amount") == t.offloaded["seats"].get(p.seat)
+                               for p in t.players() if p.seat in t.offloaded["seats"])
+    others = [p for p in t.players() if p.seat not in t.offloaded["seats"]]
+    assert all("offloaded" not in t.view(p)["you"] for p in others), "сколько ушло — видит только сам"
+    assert t.view(None)["seats"][a.seat]["offload"] and not t.view(None)["seats"][c.seat]["offload"], "значок видят все"
+    # докупка: уровень — сумма докупки
+    b.stack = 0
+    assert t.rebuy(b, 1500) is None and b.offload_level == 1500
+    # AoF: держит ровно стек AoF
+    f = aof_table(2, stacks=[10_000, 30_000])
+    x, y = f.players()
+    y.paid, y.pid, y.offload = True, 7, True
+    f.auto_offload()
+    assert y.stack == 10_000 and f.cashouts == [(7, 20_000, "offload")]
+    # турнир — никогда
+    m = Table("m1-1", 5, 10, min_buyin=10, max_buyin=10**6, mtt=True)
+    q, _ = m.add_player("tq", "Q", 5000)
+    q.paid, q.pid, q.offload, q.offload_level = True, 5, True, 100
+    m.auto_offload()
+    assert q.stack == 5000 and not m.cashouts
+    print("Auto offload: сверх бай-ина — на баланс, сумму видит только сам, значок — все, AoF и докупка, не в турнире: OK")
+
+
 if __name__ == "__main__":
     check_hands()
     check_heads_up()
@@ -1554,6 +1669,8 @@ if __name__ == "__main__":
     engine.new_deck = REAL_DECK
     fuzz_aof()
     snapshot_at_hand_end()
+    rabbit_hunt()
+    auto_offload()
     fuzz()
     fuzz(500, game="plo4")
     fuzz(500, game="plo5", bomb_bb=5)

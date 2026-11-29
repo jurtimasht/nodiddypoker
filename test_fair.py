@@ -539,6 +539,40 @@ def check_vector():
     print("образцы протокола: OK")
 
 
+def check_rabbit():
+    """Кролик на честном столе: те же позиции колоды, что и доска дальше. Доказательство сходится и до нажатия
+    (кролик не открыт), и после (открыты и карты кролика); до нажатия они в доказательстве не раскрыты."""
+    for kw, n in (({}, 3), ({"bomb_bb": 5, "double_board": True}, 4)):
+        game = "plo5" if kw else "nlhe"
+        t = fair_table(n, game=game, **kw)
+        deal(t)
+        assert t.running
+        while t.running:                       # все, кроме одного, сбрасывают сразу
+            if t.street_end_at is not None:
+                t.street_end_at = 0
+                t.tick()
+                continue
+            assert t.act(t.seats[t.actor], "fold") is None
+        no = t.hand_no
+        r = t.rabbit
+        assert r and len(t.board) + len(r["board"]) == 5
+        viewer = t.players()[0]
+        before = proof_of(t, no, viewer)
+        ok, res = passed(before)
+        assert ok, res
+        # (другие колоды в доказательстве раскрыты целиком — так задумано; смотрим открытые места сыгранной колоды)
+        assert not {o["card"] for o in before["open"]} & set(r["board"] + r["board2"]), "до нажатия не раскрыты"
+        assert t.rabbit_hunt(viewer, time.time()) is None
+        after = proof_of(t, no, viewer)
+        ok, res = passed(after)
+        assert ok, res
+        assert after["seen"]["board"] == t.board + r["board"]
+        assert set(r["board"] + r["board2"]) <= {o["card"] for o in after["open"]}
+        if kw:
+            assert after["seen"]["board2"] == t.board2 + r["board2"]
+    print("кролик на честном столе: доказательство сходится до и после нажатия: OK")
+
+
 def main():
     pause, engine.STREET_PAUSE = engine.STREET_PAUSE, 0
     banks = engine.TIMEBANK_PRE, engine.TIMEBANK_POST
@@ -553,6 +587,7 @@ def main():
         check_table_steps()
         check_silent_reseat()
         check_tampering()
+        check_rabbit()
     finally:
         engine.STREET_PAUSE = pause
         engine.TIMEBANK_PRE, engine.TIMEBANK_POST = banks

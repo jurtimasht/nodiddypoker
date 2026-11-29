@@ -331,6 +331,7 @@ def restore_cash():
 
 
 # ---------- баланс Đ: что показать игроку и кому сказать, что баланс изменился ----------
+offload_pref = {}               # pid -> включён ли Auto offload (настройка профиля; чтобы не читать базу на каждую рассылку)
 wallet_notes = []               # (pid, доп. поля) — разослать во все вкладки игрока {"type": "wallet", ...}
 
 
@@ -488,7 +489,9 @@ async def broadcast(table=None):
             continue
         if table is None or conn.table is table:
             data = {**conn.table.view(conn.player), "owner": conn.owner, "table_name": conn.table.name,
-                    "vip": getattr(conn.table, "vip", False)}
+                    "vip": getattr(conn.table, "vip", False),
+                    # Auto offload: переключатель есть только при балансе Đ и только на кэш-столах (не турнир)
+                    "offload_me": offload_pref.get(conn.profile["id"], False) if conn.profile and WALLET_ON and not conn.table.mtt else None}
             if conn.table.mtt and MTT is not None:
                 data["mtt"] = tournament.table_banner(MTT, conn.table, conn.profile["id"] if conn.profile else None,
                                                       time.time())
@@ -618,6 +621,7 @@ def seat_player(conn, table, buyin):
         return error, None
     if paid:
         player.paid = True
+        player.offload = bool(prof["offload"])            # Auto offload — настройка профиля (на всех столах)
         try:                                             # списание + снимок стола с ним за столом — одной записью
             save_cash(extra=[(prof["id"], -amount, "buyin", table.code)])
         except Exception as exc:
@@ -634,6 +638,8 @@ def _handle(conn, data):
 
     if kind == "hello":
         conn.profile = profiles.by_secret(str(data.get("profile") or ""))
+        if conn.profile is not None:
+            offload_pref[conn.profile["id"]] = bool(conn.profile["offload"])   # Auto offload: переключатель на столе
         if conn.profile is None:                # не вошёл (или вход устарел) — браузер отправит в лобби
             return None, {"type": "auth"}
         mine = sum(1 for c in connections if c is not conn and c.profile and c.profile["id"] == conn.profile["id"])
@@ -746,6 +752,22 @@ def _handle(conn, data):
             return None, {"type": "sit_failed", "req": req, "text": error}
         return None, {"type": "seated", "req": req, "table": target.code}
 
+    if kind == "offload":
+        # Auto offload: настройка профиля, действует на всех кэш-столах и устройствах, пока сам не выключит.
+        # Без баланса Đ функции нет (выигрыш некуда «выводить»).
+        if not WALLET_ON:
+            return "The balance is off.", None
+        value = data.get("value") is True
+        profiles.set_offload(conn.profile["id"], value)
+        offload_pref[conn.profile["id"]] = value
+        conn.changed = False
+        for t in TABLES.values():
+            for q in t.players():
+                if q.pid == conn.profile["id"] and q.offload != value:
+                    q.offload = value
+                    conn.changed = True
+        return None, {"type": "offload", "value": value}
+
     # Дальше — только команды окна стола. Вкладка лобби (даже если держит место) за столом не пишет в чат,
     # не садится и не ходит; окно несуществующего стола (table None) — тоже ничего не делает.
     if conn.lobby or table is None:
@@ -813,6 +835,8 @@ def _handle(conn, data):
         return None, None
     if kind == "act":
         return table.act(p, str(data.get("action")), data.get("amount", 0)), None
+    if kind == "rabbit":                    # Rabbit hunt: любой сидящий, в первые секунды после раздачи до ривера
+        return table.rabbit_hunt(p, time.time()), None
     if table.mtt and kind in ("rebuy", "rebuy_skip", "leave"):
         return "In a tournament you can't leave the table or rebuy here — use Sit out.", None
     if kind == "rebuy" and p.paid:                 # сел с баланса Đ — и докупка с баланса
@@ -927,8 +951,8 @@ async def ws_handler(request):
             await send_wallet_notes()
             if conn.table:
                 await send_fair_notes(conn.table)
-            if data.get("type") == "away_all":
-                if conn.changed:
+            if data.get("type") in ("away_all", "offload"):
+                if conn.changed or data.get("type") == "offload":
                     await broadcast()                   # «Sit out all» меняет все мои столы (без изменений — молчим)
             elif data.get("type") not in QUIET:
                 # окно стола — разослать свой стол; лобби — только при входе, если держит место (онлайн-пометка)

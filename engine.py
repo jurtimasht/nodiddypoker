@@ -34,6 +34,7 @@ KICK_AFTER = 15         # закрыл сайт (нет ни стола, ни л
 WINDOW_GRACE = 12       # закрыл окно стола и не открыл снова за 12 секунд — встаёт (турнир: sit out). Обновить страницу успеет
 BROKE_AFTER = 120       # кэш: 0 фишек и не докупился — через 2 минуты встаёт (не держит место и слот из 4 столов)
 DROP_GRACE = 90         # связь оборвалась (страница не сказала «ухожу»: нет сети, ноутбук уснул) — ждём дольше
+RABBIT_SECS = 4        # Rabbit hunt: сколько секунд после раздачи (кончилась до ривера) можно открыть «что бы пришло»
 HAND_BREAK = 4          # секунд между раздачами (успеть посмотреть вскрытие)
 FAIR_LEAD = 3           # за сколько секунд до раздачи начинать честную перемешку (1,5 с на отпечатки + 1,5 с на секреты)
 FAIR_RETRIES = 2        # сколько перемешек подряд можно выбросить; дальше сервер сам делает секреты за всех
@@ -275,6 +276,8 @@ class Player:
         self.broke_since = None     # кэш: с какого времени сидит с 0 фишек (через BROKE_AFTER встаёт)
         self.bot = False            # бот (только в пробных турнирах): ходит за него директор турнира
         self.paid = False           # сел на фишки с баланса Đ: всё, с чем встанет, вернётся на баланс (server.py)
+        self.offload = False        # Auto offload: после раздачи всё, что выше бай-ина, — на баланс (настройка профиля)
+        self.offload_level = stack  # до скольких держать стек: бай-ин, с которым сел (после докупки — сумма докупки)
         self.reset_hand()
 
     def reset_hand(self):
@@ -377,6 +380,9 @@ class Table:
         self.last_act_event = None
         self.rebuy_sig = ()           # кто сейчас докупается (чтобы заметить начало и конец отсчёта)
         self.settled = False          # раздача доиграна, банк раздан (finish_hand) — см. cash_snapshot
+        self.rabbit = None            # Rabbit hunt: карты, что пришли бы (только на сервере, пока никто не нажал)
+        self.offloaded = None         # последний Auto offload {"id", "seats": {место: сколько}} — сумму видит только сам игрок
+        self.offload_seq = 0
         self.cashouts = []            # баланс Đ: (pid, сколько, причина) — встал с фишками с баланса; server.py вернёт их на баланс
         self.gone_pids = set()        # профили, которые только что встали (их лобби тоже надо обновить: «My tables»)
         # Честная перемешка (fair.py). Включает server.py у кэш-столов; без неё — обычная new_deck()
@@ -507,7 +513,8 @@ class Table:
         что он в неё уже вложил (после перезапуска раздача отменяется, фишки возвращаются)."""
         players = [{"seat": p.seat, "name": p.name, "pid": p.pid, "avatar": p.avatar,
                     "stack": p.stack + (p.total if self.running and not self.settled else 0), "bought": p.bought,
-                    "away": p.away, "leaving": p.leaving, "paid": p.paid} for p in self.players()]
+                    "away": p.away, "leaving": p.leaving, "paid": p.paid,
+                    "offload": p.offload, "level": p.offload_level} for p in self.players()]
         return {"code": self.code, "dealer": self.dealer, "hand_no": self.hand_no,
                 "ledger": {k: dict(v) for k, v in self.ledger.items()}, "players": players}
 
@@ -532,6 +539,8 @@ class Table:
             p.bought = int(ps.get("bought") or stack)
             p.away = bool(ps.get("away"))
             p.paid = bool(ps.get("paid"))
+            p.offload = bool(ps.get("offload"))
+            p.offload_level = int(ps.get("level") or stack)
             p.offline_since = now           # пока не подключился — «не на сайте»; встанет через grace
             p.offline_grace = grace
             self.seats[seat] = p
@@ -599,6 +608,66 @@ class Table:
         p.bought -= amount
         self.book(p.name)["bought"] -= amount
 
+    # ----- Rabbit hunt: «что бы пришло», если раздача кончилась до ривера -----
+    def rabbit_cards(self):
+        """Недостающие карты доски(-ок) из той же колоды, в том же порядке, как их раздал бы end_street:
+        сжечь одну, потом карты первой доски, потом второй. Колода не меняется (берём копию)."""
+        if len(self.board) >= 5 or self.runout:
+            return [], []
+        deck = list(self.deck)
+        board, board2 = [], []
+        counts = {0: (3, 1, 1), 3: (1, 1), 4: (1,)}.get(len(self.board), ())
+        for count in counts:
+            need = 1 + count * (2 if self.double_board else 1)
+            if len(deck) < need:
+                break
+            deck.pop()                                   # сожжённая
+            board += [deck.pop() for _ in range(count)]
+            if self.double_board:
+                board2 += [deck.pop() for _ in range(count)]
+        return board, board2
+
+    def rabbit_hunt(self, p, now):
+        """Кто-то за столом открыл кролика. Только сидящий, только между раздачами, в первые RABBIT_SECS секунд
+        и один раз на раздачу. Карты видят все; в историю раздачи — строка. Возвращает ошибку или None."""
+        r = self.rabbit
+        if self.seats[p.seat] is not p:
+            return "Take a seat first."
+        if r is None or self.running or r["hand"] != self.hand_no:
+            return "Nothing to hunt in this hand."
+        if r["by"]:
+            return None                                  # уже открыли — второе нажатие ничего не делает
+        if now > r["until"]:
+            return "Too late for the rabbit."
+        r["by"] = p.name
+        h = r["h"]
+        h["rabbit"] = {"by": p.name, "board": list(r["board"]), "board2": list(r["board2"])}
+        h["events"].append({"k": "rabbit", "street": "end", "by": p.name, "board": list(r["board"]),
+                            "board2": list(r["board2"]), "text": f"Rabbit ({p.name}) — not in play"})
+        return None
+
+    # ----- Auto offload: после раздачи всё, что выше бай-ина, — на баланс -----
+    def auto_offload(self):
+        """Только кэш (и AoF) с бай-ином с баланса; в турнире нет. Между раздачами, банк уже раздан (settled).
+        Лишнее уходит в очередь cashouts (причина «offload»): server.py пишет её вместе со снимком стола."""
+        if self.mtt:
+            return
+        done = {}
+        for p in self.players():
+            if not (p.offload and p.paid and p.pid is not None) or p.leaving:
+                continue
+            level = self.aof_stack if self.aof else p.offload_level
+            extra = p.stack - level
+            if level <= 0 or extra <= 0:
+                continue
+            p.stack -= extra
+            self.book(p.name)["out"] += extra            # ушло со стола — в итогах вечера как «унёс»
+            self.cashouts.append((p.pid, extra, "offload"))
+            done[p.seat] = extra
+        if done:
+            self.offload_seq += 1
+            self.offloaded = {"id": self.offload_seq, "seats": done}
+
     # ----- турнир: перенос игрока между столами (тот же объект Player: фишки, ключ, вкладки сохраняются) -----
     def take_out(self, p):
         """Убрать игрока с этого стола без итогов вечера. Только между раздачами."""
@@ -641,6 +710,7 @@ class Table:
             return error
         p.stack += amount
         p.bought += amount
+        p.offload_level = amount     # Auto offload держит стек на сумме докупки
         p.rebuy_from = p.rebuy_until = None
         self.book(p.name)["bought"] += amount
         self.say(f"{p.name} rebuys {chips(amount)}.")
@@ -730,6 +800,8 @@ class Table:
             self.sb, self.bb, self.ante = self.next_blinds
             self.next_blinds = None
         self.hand_no += 1
+        self.rabbit = None          # кролик прошлой раздачи больше не показываем и не открываем
+        self.offloaded = None
         self.result = None
         self.board = []
         self.board2 = []
@@ -891,13 +963,14 @@ class Table:
         for seat, cards in hole.items():
             at = fair.hole_positions(seat, f["hole_count"])
             opened |= {at[k] for k, c in enumerate(cards) if c != "back"}
-        for at, cards in zip(fair.board_positions(f["seats"], f["hole_count"], f["double_board"]),
-                             (h["board"], h["board2"])):
+        rab = h.get("rabbit") or {}                       # открытый кролик — те же позиции колоды, что и доска дальше
+        boards = (h["board"] + rab.get("board", []), h["board2"] + rab.get("board2", []))
+        for at, cards in zip(fair.board_positions(f["seats"], f["hole_count"], f["double_board"]), boards):
             opened |= set(at[:len(cards)])
         return h["fair"]["shuffle"].proof(opened) | {
             "aborted": h["fair"]["aborted"],
             "seen": {"seats": f["seats"], "hole_count": f["hole_count"], "double_board": f["double_board"],
-                     "board": h["board"], "board2": h["board2"], "hole": {str(s): c for s, c in hole.items()}},
+                     "board": boards[0], "board2": boards[1], "hole": {str(s): c for s, c in hole.items()}},
         }
 
     def set_actor(self, seat):
@@ -1268,6 +1341,11 @@ class Table:
             for pl in h["players"]:
                 pl["end"] = ends.get(pl["seat"], 0)
             self.history.append(h)
+            # Раздача кончилась до ривера: «кролик» — следующие карты той же колоды (со сжигаемой перед каждой улицей,
+            # как пришли бы в игре). Лежат только на сервере; клиенту — лишь после нажатия (rabbit_hunt).
+            rb, rb2 = self.rabbit_cards()
+            self.rabbit = {"hand": self.hand_no, "until": time.time() + RABBIT_SECS, "by": None,
+                           "board": rb, "board2": rb2, "h": h} if rb else None
             self.hist = None
             if self.on_hand_end:
                 try:
@@ -1290,6 +1368,7 @@ class Table:
             p.total = 0             # банк уже раздан победителям
             if p.leaving:
                 self.remove_player(p)
+        self.auto_offload()
         # пауза: посмотреть, кто выиграл (после bad beat — только пока показывается картинка)
         self.next_hand_at = time.time() + (BADBEAT_SHOW if self.badbeat else HAND_BREAK)
         for p in self.players() if not self.mtt and not self.aof else []:   # проиграл всё — 10 с на докупку (в AoF долив сам)
@@ -1521,6 +1600,7 @@ class Table:
                 "net": (self.result or {}).get("net", {}).get(p.seat, 0),       # итог раздачи: забрал минус вложил
                 "rebuying": self.rebuy_wait(p, now),     # секунд до конца докупки (None — не докупается)
                 "rebuy_in": max(0, p.rebuy_from - now) if p.rebuy_until and p.stack == 0 and now < p.rebuy_from else None,
+                "offload": p.offload and p.paid,         # значок Auto offload у места — видят все
             })
         you = None
         if viewer:
@@ -1532,6 +1612,18 @@ class Table:
                    "can_show": bool(viewer.cards) and (viewer.in_hand if self.running else bool(self.result))}
             if viewer.in_hand and not viewer.folded and len(self.board) >= 3:
                 you["hand"] = self.hand_label(viewer.cards)
+            off = self.offloaded
+            if off and viewer.seat in off["seats"] and not self.running:      # сколько ушло на баланс — только себе
+                you["offloaded"] = {"id": off["id"], "amount": off["seats"][viewer.seat],
+                                    "level": self.aof_stack if self.aof else viewer.offload_level}
+        # Rabbit hunt: карты — только после нажатия; до него сидящему — лишь «можно нажать ещё N с»
+        rabbit = None
+        r = self.rabbit
+        if r and not self.running and r["hand"] == self.hand_no:
+            if r["by"]:
+                rabbit = {"by": r["by"], "board": r["board"], "board2": r["board2"] if self.double_board else None}
+            elif viewer is not None and self.seats[viewer.seat] is viewer and r["until"] > now:
+                rabbit = {"left": round(r["until"] - now, 1)}
         return {
             "type": "state",
             "code": self.code, "running": self.running, "runout": self.runout, "aof": self.aof, "aof_stack": self.aof_stack, "topup": self.topup,
@@ -1548,7 +1640,7 @@ class Table:
             "timebank": {"phase": self.timebank, "id": self.timebank_seq, "secs": math.ceil(self.turn_total)}
                         if self.running and self.timebank else None,
             "chip_secs": {"pre": TIMEBANK_PRE, "post": TIMEBANK_POST},
-            "seats": seats, "you": you,
+            "seats": seats, "you": you, "rabbit": rabbit,
             "result": self.result["text"] if self.result else None,
             "refund": self.refund,
             "fair": {"hand": self.shuffle_played.hand, "fp": self.shuffle_played.fingerprint(),
