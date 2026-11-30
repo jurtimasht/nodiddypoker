@@ -710,10 +710,16 @@ def mtt_list(limit=20, drafts=False):
 
 
 def mtt_active():
-    """Турнир, который сейчас идёт (регистрация, игра или пауза). Одновременно — только один."""
+    """Самый новый открытый турнир (регистрация, игра или пауза). Все открытые — mtt_active_all()."""
+    rows = mtt_active_all()
+    return rows[-1] if rows else None
+
+
+def mtt_active_all():
+    """Все открытые турниры (регистрация, игра или пауза), по номеру: их может быть несколько сразу."""
     marks = ",".join("?" * len(MTT_ACTIVE))
-    return _mtt_row(db.execute(f"SELECT * FROM tournaments WHERE status IN ({marks}) ORDER BY id DESC LIMIT 1",
-                               MTT_ACTIVE).fetchone())
+    return [_mtt_row(r) for r in db.execute(f"SELECT * FROM tournaments WHERE status IN ({marks}) ORDER BY id",
+                                            MTT_ACTIVE).fetchall()]
 
 
 def mtt_update(tid, **fields):

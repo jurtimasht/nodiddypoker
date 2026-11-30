@@ -1457,6 +1457,48 @@ def mtt_many_core():
     print("несколько турниров в памяти: столы, слоты, «Signed up», табло — каждый у своего турнира: OK")
 
 
+def mtt_restart_many():
+    """Перезапуск сервера, когда открыто несколько турниров: из базы поднимаются все (регистрация — как была,
+    идущие — на паузе со своими фишками и автопродолжением), законченный — нет; снимок прежнего формата читается."""
+    import random
+    from tournament import Director, default_config
+    P = server.profiles
+    server.MTTS.clear()
+    made = {}
+    for name, n in (("Reg", 0), ("Run A", 6), ("Run B", 9), ("Done", 3)):
+        cfg = default_config(stack=700, seats=4, level_seconds=30, test=True)
+        tid = P.mtt_create(name, cfg, test=True)
+        d = Director(tid, name, cfg, rnd=random.Random(tid), save=server.mtt_save, bot_delay=(0, 0))
+        d.register(5151, "Twice")
+        if n:
+            d.add_bots(n)
+            d.start(time.time())
+            for _ in range(40):
+                d.tick(time.time())
+                for t in d.tables.values():
+                    t.tick()
+        if name == "Done":
+            d.cancel(time.time())
+        d.maybe_save(time.time(), force=True)
+        made[name] = (tid, d.chips_in_play())
+    assert [r["id"] for r in P.mtt_active_all()] == [made[k][0] for k in ("Reg", "Run A", "Run B")]
+    server.MTTS.clear()
+    server.mtt_load()
+    assert sorted(server.MTTS) == sorted(made[k][0] for k in ("Reg", "Run A", "Run B")), "подняты все открытые"
+    assert server.MTTS[made["Reg"][0]].status == "registration" and server.MTTS[made["Reg"][0]].find(pid=5151)
+    for k in ("Run A", "Run B"):
+        d = server.MTTS[made[k][0]]
+        assert d.status == "paused" and d.auto_resume_at and d.error is None
+        assert d.chips_in_play() == d.chips_total() == made[k][1], "фишки после перезапуска"
+        assert all(t.tid == d.tid for t in d.tables.values())
+    assert server.slots(5151) == 3
+    for d in server.MTTS.values():
+        d.cancel(time.time())
+        d.maybe_save(time.time(), force=True)
+    server.MTTS.clear()
+    print("перезапуск с несколькими турнирами: подняты все открытые, идущие на паузе, фишки сходятся: OK")
+
+
 def mtt_diddy():
     """Diddy points из турнира: bad beat в турнирной раздаче добавляет только Diddy-столбцы (не раздачи, победы,
     фишки); пробный турнир и боты — ничего; игрок только с турнирными очками есть в рейтинге."""
@@ -2499,6 +2541,7 @@ def main():
     names_look_alike()
     hand_log()
     mtt_many_core()
+    mtt_restart_many()
     mtt_diddy()
     asyncio.run(stats_api())
     asyncio.run(mtt_server())

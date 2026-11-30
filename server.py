@@ -159,17 +159,20 @@ def mtt_save(state):
 
 
 def mtt_load():
-    """При запуске сервера: поднять активный турнир из базы (идущий — встанет на паузу и продолжится сам через минуту)."""
-    row = profiles.mtt_active()
-    if row is None:
-        return
-    if row["state"]:
-        d = tournament.Director.restore(row["state"], time.time(), save=mtt_save)
-    else:
-        d = tournament.Director(row["id"], row["name"], row["config"], save=mtt_save)
-        d.starts_at = row["starts_at"]
-    MTTS[d.tid] = d
-    print(f"tournament {row['id']} loaded: {d.status}", flush=True)
+    """При запуске сервера: поднять из базы все открытые турниры (идущие встанут на паузу и продолжатся сами
+    через минуту). Ошибка одного снимка не мешает поднять остальные."""
+    for row in profiles.mtt_active_all():
+        try:
+            if row["state"]:
+                d = tournament.Director.restore(row["state"], time.time(), save=mtt_save)
+            else:
+                d = tournament.Director(row["id"], row["name"], row["config"], save=mtt_save)
+                d.starts_at = row["starts_at"]
+        except Exception as exc:
+            log_error(f"tournament {row['id']} load", exc)
+            continue
+        MTTS[d.tid] = d
+        print(f"tournament {row['id']} loaded: {d.status}", flush=True)
 
 
 # ---------- кэш-столы переживают перезапуск сервера (решение Саши 2026-11-27) ----------
