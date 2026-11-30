@@ -1395,4 +1395,30 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
   #nav > a.on { background: none; border-color: transparent; box-shadow: none; color: #fff; font-weight: 800; }
   #nav > a.on .nic { background: var(--mix); box-shadow: 0 4px 12px #c026a866; }
   .top .nav .n, .top .nav .navlive { top: 1px; right: 8%; }
+  #nav > a.on .n, #nav > a.on .aofn { background: #3ee08a26; color: #8ff0b8; }   /* у выбранной вкладки число — зелёный кружок, как у остальных */
+}
+
+/* ===== Узкое меню 96 px (821–1180 px): всё помещается по высоте 768, с запасом на пункт Learn (проверка дизайнера 2026-11-30) ===== */
+@media (min-width: 821px) and (max-width: 1180px) and (min-height: 501px), (min-width: 821px) and (max-width: 1180px) and (pointer: fine) {
+  .top { padding: 10px 8px; gap: 4px; overflow-y: auto; scrollbar-width: none; }    /* на совсем низком экране меню прокручивается, а не обрезается */
+  .top::-webkit-scrollbar { display: none; }
+  .top .brand { margin-bottom: 8px; }
+  .top .brand .mark { width: 44px; height: 44px; }
+  .top .nav { gap: 4px; }
+  #nav > a { padding: 6px 2px; gap: 3px; }
+  #nav > a .nic svg { width: 22px; height: 22px; }
+  /* число игроков — кружок в правом верхнем углу пункта, а не отдельной строкой под словом */
+  .top .nav > a .n, .top .nav > a .navlive { position: absolute; top: 4px; right: 6px; margin: 0; }
+  /* подпункты Cash: слово и число в одну строку */
+  .top .nav .navsub a { flex-direction: row; gap: 4px; min-height: 26px; padding: 3px 2px; }
+  .top .nav .navsub .sn { margin: 0; font-size: 9.5px; line-height: 14px; min-width: 0; padding: 0 4px; }
+  /* баланс: без слова BALANCE, монета рядом с суммой */
+  .balbox { gap: 5px; padding: 6px 5px; margin-bottom: 2px; }
+  .bal-head { flex-direction: row; justify-content: center; gap: 4px; }
+  .bal-head .coin svg { width: 16px; height: 16px; }
+  .bal-txt .damt.mid { font-size: 14px; }
+  .bal-txt .k { display: none; }
+  /* EN | RU — в строку */
+  .top .langsw { flex-direction: row; }
+  .top .langsw button { padding: 6px 0; font-size: 12px; }
 }
