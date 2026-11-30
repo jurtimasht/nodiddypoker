@@ -293,7 +293,7 @@ function actions(a) {
   const btn = (text, action) => { const b = el("button", "go", text); b.type = "button"; b.onclick = () => cardAct(action); return b; };
   if (a.status === "registration") {
     if (me) {
-      const u = el("button", "linkbtn", "Unregister");
+      const u = el("button", "linkbtn unreg", "Unregister");
       u.type = "button";
       u.onclick = () => cardAct("unregister");
       const row = el("div", "row2");
