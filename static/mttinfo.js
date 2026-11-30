@@ -153,6 +153,9 @@ function fact(dl, term, ...value) {
   dd.append(...value);
   dl.append(el("dt", "", term), dd);
 }
+// PKO: весь фонд = за места + баунти; приз за место пишем «$xx + bounty»
+const fullPool = (a) => a.prize_pool + (a.pko ? a.bounty_pool || 0 : 0);
+const placeUsd = (a, c) => usd(c) + (a.pko ? " + bounty" : "");
 const rebuysTxt = (n) => `(${n} rebuy${n === 1 ? "" : "s"})`;
 const netTxt = (c) => (c > 0 ? "+" : c < 0 ? "" : "±") + usd(c);
 
@@ -195,6 +198,7 @@ function renderCard() {
   const stTxt = { registration: "Coming up", running: "Running", paused: "Paused", finished: "Ended" }[a.status] || a.status;
   tags.append(el("span", "st st-" + (reg ? "coming" : a.status), stTxt), el("span", "mtag", a.game === "plo4" ? "Omaha" : "Hold'em"));
   if (a.buy_in) tags.append(el("span", "mtag", `${usd(a.buy_in)} buy-in`));
+  if (a.pko) tags.append(el("span", "mtag pko", "PKO"));
   if (a.test) tags.append(el("span", "mtag", "test — no points"));
   const h2 = el("h2", "ti-name", a.name);
   h2.id = "ti-name";
@@ -227,7 +231,7 @@ function renderCard() {
   if (reg) {
     const tables = Math.max(1, Math.ceil(a.entrants / a.seats));
     kpis.append(kpi("Registered", [String(a.entrants), " ", el("span", "of", `of ${a.max_players}`)], tables === 1 ? "1 table" : `${tables} tables`),
-                a.buy_in ? kpi("Prize pool", usd(a.prize_pool), "grows with each player", "gold") : kpi("Prize pool", "Free", "no buy-in"),
+                a.buy_in ? kpi("Prize pool", usd(fullPool(a)), "grows with each player", "gold") : kpi("Prize pool", "Free", "no buy-in"),
                 kpi("Starting stack", nfmt(a.stack), `${Math.round(a.stack / a.levels[0].bb)} BB at level 1`),
                 a.late_reg_level ? kpi("Late reg", `to lvl ${a.late_reg_level}`,
                                        a.level_starts[a.late_reg_level] ? `until about ${hm(a.level_starts[a.late_reg_level])}` : `until the end of level ${a.late_reg_level}`)
@@ -237,7 +241,7 @@ function renderCard() {
     kpis.append(kpi("Players left", [String(a.left), " ", el("span", "of", `of ${a.entrants}`)], tables === 1 ? "1 table" : `${tables} tables`),
                 kpi(`Blinds · lvl ${a.level}`, [`${nfmt(a.sb)} / ${nfmt(a.bb)}`, anteSpan(a.ante)],
                     a.next ? `next ${nfmt(a.next.sb)} / ${nfmt(a.next.bb)}` + (a.next.ante ? ` · ante ${nfmt(a.next.ante)}` : "") : "last level"),
-                a.buy_in ? kpi("Prize pool", usd(a.prize_pool), a.next_prize ? `next prize ${usd(a.next_prize.amount)} (${ordinalEn(a.next_prize.place)})` : "", "gold")
+                a.buy_in ? kpi("Prize pool", usd(fullPool(a)), a.next_prize ? `next prize ${placeUsd(a, a.next_prize.amount)} (${ordinalEn(a.next_prize.place)})` : "", "gold")
                          : kpi("Prize pool", "Free", "no buy-in"),
                 kpi("Avg. stack", nfmt(a.avg_stack || 0), a.bb ? `${Math.round((a.avg_stack || 0) / a.bb)} BB` : ""));
   } else {
@@ -246,7 +250,7 @@ function renderCard() {
     win.forEach((p, i) => { if (i) wv.push(", "); wv.push(nick(p.name)); });
     kpis.append(kpi("Winner", wv, win.length && a.buy_in ? `won ${usd(win[0].prize)}` : "", "gold"),
                 kpi("Players", String(a.entrants), a.rebuys ? `+ ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"}` : "no rebuys"),
-                a.buy_in ? kpi("Prize pool", usd(a.prize_pool), `${a.prizes.length} place${a.prizes.length === 1 ? "" : "s"} paid`) : kpi("Prize pool", "Free", "no buy-in"),
+                a.buy_in ? kpi("Prize pool", usd(fullPool(a)), `${a.prizes.length} place${a.prizes.length === 1 ? "" : "s"} paid`) : kpi("Prize pool", "Free", "no buy-in"),
                 a.me ? kpi("Your place", ordinalEn(a.me.place), a.buy_in ? (a.me.prize ? `won ${usd(a.me.prize)} · paid ${usd(a.me.paid)}` : `no prize · paid ${usd(a.me.paid)}`) : "")
                      : kpi("Levels played", [String(a.level), " ", el("span", "of", `of ${a.levels.length}`)], ""));
   }
@@ -339,6 +343,13 @@ function playersSec(a) {
     if (!reg && !done && !out) where = tableNo(p.table);
     if (out) where = p.bust_level ? `out · level ${p.bust_level}` : "out";
     nm.append(el("span", "sub", where));
+    // PKO: баунти на голове (пока играет) и сколько уже выиграл баунти
+    if (a.pko && !reg) {
+      const b = [];
+      if (!done && !out && p.bounty != null) b.push(`🎯 ${usd(p.bounty)}`);
+      if (p.bounty_won) b.push(`won ${usd(p.bounty_won)} in bounties`);
+      if (b.length) nm.append(el("span", "sub bty", b.join(" · ")));
+    }
     const val = el("span", "val");
     // 0 фишек, а ещё «играет» — только что проиграл всё, директор вот-вот отметит вылет (не «0 BB» как у живого)
     if (!reg && !done && !out && p.chips === 0) { li.classList.add("out"); val.append("—", el("small", "", "busting…")); }
@@ -349,6 +360,7 @@ function playersSec(a) {
         val.append(p.prize ? usd(p.prize) : "—");
         if (p.prize) val.classList.add("won");
         val.append(el("small", "net" + (p.net > 0 ? " plus" : ""), netTxt(p.net)));
+        if (p.prize && p.bounty_won) val.title = `incl. ${usd(p.bounty_won)} in bounties`;
       } else val.append("—");
     }
     const noBox = el("span", "no");
@@ -370,6 +382,8 @@ function detailsSec(a) {
   if (a.buy_in) fact(dl, "Buy-in", usd(a.buy_in), " ", muted(reg ? "· each rebuy costs the same"
                      : `· ${a.entrants} entr${a.entrants === 1 ? "y" : "ies"} + ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"}`));
   else fact(dl, "Buy-in", "Free");
+  if (a.pko) fact(dl, "PKO", `${usd(a.bounty_start)} bounty on every player`, " ",
+                  muted("· knock someone out: half of their bounty is yours right away, half is added to your bounty"));
   fact(dl, "Starting stack", `${nfmt(a.stack)} chips`);
   const lvlOpen = (n) => live && a.level <= n;
   if (!a.rebuy_level) fact(dl, "Rebuys", "No rebuys");
@@ -412,10 +426,11 @@ function prizesSec(a) {
   if (!a.buy_in) { s.append(el("p", "pempty", "Free tournament: no prize pool. The winner gets the trophy.")); return s; }
   const pool = el("div", "pool");
   const players = a.entrants, entries = a.entrants + a.rebuys;
-  pool.append(el("b", "", usd(a.prize_pool)),
+  pool.append(el("b", "", usd(fullPool(a))),
               el("span", "muted", reg ? `${players} × ${usd(a.buy_in)} so far`
                  : `${entries} entries × ${usd(a.buy_in)} (${players} players + ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"})`));
   s.append(pool);
+  if (a.pko) s.append(el("p", "ti-hint", `PKO: ${usd(a.prize_pool)} for places + ${usd(a.bounty_pool)} in bounties (${usd(a.bounty_start)} on every entry).`));
   // Итог или ещё растёт: регистрация / поздняя регистрация / ребаи открыты — фонд и призы ещё меняются
   const lateOpen = live && a.late_reg_level && a.level <= a.late_reg_level;
   const rebuyOpen = live && a.rebuy_level && a.level <= a.rebuy_level;
@@ -436,8 +451,8 @@ function prizesSec(a) {
       const ws = a.players.filter((p) => p.place === place);
       ws.forEach((p, j) => { if (j) who.append(", "); who.append(nick(p.name)); if (p.me) who.append(" ", el("span", "you", "(you)")); });
     } else if (next) who.append("next prize");
-    const amt = el("span", "amt", usd(amount));
-    amt.title = `${Math.round(amount * 100 / a.prize_pool)}% of the pool`;
+    const amt = el("span", "amt", placeUsd(a, amount));
+    amt.title = `${Math.round(amount * 100 / a.prize_pool)}% of the ${a.pko ? "places pool" : "pool"}`;
     li.append(el("span", "ti-pl", ordinalEn(place)), who, amt);
     ol.append(li);
   });

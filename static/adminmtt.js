@@ -82,7 +82,7 @@ const ST_LABEL = { draft: "Draft", registration: "Registration", running: "Runni
 const mttLevelLen = (sec) => (sec % 60 ? `${sec}-sec levels` : `${sec / 60}-min levels`);
 function summary(c) {
   const parts = [`${c.game === "plo4" ? "Omaha" : "Hold'em"}`, `${fmt(c.stack)} chips`, mttLevelLen(c.level_seconds)];
-  if (c.buy_in) parts.unshift(`${usd(c.buy_in)} buy-in`);
+  if (c.buy_in) parts.unshift(`${usd(c.buy_in)} buy-in` + (c.pko ? " PKO" : ""));
   const ante = (c.levels || []).findIndex((l) => l.ante > 0);
   if (ante >= 0) parts.push(ante === 0 ? "ante from the start" : `ante from level ${ante + 1}`);
   if (c.rebuy_level) parts.push(`rebuys to level ${c.rebuy_level}`);
@@ -184,7 +184,7 @@ function blankForm() {
   const tpl = mttTemplates().regular;
   return { name: "", game: "nlhe", starts_at: null, max_players: 8, stack: tpl.stack, level_seconds: tpl.level_seconds,
            levels: tpl.levels.map((l) => ({ ...l })), seats: 7, late_on: true, late_reg_level: tpl.late_reg_level,
-           rebuy_on: true, rebuy_level: tpl.rebuy_level, points: [...POINTS], test: false, turn_seconds: 15, buy_in: 2500 };
+           rebuy_on: true, rebuy_level: tpl.rebuy_level, points: [...POINTS], test: false, turn_seconds: 15, buy_in: 2500, pko: false };
 }
 function formFrom(row, copy) {
   const c = row.config;
@@ -192,12 +192,12 @@ function formFrom(row, copy) {
            max_players: c.max_players, stack: c.stack, level_seconds: c.level_seconds, levels: c.levels.map((l) => ({ ...l })),
            seats: c.seats, late_on: c.late_reg_level > 0, late_reg_level: c.late_reg_level || 4, rebuy_on: c.rebuy_level > 0,
            rebuy_level: c.rebuy_level || 4, points: [...(c.points || POINTS)], test: c.test, turn_seconds: c.turn_seconds,
-           buy_in: c.buy_in || 0 };
+           buy_in: c.buy_in || 0, pko: Boolean(c.pko) };
 }
 function formConfig(f) {
   return { game: f.game, stack: f.stack, level_seconds: f.level_seconds, levels: f.levels, seats: f.seats, max_players: f.max_players,
            turn_seconds: f.turn_seconds, late_reg_level: f.late_on ? f.late_reg_level : 0, rebuy_level: f.rebuy_on ? f.rebuy_level : 0,
-           points: f.points, test: f.test, buy_in: f.buy_in };
+           points: f.points, test: f.test, buy_in: f.buy_in, pko: f.pko && f.buy_in > 0 };
 }
 function ensureForm() {
   if (mttui.form) return;
@@ -411,17 +411,27 @@ function renderForm() {
   buy.inputMode = "decimal";
   buy.value = (f.buy_in / 100).toString();
   const preview = el("div", "payprev");
+  // PKO: половина бай-ина — баунти на голове игрока, в призовой фонд за места идёт вторая половина
+  const bounty = () => (f.pko ? Math.floor(f.buy_in / 2) : 0);
   const drawPreview = () => {
     const n = Math.min(f.max_players, 7) || 7;
-    const pool = f.buy_in * n;
+    const pool = (f.buy_in - bounty()) * n;
     const pr = prizeList(pool, n);
     preview.replaceChildren(el("span", "muted small", `With ${n} players: prize pool ${usd(pool)} → `),
-      ...pr.map((c, i) => el("span", "paychip", `${i + 1}${["st", "nd", "rd"][i] || "th"} ${usd(c)}`)));
+      ...pr.map((c, i) => el("span", "paychip", `${i + 1}${["st", "nd", "rd"][i] || "th"} ${usd(c)}`)),
+      ...(f.pko ? [el("span", "muted small", ` + bounty ${usd(bounty())} on every player`)] : []));
   };
   buy.oninput = () => { f.buy_in = Math.max(0, Math.round(Number(buy.value || 0) * 100)); drawPreview(); renderSide(); };
   drawPreview();
-  main.append(card(5, "Buy-in and prizes", field("Buy-in, $", buy, "Every entry and every rebuy costs this. The prize pool is all of it together."),
-    preview, el("p", "muted small", "Paid places depend on how many enter: up to 3 — winner takes all, 4–6 — two places, 7–10 — three (50/30/20%), more — up to 9 places."),
+  const pko = el("div", "subcard");
+  pko.append(toggle(f.pko, "PKO — Progressive Knockout", (v) => { f.pko = v; touched(); renderForm(); }),
+    el("p", "muted small", f.pko
+      ? "Half of every buy-in is a bounty on the player's head. Knock someone out: half of their bounty goes straight to your winnings, the other half is added to your own bounty. The winner also takes their own bounty."
+      : "Turn on to put half of every buy-in on the players' heads as bounties."));
+  if (f.pko && !f.buy_in) pko.append(el("p", "warn small", "⚠ PKO needs a buy-in."));
+  main.append(card(5, "Buy-in and prizes", field("Buy-in, $", buy, f.pko ? "Every entry and every rebuy costs this: half goes to the prize pool, half is the bounty."
+                                                                            : "Every entry and every rebuy costs this. The prize pool is all of it together."),
+    preview, pko, el("p", "muted small", "Paid places depend on how many enter: up to 3 — winner takes all, 4–6 — two places, 7–10 — three (50/30/20%), more — up to 9 places."),
     el("p", "muted small", "🏆 The winner gets a trophy next to the nickname, and the win is posted to News. The site only counts the money — friends settle up themselves.")));
   // 6. пробный запуск
   const test = el("div", "subcard");
@@ -464,8 +474,9 @@ function renderSide() {
     ["Levels", `${cfg.levels.length} × ${f.level_seconds % 60 ? f.level_seconds + " sec" : f.level_seconds / 60 + " min"}`],
     ["Ante from", firstAnte === 0 ? "the start" : firstAnte > 0 ? `level ${firstAnte + 1}` : "no ante"],
     ["Late reg · rebuys", `${f.late_on ? "to level " + f.late_reg_level : "no"} · ${f.rebuy_on ? "to level " + f.rebuy_level : "no"}`],
-    ["Buy-in", f.buy_in ? usd(f.buy_in) : "free"],
-    ["Prize pool", f.buy_in ? `${usd(f.buy_in * players)} with ${players} players` : "—"],
+    ["Buy-in", f.buy_in ? usd(f.buy_in) + (f.pko && f.buy_in ? " · PKO" : "") : "free"],
+    ["Prize pool", f.buy_in ? `${usd((f.buy_in - (f.pko ? Math.floor(f.buy_in / 2) : 0)) * players)} with ${players} players` : "—"],
+    ...(f.pko && f.buy_in ? [["Bounty", `${usd(Math.floor(f.buy_in / 2))} on every player`]] : []),
   ];
   const list = el("dl", "sum");
   for (const [k, v] of rows) list.append(el("dt", "", k), el("dd", "", v));
@@ -581,6 +592,7 @@ function renderConsole() {
   ctr.append(btns, stats);
   if (a.buy_in) {
     stats.append(stat(usd(a.prize_pool), `prize pool · buy-in ${usd(a.buy_in)}`));
+    if (a.pko) stats.append(stat(usd(a.bounty_pool), `in bounties · ${usd(a.bounty_start)} each`));
     const pays = el("div", "payprev");
     pays.append(el("span", "muted small", "Prizes: "), ...a.prizes.map((c, i) => el("span", "paychip", `${i + 1}${["st", "nd", "rd"][i] || "th"} ${usd(c)}`)));
     ctr.append(pays);
@@ -630,6 +642,9 @@ function renderConsole() {
     const right = el("span", "pst");
     if (out2) right.textContent = `${ordinal(p.place)} · out at level ${p.bust_level || "?"}`;
     else if (p.status === "playing") right.append(el("b", "", fmt(p.chips)), el("span", "muted", ` (${a.bb ? Math.round(p.chips / a.bb) : 0} BB)`));
+    if (a.pko && (p.status === "playing" || p.bounty_won)) {
+      right.append(el("span", "muted small", (p.status === "playing" ? ` · 🎯 ${usd(p.bounty)}` : "") + (p.bounty_won ? ` · bounties ${usd(p.bounty_won)}` : "")));
+    }
     else right.textContent = "registered";
     li.append(el("span", "pos", out2 ? String(p.place || "") : p.status === "playing" ? String(pos) : ""), avatar(p.name, p.avatar, 30), nm, right);
     if (p.status === "playing" && p.table) {

@@ -75,6 +75,7 @@ def default_config(**over):
         "rebuy_level": 0,           # ребаи вылетевшим до этого уровня включительно (0 — нет)
         "points": list(DEFAULT_POINTS),
         "buy_in": 0,                # цена входа в центах ($25 = 2500); ребай стоит столько же
+        "pko": False,               # Progressive Knockout: половина бай-ина — баунти на голове игрока
         "test": False,              # пробный: можно ботов, без очков и кубков
     }
     cfg.update(over)
@@ -123,6 +124,9 @@ def validate_config(raw):
         cfg["points"] = pts
         cfg["test"] = bool(raw.get("test", False))
         cfg["buy_in"] = num("buy_in", 0, 1_000_000)            # до $10 000, в центах
+        cfg["pko"] = bool(raw.get("pko", False))
+        if cfg["pko"] and cfg["buy_in"] < 2:
+            raise ValueError("A PKO tournament needs a buy-in: half of it is the bounty.")
     except ValueError as exc:
         return None, str(exc)
     return cfg, None
@@ -143,6 +147,9 @@ class Entry:
         self.rebuys = 0
         self.bust_level = None      # на каком уровне вылетел (для пульта: «6th · out at level 5»)
         self.kicked = False         # «убрать игрока» из пульта: вылетает с местом между раздачами
+        self.bounty = 0             # PKO: баунти на голове (центы); растёт, когда он выбивает других
+        self.bounty_won = 0         # PKO: сколько баунти уже получил деньгами (центы)
+        self.knockouts = 0          # PKO: скольких выбил (доля при делёжке тоже считается)
 
     @property
     def key(self):
@@ -166,6 +173,7 @@ class Director:
         self.level_times = []       # когда начался каждый сыгранный уровень (для карточки турнира в лобби)
         self.bust_seq = 0
         self.removed_chips = 0      # фишки убранных из пульта игроков (ушли из игры)
+        self.removed_bounty = 0     # PKO: баунти, которые никто не выбил (убран из пульта) — идут в призовой фонд
         self.next_table_no = 1
         self.next_bot_no = 1
         self.rnd = rnd or random.Random(secrets.randbits(64))
@@ -285,6 +293,7 @@ class Director:
 
     def make_player(self, e):
         from engine import Player
+        e.bounty = self.bounty_start()          # PKO: новый вход (и ребай) — снова половина бай-ина на голове
         p = Player(secrets.token_urlsafe(16), e.name, 0, self.cfg["stack"], e.pid, e.avatar)
         p.bot = e.bot
         p.connections = p.table_conns = 1 if e.bot else 0   # бот всегда «за столом»; людей посчитает сервер по вкладкам
@@ -445,10 +454,15 @@ class Director:
         last = t.history[-1] if t.history else None
         start = {pl["seat"]: pl["stack"] for pl in last["players"]} if last else {}
         self.bust_seq += 1
+        knocked = [p for p in out if not self.entry_of(p).kicked]
+        for p in knocked:                       # PKO: баунти вылетевших — тем, кто забрал их последние фишки
+            self.pay_bounty(t, p)
         for p in out:
             e = self.entry_of(p)
             if e.kicked:
                 self.removed_chips += p.stack
+                self.removed_bounty += e.bounty     # убранного никто не выбил — его баунти в призовой фонд
+                e.bounty = 0
             t.take_out(p)
             e.status, e.player, e.table = "out", None, None
             e.bust_seq = self.bust_seq
@@ -466,6 +480,49 @@ class Director:
         for e in wave:
             self.event("bust", f"{e.name} is out — {ordinal(self.place(e))} place")
         return True
+
+    # ---------- PKO: баунти ----------
+    def bounty_start(self):
+        """Баунти на старте (центы): половина бай-ина в PKO, иначе 0. Нечётный цент остаётся в призовом фонде."""
+        return self.cfg.get("buy_in", 0) // 2 if self.cfg.get("pko") else 0
+
+    def knockers(self, t, p):
+        """Кто выбил игрока p: победители последнего банка, за который он боролся (там его последние фишки).
+        Делёжка — несколько. Список игроков (без самого p) в порядке мест от дилера."""
+        res = t.result or {}
+        pots = [pot for pot in res.get("pots") or [] if p.seat in pot["players"]]
+        if not pots:
+            return []
+        won = pots[-1]["won"]
+        seats = [s for s, g in won.items() if g > 0 and s != p.seat and t.seats[s] is not None]
+        seats.sort(key=lambda s: (s - t.dealer - 1) % len(t.seats))
+        return [t.seats[s] for s in seats]
+
+    def pay_bounty(self, t, p):
+        """PKO: баунти p делится между выбившими; каждый получает половину своей доли деньгами,
+        вторая половина прибавляется к баунти на его голове. Центы не теряются."""
+        e = self.entry_of(p)
+        amount, e.bounty = e.bounty, 0
+        if amount <= 0:
+            return
+        winners = self.knockers(t, p)
+        if not winners:                         # не нашли, кто выбил (не должно быть) — в призовой фонд
+            self.removed_bounty += amount
+            return
+        share, extra = divmod(amount, len(winners))
+        for i, w in enumerate(winners):
+            part = share + (1 if i < extra else 0)
+            cash = part // 2
+            we = self.entry_of(w)
+            we.bounty_won += cash
+            we.bounty += part - cash
+            we.knockouts += 1
+            t.say(f"{w.name} knocks out {p.name} and wins a bounty of {usd(cash)}")
+            self.event("ko", f"{w.name} knocks out {p.name}: {usd(cash)} now, bounty {usd(we.bounty)}")
+
+    def bounty_pool(self):
+        """PKO: сколько всего денег в баунти (входы × половина бай-ина)."""
+        return self.bounty_start() * self.entries_count()
 
     def entry_of(self, p):
         for e in self.entries:
@@ -550,6 +607,8 @@ class Director:
             t.auto = False
         winner = self.alive()[0] if self.alive() else None
         if winner:
+            winner.bounty_won += winner.bounty      # PKO: победитель забирает и баунти со своей головы
+            winner.bounty = 0
             self.event("win", f"{winner.name} wins {self.name}!")
         return True
 
@@ -560,7 +619,8 @@ class Director:
         return len(played) + sum(e.rebuys for e in self.entries)
 
     def prize_pool(self):
-        return self.cfg.get("buy_in", 0) * self.entries_count()
+        """Призовой фонд за места. В PKO половина каждого входа — в баунти, а не сюда."""
+        return (self.cfg.get("buy_in", 0) - self.bounty_start()) * self.entries_count() + self.removed_bounty
 
     def prizes(self):
         """Призы по местам (центы): 1-е, 2-е, … Сколько мест платят — по числу входов."""
@@ -599,9 +659,11 @@ class Director:
         for e, place in zip(played, places):
             tie = places.count(place) if place else 1
             points = 0 if self.cfg["test"] or place is None or place > len(pts) else pts[place - 1]
+            prize = self.prize_for(place, tie, self.tie_rank(list(zip(played, places)), e, place) if place else 0)
+            # prize — всё, что получил (место + баунти в PKO); bounty — баунти отдельно, для расшифровки
             out.append({"pid": e.pid, "name": e.name, "bot": e.bot, "place": place, "points": points,
-                        "prize": self.prize_for(place, tie, self.tie_rank(list(zip(played, places)), e, place) if place else 0), "paid": self.cfg.get("buy_in", 0) * (1 + e.rebuys),
-                        "trophy": int(place == 1 and not self.cfg["test"]), "rebuys": e.rebuys})
+                        "prize": prize + e.bounty_won, "bounty": e.bounty_won, "paid": self.cfg.get("buy_in", 0) * (1 + e.rebuys),
+                        "trophy": int(place == 1 and not self.cfg["test"]), "rebuys": e.rebuys, "knockouts": e.knockouts})
         return sorted(out, key=lambda r: (r["place"] or 999, r["name"]))
 
     # ---------- боты ----------
@@ -667,12 +729,13 @@ class Director:
             entries.append({"name": e.name, "pid": e.pid, "avatar": e.avatar, "bot": e.bot, "status": e.status,
                             "table": e.table, "seat": p.seat if p else None, "chips": p.stack + p.total if p else 0,
                             "away": bool(p and p.away), "bust_seq": e.bust_seq, "bust_stack": e.bust_stack,
-                            "rebuys": e.rebuys, "kicked": e.kicked, "bust_level": e.bust_level})
+                            "rebuys": e.rebuys, "kicked": e.kicked, "bust_level": e.bust_level,
+                            "bounty": e.bounty, "bounty_won": e.bounty_won, "knockouts": e.knockouts})
         level_elapsed = self.level_elapsed + (now - self.level_mark if self.status == "running" and self.level_mark is not None else 0)
         return {"v": 1, "tid": self.tid, "name": self.name, "config": self.cfg, "status": self.status, "starts_at": self.starts_at,
                 "level": self.level, "level_elapsed": level_elapsed, "started": self.started, "ended": self.ended,
                 "level_times": self.level_times,
-                "bust_seq": self.bust_seq, "removed_chips": self.removed_chips, "next_table_no": self.next_table_no,
+                "bust_seq": self.bust_seq, "removed_chips": self.removed_chips, "removed_bounty": self.removed_bounty, "next_table_no": self.next_table_no,
                 "next_bot_no": self.next_bot_no, "entries": entries, "tables": tables, "error": self.error,
                 "events": self.events[-50:]}
 
@@ -700,6 +763,7 @@ class Director:
         d.level_times = list(state.get("level_times") or [])
         d.bust_seq = state["bust_seq"]
         d.removed_chips = state["removed_chips"]
+        d.removed_bounty = state.get("removed_bounty", 0)
         d.next_table_no = state["next_table_no"]
         d.next_bot_no = state["next_bot_no"]
         d.error = state.get("error")
@@ -726,6 +790,7 @@ class Director:
             e.status, e.table = es["status"], es["table"]
             e.bust_seq, e.bust_stack, e.rebuys, e.kicked = es["bust_seq"], es["bust_stack"], es["rebuys"], es["kicked"]
             e.bust_level = es.get("bust_level")
+            e.bounty, e.bounty_won, e.knockouts = es.get("bounty", 0), es.get("bounty_won", 0), es.get("knockouts", 0)
             if e.status == "playing":
                 p = Player(secrets.token_urlsafe(16), e.name, 0, es["chips"], e.pid, e.avatar)
                 p.bot = e.bot
@@ -742,6 +807,11 @@ class Director:
             d.event("restore", "Tournament restored after a restart — the unfinished hand was cancelled")
         d.dirty = True
         return d
+
+
+def usd(cents):
+    """$12.50 / $25 — для текстов событий и стола."""
+    return f"${cents / 100:,.2f}".replace(".00", "")
 
 
 def ordinal(n):
@@ -824,7 +894,8 @@ def public_view(d, now, viewer_pid=None, admin=False):
         rows.append({"name": e.name, "pid": e.pid if admin else None, "bot": e.bot, "avatar": e.avatar,
                      "status": e.status, "place": d.place(e), "chips": (p.stack + p.total) if p else 0,
                      "table": e.table, "rebuys": e.rebuys, "away": bool(p and p.away),
-                     "online": bool(p and (p.bot or p.connections > 0)), "me": e is me, "bust_level": e.bust_level})
+                     "online": bool(p and (p.bot or p.connections > 0)), "me": e is me, "bust_level": e.bust_level,
+                     "bounty": e.bounty, "bounty_won": e.bounty_won, "knockouts": e.knockouts})
     playing = sorted((r for r in rows if r["status"] == "playing"), key=lambda r: -r["chips"])
     out = sorted((r for r in rows if r["status"] == "out"), key=lambda r: r["place"] or 999)
     reg = [r for r in rows if r["status"] == "registered"]
@@ -842,6 +913,7 @@ def public_view(d, now, viewer_pid=None, admin=False):
         "players": playing + out + reg, "tables": tables, "auto_resume_in": max(0, d.auto_resume_at - now) if d.auto_resume_at else None,
         "error": d.error, "started": d.started, "ended": d.ended, "rebuys": sum(e.rebuys for e in d.entries),
         "buy_in": d.cfg.get("buy_in", 0), "prize_pool": d.prize_pool(), "prizes": d.prizes(), "next_prize": d.next_prize(),
+        "pko": bool(d.cfg.get("pko")), "bounty_start": d.bounty_start(), "bounty_pool": d.bounty_pool(),
         "log": d.events[-40:][::-1] if admin else None,
         "me": None if me is None else {"status": me.status, "place": d.place(me), "table": me.table, "rebuys": me.rebuys,
                                        "can_rebuy": bool(me.status == "out" and not me.kicked and d.status in ("running", "paused")
@@ -870,7 +942,12 @@ def table_banner(d, t, viewer_pid, now):
             "prizes": d.prizes(), "rebuys": sum(e.rebuys for e in d.entries),
             "ahead": [dict(l, level=i + 1) for i, l in enumerate(d.cfg["levels"]) if d.level + 1 < i + 1 <= d.level + 4],
             "my_rank": my_rank(d, me), "late_reg_left": open_left(d, d.cfg["late_reg_level"], now),
-            "rebuy_left": open_left(d, d.cfg["rebuy_level"], now)}
+            "rebuy_left": open_left(d, d.cfg["rebuy_level"], now),
+            # PKO: баунти на головах игроков этого стола (по местам) и мои
+            "pko": bool(d.cfg.get("pko")), "bounty_start": d.bounty_start(), "bounty_pool": d.bounty_pool(),
+            "bounties": {p.seat: d.entry_of(p).bounty for p in t.players()} if d.cfg.get("pko") else {},
+            "my_bounty": me.bounty if me and d.cfg.get("pko") else None,
+            "my_bounty_won": me.bounty_won if me and d.cfg.get("pko") else None}
 
 
 def my_rank(d, me):
@@ -922,7 +999,8 @@ def _card_base(tid, name, status, cfg):
     return {"id": tid, "name": name, "status": status, "test": cfg["test"], "game": cfg["game"],
             "buy_in": cfg.get("buy_in", 0), "stack": cfg["stack"], "seats": cfg["seats"], "max_players": cfg["max_players"],
             "level_seconds": cfg["level_seconds"], "levels": cfg["levels"], "late_reg_level": cfg["late_reg_level"],
-            "rebuy_level": cfg["rebuy_level"]}
+            "rebuy_level": cfg["rebuy_level"], "pko": bool(cfg.get("pko")),
+            "bounty_start": cfg.get("buy_in", 0) // 2 if cfg.get("pko") else 0}
 
 
 def card_view(d, now, viewer_pid=None):
@@ -936,14 +1014,15 @@ def card_view(d, now, viewer_pid=None):
     rows = []
     for e in (played if finished else d.entries):
         r = {"name": e.name, "avatar": e.avatar, "bot": e.bot, "status": e.status, "rebuys": e.rebuys, "me": e is me,
-             "place": None, "chips": None, "table": None, "bust_level": None}
+             "place": None, "chips": None, "table": None, "bust_level": None,
+             "bounty": e.bounty if e.status == "playing" else None, "bounty_won": e.bounty_won, "knockouts": e.knockouts}
         if running and e.status == "playing":
             r["chips"], r["table"] = e.player.stack + e.player.total, e.table
         if e.status == "out" or finished:
             r["place"], r["bust_level"] = d.place(e), e.bust_level
         if finished:
             r["prize"] = d.prize_for(r["place"], places.count(r["place"]) if r["place"] else 1,
-                                     d.tie_rank(list(zip(played, places)), e, r["place"]) if r["place"] else 0)
+                                     d.tie_rank(list(zip(played, places)), e, r["place"]) if r["place"] else 0) + e.bounty_won
             r["net"] = r["prize"] - d.cfg.get("buy_in", 0) * (1 + e.rebuys)
         rows.append(r)
     if d.status == "registration":
@@ -963,6 +1042,7 @@ def card_view(d, now, viewer_pid=None):
         "entrants": len(d.entries) if d.status == "registration" else len(played), "left": len(d.alive()),
         "rebuys": sum(e.rebuys for e in d.entries), "avg_stack": avg_stack(d) if running else None,
         "prize_pool": d.prize_pool(), "prizes": d.prizes(), "next_prize": d.next_prize() if running else None,
+        "bounty_pool": d.bounty_pool(),
         "next_payout": next_payout(len(d.entries)) if d.status == "registration" else None,
         "tables": [{"code": t.code, "players": len(t.players())} for t in d.tables.values()] if running else [],
         "can_register": bool(d.can_register()), "rebuy_open": rebuy_open,
@@ -972,7 +1052,8 @@ def card_view(d, now, viewer_pid=None):
         mine = next(r for r in rows if r["me"]) if any(r["me"] for r in rows) else {}
         view["me"] = {"status": me.status, "place": d.place(me), "table": me.table, "rebuys": me.rebuys,
                       "can_rebuy": bool(rebuy_open and me.status == "out" and not me.kicked),
-                      "paid": d.cfg.get("buy_in", 0) * (1 + me.rebuys), "prize": mine.get("prize"), "net": mine.get("net")}
+                      "paid": d.cfg.get("buy_in", 0) * (1 + me.rebuys), "prize": mine.get("prize"), "net": mine.get("net"),
+                      "bounty": me.bounty if me.status == "playing" else None, "bounty_won": me.bounty_won}
     return view
 
 
@@ -993,13 +1074,15 @@ def past_card(row, results, viewer_pid=None, avatar_of=None):
         out = {"name": r["name"], "avatar": avatar or "", "bot": bool(e and e.get("bot")), "status": "out",
                "rebuys": r["rebuys"], "me": viewer_pid is not None and r["pid"] == viewer_pid, "place": r["place"],
                "chips": None, "table": None, "bust_level": (e or {}).get("bust_level"),
-               "prize": r["prize"], "net": r["prize"] - r["paid"]}
+               "prize": r["prize"], "net": r["prize"] - r["paid"], "bounty": None,
+               "bounty_won": r.get("bounty", 0), "knockouts": (e or {}).get("knockouts", 0)}
         rows.append(out)
         if out["me"]:
             me = {"status": "out", "place": r["place"], "table": None, "rebuys": r["rebuys"], "can_rebuy": False,
-                  "paid": r["paid"], "prize": r["prize"], "net": out["net"]}
+                  "paid": r["paid"], "prize": r["prize"], "net": out["net"], "bounty": None, "bounty_won": r.get("bounty", 0)}
     level = min(max(0, st.get("level", 0)), len(cfg["levels"]) - 1)
-    pool = sum(r["paid"] for r in results)
+    bounties = sum(r.get("bounty", 0) for r in results)     # PKO: выплаченные баунти — не часть фонда за места
+    pool = sum(r["paid"] for r in results) - bounties
     view = _card_base(row["id"], row["name"], "finished", cfg)
     view.update({
         "starts_at": row.get("starts_at"), "started": row.get("started"), "ended": row.get("ended"),
@@ -1008,6 +1091,7 @@ def past_card(row, results, viewer_pid=None, avatar_of=None):
         "level_starts": level_starts(cfg, st.get("level_times"), level, "finished", started=row.get("started")),
         "entrants": len(results), "left": 1, "rebuys": sum(r["rebuys"] for r in results), "avg_stack": None,
         "prize_pool": pool, "prizes": prize_list(pool, len(results)), "next_prize": None, "next_payout": None,
+        "bounty_pool": bounties,
         "tables": [], "can_register": False, "rebuy_open": False, "players": rows, "me": me,
     })
     return view
