@@ -482,6 +482,17 @@ def check_frontend():
             if f.endswith(".js"):
                 r = subprocess.run(["node", "--check", os.path.join(static, f)], capture_output=True, text=True)
                 assert r.returncode == 0, f"{f}: {r.stderr.strip()[:300]}"
+        # пульт: строка игрока — у идущего турнира без PKO фишки, а не «registered» (была такая ошибка)
+        src = open(os.path.join(static, "adminmtt.js")).read()
+        fn = re.search(r"function playerRight\(p, a\) \{.*?\n\}\n", src, re.S).group(0)
+        js = ("const fmt = (n) => String(n); const ordinal = (n) => n + 'th'; const usd = (c) => '€' + c / 100;\n" + fn +
+              "const t = (p, a) => playerRight(p, a).map((x) => x[2]).join('');\n"
+              "const a = { bb: 200, pko: false, currency: 'EUR' }, k = { ...a, pko: true };\n"
+              "console.log(JSON.stringify([t({ status: 'playing', chips: 4000 }, a), t({ status: 'registered' }, a),"
+              " t({ status: 'out', place: 5, bust_level: 2 }, a), t({ status: 'playing', chips: 4000, bounty: 500 }, k)]));")
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[:300]
+        assert json.loads(r.stdout) == ["4000 (20 BB)", "registered", "5th · out at level 2", "4000 (20 BB) · 🎯 €5"], r.stdout
     else:
         print("  (node нет — синтаксис JS не проверен)")
 

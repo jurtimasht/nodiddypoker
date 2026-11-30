@@ -591,6 +591,20 @@ function editBox(t) {
   return box;
 }
 
+// Правая часть строки игрока в пульте: [тег, класс, текст] (тег "" — просто текст).
+// Вылетел — место; играет — фишки и BB; записан — «registered»; PKO — ещё баунти.
+// (Раньше «registered» затирал фишки у идущего турнира без PKO.)
+function playerRight(p, a) {
+  const out = [];
+  if (p.status === "out") out.push(["", "", `${ordinal(p.place)} · out at level ${p.bust_level || "?"}`]);
+  else if (p.status === "playing") out.push(["b", "", fmt(p.chips)], ["span", "muted", ` (${a.bb ? Math.round(p.chips / a.bb) : 0} BB)`]);
+  else out.push(["", "", "registered"]);
+  if (a.pko && (p.status === "playing" || p.bounty_won)) {
+    out.push(["span", "muted small", (p.status === "playing" ? ` · 🎯 ${usd(p.bounty, a.currency)}` : "") + (p.bounty_won ? ` · bounties ${usd(p.bounty_won, a.currency)}` : "")]);
+  }
+  return out;
+}
+
 // ---------- пульт ----------
 let countdownTimer = null;
 // Переключатель над консолью: карточки открытых турниров (#console/<id>), выбранный подсвечен
@@ -748,12 +762,7 @@ function renderConsole() {
     if (p.rebuys) nm.append(el("span", "reb", ` (${p.rebuys} rebuy${p.rebuys > 1 ? "s" : ""})`));
     if (p.away) nm.append(el("span", "muted small", " · sitting out"));
     const right = el("span", "pst");
-    if (out2) right.textContent = `${ordinal(p.place)} · out at level ${p.bust_level || "?"}`;
-    else if (p.status === "playing") right.append(el("b", "", fmt(p.chips)), el("span", "muted", ` (${a.bb ? Math.round(p.chips / a.bb) : 0} BB)`));
-    if (a.pko && (p.status === "playing" || p.bounty_won)) {
-      right.append(el("span", "muted small", (p.status === "playing" ? ` · 🎯 ${usd(p.bounty, a.currency)}` : "") + (p.bounty_won ? ` · bounties ${usd(p.bounty_won, a.currency)}` : "")));
-    }
-    else right.textContent = "registered";
+    right.append(...playerRight(p, a).map(([tag, cls, text]) => (tag ? el(tag, cls, text) : text)));
     li.append(el("span", "pos", out2 ? String(p.place || "") : p.status === "playing" ? String(pos) : ""), avatar(p.name, p.avatar, 30), nm, right);
     if (p.status === "playing" && p.table) {
       const watch = link("👁", "mini icon", `table?t=${encodeURIComponent(p.table)}`);
