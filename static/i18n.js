@@ -167,14 +167,12 @@
     // Cash
     "Game": "Игра", "nobody yet": "пока никого", "you pick the buy-in when you sit": "бай-ин выбираешь, когда садишься",
     "Tables": "Столы", "One table at a time.": "Только за одним столом.",
-    "Tables with players are always on top.": "Столы с игроками всегда сверху.", "Up to 4 tables at once": "До 4 столов сразу",
-    "(cash and tournament together). Tables with players are always on top.": "(кэш и турнир вместе). Столы с игроками всегда сверху.", "New account": "Новый аккаунт", "Sign in": "Вход",
+    "New account": "Новый аккаунт", "Sign in": "Вход",
     // кэш-столы таблицей (редизайн 2026-11-28)
     "Good night": "Доброй ночи", "Good morning": "Доброе утро", "Good afternoon": "Добрый день", "Good evening": "Добрый вечер",
     "No tournament right now.": "Сейчас турнира нет.", "You are not at a table.": "Ты не за столом.", "Quick seat →": "Quick seat →", "All →": "Все →",
     "Live": "Идёт", "LIVE": "ИДЁТ", "Soon": "Скоро", "Overview": "Обзор", "Prizes": "Призы", "Structure": "Структура", "start by the owner": "старт по кнопке владельца",
     "Cash tables": "Кэш-столы", "All tables": "Все", "Who sits": "Кто сидит", "Seats": "Места",
-    "Up to 4 tables at once (cash and tournament together).": "До 4 столов сразу (кэш и турнир вместе).",
     // статистика игрока у стола (pstats.js)
     "🏆 Tournament stats": "🏆 Турниры", "💵 Cash stats": "💵 Кэш", "· You": "· Ты", "Goes to showdown": "Доходит до вскрытия",
     "Wins at showdown": "Выигрывает вскрытие", "Your note": "Твоя заметка", "🔒 only you see it": "🔒 только тебе", "No hands yet": "Ещё нет раздач",
@@ -246,7 +244,6 @@
     // лобби: страница AoF, ставки и VIP в Cash
     "All stakes": "Все ставки", "Regular": "Обычные", "Stack": "Стек", "How it works": "Как играть", "auto rebuy": "автодокупка",
     "NL Hold'em · 5 max · 10 s per move": "NL Hold'em · 5 мест · 10 с на ход",
-    "Up to 4 tables at once (cash, AoF and tournament together).": "До 4 столов сразу (кэш, AoF и турнир вместе).",
     "No tables here — pick another game or stake.": "Здесь столов нет — выбери другую игру или ставку.",
     "No tables here at this stake — pick another.": "На этой ставке столов нет — выбери другую.",
     "No All-in or Fold tables yet.": "Столов All-in или Fold пока нет.",
@@ -433,8 +430,6 @@
     "Leaderboard": "Рейтинг", "Diddy points": "Очки Diddy", "Richest": "Богачи",
     "Who has the most play chips on balance. Updates after every session.": "У кого больше всего фишек на балансе. Обновляется после каждой игры.",
     "The balance is off.": "Баланс выключен.",
-    "Up to 4 tables at once (cash, AoF and tournament together). Tournaments are not paid from the balance.":
-      "До 4 столов сразу (кэш, AoF и турнир вместе). Турниры — не с баланса.",
     "· buy-in": "· бай-ин",
     // лобби 2026-11-29: меню профиля, страницы Cash, строка стола, окно «Take a seat» в лобби
     "Edit profile →": "Профиль →", "Elsewhere": "В других местах",
@@ -493,7 +488,6 @@
     [/^(.+) tables$/, (m) => (/^(Hold'em|Omaha|Bomb Pot|VIP)$/.test(m[1]) ? `Столы ${m[1]}` : null)],
     [/^At (.+) tables$/, (m) => `За столами ${m[1]}`],
     [/^empty · (\d+) seats$/, (m) => `пусто · мест ${m[1]}`],
-    [/^5 max · everyone (\S+) BB · All-in or Fold only · auto rebuy$/, (m) => `5 мест · у всех ${m[1]} BB · только All-in или Fold · автодокупка`],
     [/^(\S+) BB · auto rebuy$/, (m) => `${m[1]} BB · автодокупка`],
     [/^Players (\d+)$/, (m) => `Игроки ${m[1]}`],
     [/^(\d+) online$/, (m) => `${m[1]} онлайн`],
@@ -804,11 +798,6 @@
     [/^Rebuy \+(.+)$/, (m) => `Докупка +${m[1]}`],
     [/^Everyone sits with (\S+) \((\S+) BB\)\.$/, (m) => `Все садятся с ${m[1]} (${m[2]} BB).`],
     [/^Below (\S+) before a hand — topped back up\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} перед раздачей — стек снова ${m[1]}. Выиграл больше — твоё.`],
-    [/^(\d+) tables? · (\d+) playing · 5 max · everyone (\S+) BB$/, (m) => {
-      const n = +m[1], w = n % 10 === 1 && n % 100 !== 11 ? "стол" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "стола" : "столов";
-      return `${n} ${w} · играют ${m[2]} · 5 мест · у всех ${m[3]} BB`;
-    }],
-    [/^5 max · (\S+) · everyone (\S+) BB · All-in or Fold only · auto rebuy$/, (m) => `5 мест · ${m[1]} · у всех ${m[2]} BB · только All-in или Fold · автодокупка`],
     [/^(· )?stack (\S+) \((\S+) BB\) · auto rebuy$/, (m) => `${m[1] || ""}стек ${m[2]} (${m[3]} BB) · автодокупка`],
     [/^stack (\S+) · auto rebuy$/, (m) => `стек ${m[1]} · автодокупка`],
     [/^from (\S+) BB$/, (m) => `от ${m[1]} BB`],

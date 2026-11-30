@@ -584,18 +584,14 @@ function renderCashTable() {
 // AoF — те же ставки, что в кэше; у всех столов стек 10 BB (на 50/100 это 1,000, на 1,000/2,000 — 20,000)
 function renderAof() {
   const list = aofTables();
-  const t0 = [...list].sort((a, b) => a.bb - b.bb)[0];     // пример в правилах — с самой маленькой ставки
-  const players = list.reduce((n, t) => n + t.seated.length, 0);
   const box = $("rd-aof");
   const head = el("div", "rd-chead");
   const h = el("h2", "aof-h cp-h");
   h.append(gameIcon("aof", 30), "All-in or Fold");
   const quick = el("a", "go quickseat aofquick", "Quick seat");
   quick.href = "#";
-  head.append(h, el("span", "muted small", `${list.length} ${list.length === 1 ? "table" : "tables"} · ${players} playing · 5 max · everyone ${t0 ? t0.min_buyin / t0.bb : 10} BB`), quick);
-  box.replaceChildren(head, gtHead(), gtList(list), el("p", "rules", "Up to 4 tables at once (cash, AoF and tournament together)."));
-  // телефон: те же строки
-  $("aofsubp").textContent = t0 ? `5 max · everyone ${t0.min_buyin / t0.bb} BB · All-in or Fold only · auto rebuy` : "";
+  head.append(h, quick);                     // без пояснений и счётчиков, как в Cash (решение Саши 2026-11-30)
+  box.replaceChildren(head, gtHead(), gtList(list));
   $("aoftables").replaceChildren(gtList(list));
   $("aofphead").replaceChildren(gameIcon("aof", 26), "All-in or Fold");
   renderQuick();
