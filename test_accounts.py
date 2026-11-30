@@ -2391,6 +2391,11 @@ async def mtt_edit_and_currency():
             assert (await admin({"action": "rename", "id": euro, "name": "Draft new"}))[0] == 404       # черновик правят формой
             assert (await admin({"action": "rename", "id": old, "name": "  ", "currency": "EUR"}))[0] == 400
             assert (await admin({"action": "rename", "id": old, "name": "Old", "currency": "GBP"}))[0] == 400
+            for bad in (["EUR"], {"EUR": 1}, 1, None, True):
+                st, r = await admin({"action": "rename", "id": old, "name": "Old", "currency": bad})
+                assert st == 400 and r["error"] == "Unknown currency.", (bad, st, r)
+                st, r = await admin({"action": "create", "name": "x", "config": {**cfg, "currency": bad}})
+                assert st == 400 and r["error"] == "Unknown currency.", (bad, st, r)
             # админ турниров: название и валюта; лишние поля (бай-ин, призы) игнорируются
             st, r = await admin({"action": "rename", "id": old, "name": "Old  Cup 2025", "currency": "EUR", "buy_in": 1,
                                  "config": {"buy_in": 1}, "prize": 999999}, A)

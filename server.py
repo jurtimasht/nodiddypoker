@@ -1592,8 +1592,8 @@ async def api_mtt_admin(request):
         if not name:
             return err("Give the tournament a name.")
         cur = data.get("currency", tournament.currency(row["config"]))
-        if cur not in tournament.CURRENCIES:
-            return err("Currency: $ or €.")
+        if not isinstance(cur, str) or cur not in tournament.CURRENCIES:     # список/объект — тоже отказ, не 500
+            return err("Unknown currency.")
         live = MTT is not None and MTT.tid == tid
         old_name, old_cur = row["name"], tournament.currency(row["config"])
         notes = []

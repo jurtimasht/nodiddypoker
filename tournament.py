@@ -135,8 +135,8 @@ def validate_config(raw):
         cfg["buy_in"] = num("buy_in", 0, 1_000_000)            # до $10 000, в центах
         cfg["pko"] = bool(raw.get("pko", False))
         cfg["currency"] = raw.get("currency", "EUR")            # новые турниры — в евро (решение Саши 2026-11-30)
-        if cfg["currency"] not in CURRENCIES:
-            raise ValueError("Currency: $ or €.")
+        if not isinstance(cfg["currency"], str) or cfg["currency"] not in CURRENCIES:   # список/объект — тоже отказ, не 500
+            raise ValueError("Unknown currency.")
         if cfg["pko"] and cfg["buy_in"] < 2:
             raise ValueError("A PKO tournament needs a buy-in: half of it is the bounty.")
     except ValueError as exc:

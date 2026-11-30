@@ -132,7 +132,7 @@
     "Won": "Выиграно", "Buy-in and prizes": "Бай-ин и призы", "Buy-in, $": "Бай-ин, $", "Buy-in, €": "Бай-ин, €", "✎ Edit": "✎ Править", "Saved.": "Сохранено.", "Prizes and places": "Призы и места", "🔒 locked": "🔒 нельзя менять",
     "Players are registered: blinds, stack, buy-in and prizes stay as they are.": "Игроки уже записались: блайнды, стек, бай-ин и призы остаются как есть.",
     "The tournament is running: blinds, stacks, buy-in and prizes can't change. To give more time to register, use \"Reopen until level\".": "Турнир идёт: блайнды, стеки, бай-ин и призы менять нельзя. Чтобы продлить регистрацию — «Открыть снова до уровня».",
-    "Prizes, places and results can't be changed — they are the money history.": "Призы, места и итоги менять нельзя — это история денег.", "Currency": "Валюта", "€ Euro": "€ евро", "$ Dollar": "$ доллар", "Only the sign changes: € or $.": "Меняется только знак: € или $.", "free": "бесплатно", "Prize pool": "Призовой фонд",
+    "Prizes, places and results can't be changed — they are the money history.": "Призы, места и итоги менять нельзя — это история денег.", "Currency": "Валюта", "Unknown currency.": "Неизвестная валюта.", "€ Euro": "€ евро", "$ Dollar": "$ доллар", "Only the sign changes: € or $.": "Меняется только знак: € или $.", "free": "бесплатно", "Prize pool": "Призовой фонд",
     "Every entry and every rebuy costs this. The prize pool is all of it together.": "Столько стоит каждый вход и каждый ребай. Призовой фонд — всё это вместе.",
     // PKO (Progressive Knockout)
     "PKO — Progressive Knockout": "PKO — Progressive Knockout (баунти)",
