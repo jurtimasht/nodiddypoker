@@ -46,7 +46,8 @@
     "News": "Новости", "No news yet.": "Новостей пока нет.", "No news yet": "Новостей пока нет",
     "From the owner": "От владельца", "📌 From the owner": "📌 От владельца", "Leaderboard": "Рейтинг",
     // админка
-    "🛠 Admin": "🛠 Админка", "Admin": "Админка", "› 🛠 Admin": "› 🛠 Админка", "· only you see this page": "· эту страницу видишь только ты",
+    "🛠 Admin": "🛠 Админка", "Admin": "Админка", "› 🛠 Admin": "› 🛠 Админка", "· only you see this page": "· эту страницу видишь только ты", "🏆 Tournament admin": "🏆 Админка турниров", "› 🏆 Tournament admin": "› 🏆 Админка турниров", "Tournament admin": "Админка турниров",
+    "· only tournament admins see this page": "· эту страницу видят только админы турниров", "🛠 Console": "🛠 Пульт", "Only tournament admins can open this page.": "Эту страницу могут открыть только админы турниров.",
     "Admin sections": "Разделы админки", "🏆 Tournaments": "🏆 Турниры", "👥 Players": "👥 Игроки", "📰 News": "📰 Новости",
     "🔑 Invite code": "🔑 Код приглашения", "⚙️ Site": "⚙️ Сайт", "No tournaments yet.": "Турниров пока нет.",
     "Now": "Сейчас", "Coming up": "Скоро", "Drafts": "Черновики", "Finished": "Закончены",
@@ -581,6 +582,10 @@
     // журнал турнира (тексты сервера)
     [/^(.+) started: (\d+) players, (\d+) tables?$/, (m) => `${m[1]}: старт, игроков ${m[2]}, столов ${m[3]}`],
     [/^Level (\d+): blinds (.+?)(, ante (.+))?$/, (m) => `Уровень ${m[1]}: блайнды ${m[2]}${m[3] ? ", анте " + m[4] : ""}`],
+    // лог пульта: «👤 ник · что нажал»
+    [/^👤 (.+) · (.+)$/, (m) => `👤 ${m[1]} · ${({ "start": "старт", "pause": "пауза", "next level": "следующий уровень", "resume": "продолжить",
+      "cancel": "отмена", "removed bots": "убрал ботов", "start time": "время старта", "open registration": "открыл регистрацию",
+      "removed a player": "убрал игрока" })[m[2]] || m[2].replace(/^removed (.+)$/, "убрал $1").replace(/^late reg until level (\d+)$/, "поздняя регистрация до уровня $1").replace(/^added (\d+) bots$/, "добавил ботов: $1")}`],
     [/^(.+) is out — (\d+)(st|nd|rd|th) place$/, (m) => `${m[1]} вылетел — ${m[2]}-е место`],
     [/^(.+) is out — \? place$/, (m) => `${m[1]} вылетел`],
     [/^(.+) rebuys$/, (m) => `${m[1]} делает rebuy`],

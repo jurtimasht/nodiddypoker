@@ -3,6 +3,7 @@
   "wallet_start": 100000,
   "wallet_claim": 50000,
   "wallet_claim_hours": 1,
+  "mtt_admins": [],
   "max_buyin": 100000,
   "turn_seconds": 10,
   "buyins": [

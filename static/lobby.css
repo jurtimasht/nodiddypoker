@@ -909,6 +909,9 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .rd-mlist { padding: 14px; display: grid; gap: 4px; align-content: start; }
 .rd-mlist .head { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 8px; margin: 0; }
 .rd-mlist .head h2 { margin: 0; }
+.rd-madmin { font: 600 13px/1 var(--font-display); color: var(--accent-2); text-decoration: none;
+  padding: 10px 6px; margin: -10px -6px; }   /* вход в пульт турниров (хозяин и админ турниров); зона нажатия ≥ 44 px с отступами */
+.rd-madmin:hover { text-decoration: underline; }
 .rd-msec { padding: 10px 6px 4px; color: var(--muted); font: 700 11px var(--font-display); letter-spacing: .12em; text-transform: uppercase; }
 .rd-mnone { margin: 4px 6px; }
 .rd-mit { display: grid; gap: 4px; padding: 11px 12px; border-radius: 12px; border: 1px solid transparent; color: inherit; text-decoration: none; min-width: 0; }

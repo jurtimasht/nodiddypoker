@@ -225,6 +225,7 @@ function renderMe(me) {
   $("mechip").setAttribute("aria-label", `${me.name} — profile menu`);
   $("menudelphoto").hidden = !me.avatar;
   $("menuowner").hidden = !data.owner;
+  $("menumttadmin").hidden = !(data.mtt_admin && !data.owner);   // админу турниров — только пульт турниров
 
   const photo = $("photo");
   photo.style.backgroundColor = `hsl(${hue(me.name)} 45% 38%)`;
@@ -1409,6 +1410,11 @@ function renderMtt() {
   };
   const head = el("div", "head");
   head.append(el("h2", "", "Tournaments"));
+  if (data && data.mtt_admin) {                      // хозяин и админ турниров: вход в пульт турниров
+    const adm = el("a", "rd-madmin", "🛠 Console");
+    adm.href = data.owner ? "admin#tournaments" : "mtt-admin";
+    head.append(adm);
+  }
   const items = [];
   if (a && a.status !== "finished") {
     const live = a.status !== "registration";

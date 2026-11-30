@@ -2260,6 +2260,92 @@ def rescale_script():
     shutil.rmtree(work, ignore_errors=True)
     print("rescale_balances.py: пробный запуск, отказ при запущенном покере, сидящие встают (с баланса — с возвратом), ÷10, повтор — отказ: OK")
 
+async def mtt_admin_role():
+    """Админ турниров (mtt_admins): пульт турниров — можно, всё остальное хозяйское — 403/404. Пустой список — как раньше."""
+    import tournament
+    server.fails.clear()
+    server.MTT = None
+    keep = server.MTT_ADMINS
+    try:
+        async with TestClient(TestServer(server.make_app())) as c:
+            async def account(name):
+                r = await c.post("/api/register", json={"name": name, "password": "secret12", "invite": "Royal Flush"})
+                return (await r.json())["token"]
+
+            adm, plain = await account("TourBoss"), await account("TourPleb")
+            A, P = {"X-Profile": adm}, {"X-Profile": plain}
+            r = await c.get("/api/lobby", headers=A)
+            adm_id = (await r.json())["me"]["id"]
+            cfg = {**tournament.default_config(stack=1000, seats=3, level_seconds=60, turn_seconds=15), "test": True}
+
+            async def owner_only(h):
+                """Все хозяйские адреса: не пускают."""
+                codes = [(await c.get("/admin", headers=h)).status,
+                         (await c.get("/api/admin/state", headers=h)).status,
+                         (await c.get("/api/wallet/admin", headers=h)).status,
+                         (await c.post("/api/wallet/admin", json={"action": "grant", "pid": adm_id, "amount": 5}, headers=h)).status,
+                         (await c.post("/api/admin", json={"action": "invite", "code": "hacked code"}, headers=h)).status,
+                         (await c.post("/api/news", json={"action": "post", "text": "hi"}, headers=h)).status,
+                         (await c.post("/api/stats/reset", json={}, headers=h)).status,
+                         (await c.post("/api/update", json={}, headers=h)).status]
+                assert codes == [404, 403, 403, 403, 403, 403, 403, 403], codes
+
+            # пустой mtt_admins — как раньше: никому, кроме хозяина
+            server.MTT_ADMINS = frozenset()
+            for h in (A, P):
+                assert (await c.get("/api/mtt/admin", headers=h)).status == 403
+                assert (await c.post("/api/mtt/admin", json={"action": "create", "name": "x", "config": cfg}, headers=h)).status == 403
+                assert (await c.get("/mtt-admin", headers=h)).status == 200     # пустая оболочка, данные — только через API
+                assert (await (await c.get("/api/lobby", headers=h)).json())["mtt_admin"] is False
+                await owner_only(h)
+            assert (await c.get("/mtt-admin", headers=OWNER)).status == 200
+
+            # админ турниров
+            server.MTT_ADMINS = frozenset({adm_id})
+            assert (await (await c.get("/api/lobby", headers=A)).json())["mtt_admin"] is True
+            assert (await (await c.get("/api/lobby", headers=P)).json())["mtt_admin"] is False
+            page = await (await c.get("/mtt-admin", headers=P)).text()
+            assert "Players" not in page and "Invite" not in page and "Balance" not in page   # хозяйских разделов в оболочке нет
+            r = await c.get("/api/mtt/admin", headers=A)
+            assert r.status == 200
+            got = await r.json()
+            assert set(got) == {"active", "list", "defaults", "templates"}, got.keys()   # ничего хозяйского
+            assert (await c.get("/api/mtt/admin", headers=P)).status == 403
+            r = await c.post("/api/mtt/admin", json={"action": "create", "name": "Boss Cup", "config": cfg}, headers=A)
+            assert r.status == 200
+            tid = (await r.json())["id"]
+            assert (await c.post("/api/mtt/admin", json={"action": "open", "id": tid}, headers=P)).status == 403
+            r = await c.post("/api/mtt/admin", json={"action": "open", "id": tid}, headers=A)
+            assert r.status == 200
+            r = await c.post("/api/mtt/admin", json={"action": "add_bots", "id": tid, "n": 3}, headers=A)
+            assert r.status == 200, await r.text()
+            r = await c.post("/api/mtt/admin", json={"action": "start", "id": tid}, headers=A)
+            assert r.status == 200, await r.text()
+            r = await c.post("/api/mtt/admin", json={"action": "pause", "id": tid}, headers=A)
+            assert r.status == 200
+            log = [e["text"] for e in (await r.json())["active"]["log"]]
+            for want in ("👤 TourBoss · open registration", "👤 TourBoss · added 3 bots", "👤 TourBoss · start", "👤 TourBoss · pause"):
+                assert want in log, (want, log)
+            # хозяин тоже пишется в лог (ник его профиля или owner)
+            r = await c.post("/api/mtt/admin", json={"action": "resume", "id": tid}, headers=OWNER)
+            assert r.status == 200 and "👤 owner · resume" in [e["text"] for e in (await r.json())["active"]["log"]]
+            # обычный игрок: в api/mtt лога и id игроков нет
+            r = await c.get("/api/mtt", headers=P)
+            act = (await r.json())["active"]
+            assert act["log"] is None and all(p["pid"] is None for p in act["players"])
+            r = await c.post("/api/mtt/admin", json={"action": "cancel", "id": tid}, headers=A)
+            assert r.status == 200
+            # всё хозяйское админу турниров закрыто, хозяину — открыто
+            await owner_only(A)
+            await owner_only(P)
+            assert (await c.get("/admin", headers=OWNER)).status == 200
+            assert (await c.get("/api/admin/state", headers=OWNER)).status == 200
+    finally:
+        server.MTT_ADMINS = keep
+        server.MTT = None
+    print("mtt admin role ok")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -2294,6 +2380,7 @@ def main():
     asyncio.run(lobby_sit())
     asyncio.run(wallet_offload())
     rescale_script()
+    asyncio.run(mtt_admin_role())
     print("accounts ok")
 
 

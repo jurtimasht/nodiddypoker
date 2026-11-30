@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NoDiddyPoker — Tournaments</title>
+  <link rel="icon" type="image/png" href="static/favicon.png">
+  <!-- Сервер сам допишет к адресам ?v=… (версию), чтобы браузер не брал старые копии -->
+  <link rel="stylesheet" href="static/fonts.css">
+  <link rel="stylesheet" href="static/lobby.css">
+  <link rel="stylesheet" href="static/admin.css">
+  <link rel="stylesheet" href="static/dialog.css">
+</head>
+<body>
+  <!-- Пульт турниров для админа турниров: только раздел Tournaments, без остальных хозяйских разделов -->
+  <header class="top">
+    <h1 class="brand"><a href="./#home"><img class="mark" src="static/logo-mark.webp" alt="">NoDiddy<b>Poker</b></a></h1>
+    <nav class="nav" aria-label="Sections">
+      <a href="./#home"><span class="emo" aria-hidden="true">🏠</span>Home</a>
+      <a href="./#cash"><span class="emo" aria-hidden="true">💵</span>Cash</a>
+      <a href="./#mtt"><span class="emo" aria-hidden="true">🏆</span>MTT</a>
+    </nav>
+    <span class="spacer"></span>
+    <div id="langspot" class="langspot"></div>
+  </header>
+
+  <main class="page adminpage">
+    <div class="crumbs"><a href="./#mtt">MTT</a> › 🏆 Tournament admin <span class="muted">· only tournament admins see this page</span></div>
+    <h2 class="atitle">Tournaments</h2>
+    <span hidden><span id="livecount" hidden></span></span><!-- счётчик «N live» из adminmtt.js: на этой странице не показываем -->
+
+    <section class="asec" id="sec-tournaments">
+      <div class="card" id="mttlistview"></div>
+      <div id="mttform" hidden></div>
+      <div id="mttconsole" hidden></div>
+    </section>
+  </main>
+
+  <!-- Отмена турнира: подтверждение -->
+  <div class="overlay" id="canceldlg" hidden>
+    <section class="card dialog" role="alertdialog" aria-modal="true" aria-labelledby="canceltitle">
+      <h2 id="canceltitle">Cancel the tournament?</h2>
+      <p class="muted" id="canceltext"></p>
+      <div class="row dlgrow">
+        <button type="button" class="mini wide" id="cancelno">Keep playing</button>
+        <button type="button" class="danger wide" id="cancelyes">Cancel tournament</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="static/i18n.js"></script>
+  <script src="static/dialog.js"></script>
+  <script src="static/adminbase.js"></script>
+  <script src="static/adminmtt.js"></script>
+  <script src="static/mttadmin.js"></script>
+</body>
+</html>

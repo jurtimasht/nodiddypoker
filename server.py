@@ -55,6 +55,9 @@ cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
 # Баланс игровых фишек Đ (кошелёк): выключатель "wallet": true/false (по умолчанию выключен). Выключен — столы
 # бесплатные, как раньше. Сумма старта, сколько и раз в сколько часов можно забрать — тоже в настройке.
 WALLET_ON = cfg.get("wallet") is True
+# Админы турниров (решение Саши): id игроков, которым можно ТОЛЬКО пульт турниров (/mtt-admin).
+# Всё остальное хозяйское (баланс, новости, приглашения, игроки, обновление сайта) — по-прежнему только хозяину.
+MTT_ADMINS = frozenset(x for x in (cfg.get("mtt_admins") or []) if isinstance(x, int) and not isinstance(x, bool))
 profiles.wallet_setup(start=cfg.get("wallet_start", 100_000), claim=cfg.get("wallet_claim", 50_000),
                       hours=cfg.get("wallet_claim_hours", 1))
 # Список столов. Старый формат (один стол без "tables") тоже понимаем.
@@ -1024,6 +1027,20 @@ def me_from(request):
     return profiles.by_secret(request.headers.get("X-Profile", ""))
 
 
+def is_mtt_admin(request):
+    """Хозяин или админ турниров (его id в mtt_admins). Пускает только в пульт турниров."""
+    if is_owner(request):
+        return True
+    me = me_from(request) if MTT_ADMINS else None
+    return bool(me and me["id"] in MTT_ADMINS)
+
+
+def admin_who(request):
+    """Ник того, кто нажал кнопку пульта (для лога турнира)."""
+    me = me_from(request)
+    return me["name"] if me else "owner"
+
+
 def online_list():
     """Кто сейчас на сайте и где: играет за столом, смотрит стол или в лобби.
     Берём открытые вкладки с профилем; один человек — одна строка (самое «активное» место)."""
@@ -1098,6 +1115,7 @@ def lobby_data(request):
     return {
         "me": profiles.public(me),
         "owner": is_owner(request),
+        "mtt_admin": is_mtt_admin(request),       # пункт меню «Tournament admin» (пульт турниров)
         "tables": tables,
         "mine": mine.code if mine else None,       # за каким столом сижу
         "mine_name": mine.name if mine else None,  # его название (стол турнира — не из списка кэш-столов)
@@ -1117,6 +1135,12 @@ def lobby_data(request):
 
 def admin_data():
     return {"invite": profiles.invite_code(), "players": profiles.all_players()}
+
+
+async def mtt_admin_page(_request):
+    """Пульт турниров для админа турниров (и хозяина). Страница — пустая оболочка без данных: ключ профиля
+    браузер шлёт только в запросах к API, поэтому права проверяет /api/mtt/admin (остальным — 403 и надпись)."""
+    return page("mttadmin.html")
 
 
 async def admin_page(request):
@@ -1514,7 +1538,7 @@ async def api_mtt_player(request):
 
 
 async def api_mtt_admin_get(request):
-    if not is_owner(request):
+    if not is_mtt_admin(request):
         return err("Only the owner can do this.", 403)
     rows = profiles.mtt_list(30, drafts=True)
     for r in rows:
@@ -1529,7 +1553,7 @@ async def api_mtt_admin_get(request):
 async def api_mtt_admin(request):
     """Пульт хозяина: создать, изменить черновик, открыть регистрацию, старт, пауза, отмена, убрать игрока…"""
     global MTT
-    if not is_owner(request):
+    if not is_mtt_admin(request):
         return err("Only the owner can do this.", 403)
     data = await json_body(request)
     action = data.get("action")
@@ -1581,6 +1605,8 @@ async def api_mtt_admin(request):
             return err("Another tournament is already open — finish or cancel it first.", 409)
         MTT = tournament.Director(tid, row["name"], row["config"], save=mtt_save)
         MTT.starts_at = row["starts_at"]
+        MTT.now = now
+        MTT.event("admin", f"👤 {admin_who(request)} · open registration")
         MTT.maybe_save(now, force=True)
         return web.json_response({"active": mtt_view(request, admin=True)})
     if MTT is None or MTT.tid != tid:
@@ -1618,9 +1644,24 @@ async def api_mtt_admin(request):
         return err("Unknown action.")
     if error:
         return err(error, 409)
+    MTT.now = now
+    MTT.event("admin", f"👤 {admin_who(request)} · {admin_what(action, data)}")    # кто что нажал
     MTT.maybe_save(now, force=True)
     await mtt_after_tick()
     return web.json_response({"active": mtt_view(request, admin=True)})
+
+
+def admin_what(action, data):
+    """Короткая запись действия пульта для лога турнира."""
+    if action == "kick":
+        e = MTT.find(pid=data.get("pid"), name=data.get("name"))
+        return f"removed {e.name}" if e else "removed a player"
+    if action == "extend_reg":
+        return f"late reg until level {data.get('level')}"
+    if action == "add_bots":
+        return f"added {data.get('n')} bots"
+    return {"start": "start", "pause": "pause", "next_level": "next level", "resume": "resume", "cancel": "cancel",
+            "remove_bots": "removed bots", "starts_at": "start time"}.get(action, action)
 
 
 async def api_admin(request):
@@ -1845,6 +1886,7 @@ def make_app():
         web.get("/", lobby_page),
         web.get("/table", table_page),
         web.get("/admin", admin_page),
+        web.get("/mtt-admin", mtt_admin_page),
         web.get("/api/admin/state", api_admin_state),
         web.get("/api/lobby", api_lobby),
         web.get("/api/health", api_health),
