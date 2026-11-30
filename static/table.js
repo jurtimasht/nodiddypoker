@@ -773,14 +773,7 @@ function render() {
     }
 
     box.append(plate, timer, tag);
-    const topped = s.aof && aofTopupShown(i);
-    if (topped) {                                        // автодокупка: «↻ Rebuy +N» над местом, ~3,5 с
-      // у верхних мест сверху — метка стола и край; на телефоне у боковых — прижата к краю места со стороны центра
-      const side = portrait && pos[0] < 30 ? " l" : portrait && pos[0] > 70 ? " r" : "";
-      const t = el("div", "aof-rebuy" + (pos[1] < 30 ? " below" : "") + side);
-      t.append(el("span", "", "↻"), " ", `Rebuy +${amt(topped)}`);
-      box.append(t);
-    }
+    // AoF: автодокупка без плашки «↻ Rebuy» над местом — стек просто обновляется (Саша 2026-11-30)
     const off = isMe ? offloadShown(s) : null;
     if (off) {                                           // Auto offload: «+6,500 → balance» вместо «+сумма» (только себе)
       const t = el("div", "off-float" + (pos[1] < 30 ? " below" : ""));
@@ -1277,10 +1270,8 @@ function renderAofBadge(s) {
 
 const short = (n) => n >= 1000 && n % 1000 === 0 ? `${n / 1000}k` : fmt(n);   // 100000 → 100k
 
-// Кто только что пошёл олл-ин (для звука «шух», если окно не в фокусе) и кому долили (плашка «↻ Rebuy +N»)
+// Кто только что пошёл олл-ин (для звука «шух», если окно не в фокусе)
 let aofShoves = { hand: -1, seats: new Set() };
-let aofTopup = { id: null, at: 0, seats: {} };
-const AOF_TOPUP_MS = 3500;
 function aofSeen(s) {
   if (aofShoves.hand !== s.hand_no) aofShoves = { hand: s.hand_no, seats: new Set() };
   s.seats.forEach((p, i) => {
@@ -1288,14 +1279,6 @@ function aofSeen(s) {
     aofShoves.seats.add(i);
     if (!firstPaint && !document.hasFocus() && !(s.you && s.you.seat === i)) whoosh();
   });
-  if (s.topup && s.topup.id !== aofTopup.id) {
-    aofTopup = { id: s.topup.id, at: firstPaint ? 0 : performance.now(), seats: s.topup.seats };
-    if (!firstPaint) later(AOF_TOPUP_MS + 50);                         // потом перерисовать — плашка уйдёт
-  }
-}
-function aofTopupShown(seat) {
-  if (!aofTopup.at || performance.now() - aofTopup.at > AOF_TOPUP_MS) return 0;
-  return aofTopup.seats[seat] || 0;
 }
 // короткий «шух» (шум с падающим фильтром) — кто-то пошёл олл-ин, пока окно не в фокусе
 function whoosh() {
@@ -1314,29 +1297,15 @@ function whoosh() {
   } catch (e) {}
 }
 
-// Две большие кнопки: FOLD и ALL-IN (или CALL ALL-IN, если перед тобой уже олл-ин). Над ними — кто пошёл олл-ин.
+// Две большие кнопки, всегда одинаковые: FOLD и ALL-IN (Саша 2026-11-30): без суммы на кнопке, без «Call»
+// (ответ на олл-ин — тоже All-in) и без надписи сверху, кто пошёл олл-ин. Fold → Check, только когда платить нечего.
 function renderAofActions(me, mySeat) {
   const box = $("aofbtns"), s = state;
   const o = s.aof && me && me.options;
   box.hidden = !o;
   if (!o) return;
-  const shover = s.seats.filter((p) => p && p.in_hand && !p.folded && p.all_in && p.bet > s.bb)
-    .sort((a, b) => b.bet - a.bet)[0];
-  const facing = !o.check && s.current_bet > s.bb;                    // перед тобой олл-ин — «колл олл-ин»
-  const amount = facing ? o.call : o.all_in_to;                        // колл: сколько доплатить; олл-ин: весь стек
-  const info = $("aofinfo");
-  if (facing && shover) {
-    const n = el("b", "", shover.name);
-    n.dataset.notr = "";
-    info.replaceChildren(n, ` is all-in: ${amt(shover.bet)}`);          // фишки или BB — по переключателю (правый клик)
-  } else info.replaceChildren(o.check ? "Nothing to pay" : "Folded to you");
   const fold = $("aoffold"), shove = $("aofshove");
   fold.querySelector(".l").textContent = o.check ? "Check" : "Fold";
-  shove.querySelector(".l").textContent = facing ? "Call all-in" : "All-in";
-  shove.querySelector(".v").textContent = amt(amount);
-  // цвета — как у обычных ходов: Fold красная, Call all-in — как Call, All-in — как Raise (Саша 2026-11-29)
-  shove.classList.toggle("call", facing);
-  shove.classList.toggle("raise", !facing);
   fold.onclick = () => act(o.check ? "check" : "fold");
   shove.onclick = () => act("allin");
 }

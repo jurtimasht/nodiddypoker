@@ -2167,6 +2167,14 @@ body.portrait .dialog.replay #rpevents { max-height: none; overflow: visible; }
 .ps-sample { color: var(--muted); font-size: 12px; }
 .ps-sample b { color: #fff; }
 .ps-period { flex: none; padding: 4px 9px; border-radius: 9px; background: #0b0812; border: 1px solid var(--line); color: #fff; font: 700 12px var(--font-display); }
+.ps-perwrap { position: relative; flex: none; }
+.ps-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; display: grid; min-width: 128px; padding: 4px; border-radius: 10px;
+  background: #140f1f; border: 1px solid #ffffff26; box-shadow: 0 10px 28px #000c; }
+.ps-menu[hidden] { display: none; }
+.ps-mi { text-align: left; padding: 7px 10px; border-radius: 7px; background: none; border: 0; color: #e8e2f4; font: 600 13px var(--font-display); cursor: pointer; white-space: nowrap; }
+.ps-mi:hover, .ps-mi:focus-visible { background: #9d6bff26; outline: none; }
+.ps-mi.on { color: #fff; font-weight: 800; }
+body.portrait .ps-mi { min-height: 40px; font-size: 15px; }
 .ps-warn { margin: 0 0 7px; padding: 5px 9px; border-radius: 9px; background: #e0a23a18; border: 1px solid #e0a23a55; color: #ffd27a; font-size: 12px; }
 .ps-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .ps-st { padding: 7px 4px 6px; border-radius: 10px; background: #ffffff07; border: 1px solid #ffffff0f; text-align: center; cursor: help; }
@@ -2355,20 +2363,11 @@ body.portrait #blinds .aof-mark { font-size: 13px; }               /* в шап�
 
 /* олл-ин на AoF выглядит как на любом столе (Саша 2026-11-29): своих цветов у плашки ALL-IN нет */
 
-/* автодокупка: зелёная плашка над местом */
-.aof-rebuy { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); z-index: 6; white-space: nowrap; pointer-events: none;
-  padding: 4px 10px; border-radius: 999px; font: 700 14px/1 var(--font-display); color: #c9ffe0;
-  background: #0f2a1ce8; border: 1px solid #3ee08a88; box-shadow: 0 0 16px #3ee08a40; }
-.aof-rebuy span { color: #3ee08a; }
-
 /* ходы: две большие кнопки вместо ползунка и трёх кнопок; цвета — обычные .act.fold / .act.call / .act.raise */
 #aofbtns .aof-fold .l, #aofbtns .aof-shove-btn .l { font-size: 26px; }
-#aofbtns .aof-shove-btn .v { font-size: 18px; }
 #aofbtns { display: grid; grid-template-columns: 1fr 1.55fr; gap: 10px; }
 #aofbtns[hidden] { display: none; }
 #aofbtns .act { min-height: 92px; display: grid; place-content: center; gap: 6px; }
-.aof-info { grid-column: 1 / -1; text-align: center; font: 600 15px var(--font-ui, Inter); color: #d9d0ef; }
-.aof-info b { color: #ffd27a; font-weight: 800; }
 .aof-keys { grid-column: 1 / -1; text-align: right; font-size: 12px; color: var(--muted); opacity: .8; }
 #pre button[hidden] { display: none; }
 html.aof #pre { grid-template-columns: 1fr 1fr; }
@@ -2376,10 +2375,6 @@ body.portrait #aofbtns { gap: 8px; }
 body.portrait #aofbtns .act { min-height: 72px; }
 body.portrait #aofbtns .aof-fold .l, body.portrait #aofbtns .aof-shove-btn .l { font-size: 22px; }
 body.portrait .aof-keys { display: none; }
-body.portrait .aof-info { font-size: 16px; padding: 4px 0 2px; }
-.aof-rebuy.below { top: auto; bottom: -32px; }
-body.portrait .aof-rebuy.l { left: 0; transform: none; }
-body.portrait .aof-rebuy.r { left: auto; right: 0; transform: none; }
 
 /* ===================== VIP кэш-стол: вид «Ember» (тлеющие угли), ходы обычные ===================== */
 html.vipt { --aof: #ff8a3d; --aof2: #e8402a; --aof-ink: #fff; --aof-glow: #ff6a2a; }

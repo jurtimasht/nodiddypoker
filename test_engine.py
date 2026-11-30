@@ -1355,14 +1355,13 @@ def check_aof_sb_shove_bb_covers():
     sb, bb = t.blind_players
     assert t.act(sb, "allin") is None and sb.all_in
     o = t.options(bb)
-    assert o["call"] < bb.stack and not o["check"]
-    assert t.act(bb, "call")                                # Call, который не олл-ин (фишек больше), — отказ
-    assert t.act(bb, "allin") is None                       # All-in = уравнять: лишнее не уходит в банк
-    assert bb.stack == 25_000 - sb.total and not bb.all_in and t.runout
+    assert o["call"] == t.avail(bb) < bb.stack and not o["check"]
+    assert t.act(bb, "allin") is None                       # All-in = уравнять (в банк не больше 10 BB): лишнее не уходит
+    assert bb.stack == 25_000 - sb.total and bb.total == 10_000 and bb.all_in and t.runout
     finish_runout(t)
     assert not t.running and total_chips(t) == before and books_balance(t)
     assert sorted(p.stack for p in t.players()) in ([0, 35_000], [10_000, 25_000], [15_000, 20_000]), [p.stack for p in t.players()]   # BB выиграл / делёж / SB выиграл
-    print("AoF: SB олл-ин, у BB больше — All-in = колл, его лишнее остаётся у него: OK")
+    print("AoF: SB олл-ин, у BB больше — All-in = колл на 10 BB, остальное остаётся у него: OK")
 
 
 def check_aof_bb_check_short_sb():
@@ -1400,7 +1399,8 @@ def check_aof_side_pots():
     assert t.result["won"] and sum(t.result["won"].values()) <= 85_000
     biggest = t.seats[2]
     assert biggest.stack >= 15_000                          # больше второго стека никто не забирает: 15 000 сверху вернулось
-    print("AoF: 4 олл-ина разными стеками — побочные банки, фишки сходятся:", t.result["text"])
+    assert t.pot() == 0 and all(p.stack >= s0 - 10_000 for p, s0 in zip(t.seats[:4], [10_000, 25_000, 40_000, 10_000]))
+    print("AoF: 4 олл-ина разными стеками — каждый рискует не больше 10 BB, фишки сходятся:", t.result["text"])
 
 
 def check_aof_topup():
@@ -1458,6 +1458,53 @@ def check_aof_timeout():
     print("AoF: 10 с на ход без тайм-банка, время вышло — Fold: OK")
 
 
+def check_aof_cap():
+    """AoF «Max 10 BB each» (Саша 2026-11-30): стек может быть больше 10 BB, но за раздачу каждый кладёт в банк
+    не больше 10 BB (блайнды входят). 30 BB против 30 BB: в банке 20 BB, проигравший остаётся с 20 BB."""
+    deck_was = engine.new_deck
+    for seed in range(6):
+        fixed_deck(["As Kc Ad Kd  2h  7s 8s 9c  3d  Jh  4c  5c",          # у одного AA, у другого KK
+                    "Kc As Kd Ad  2h  7s 8s 9c  3d  Jh  4c  5c"][seed % 2])
+        t = aof_table(2, stacks=[30_000, 30_000])
+        before = total_chips(t)
+        assert t.start_hand()
+        sb, bb = t.blind_players
+        o = t.options(sb)
+        assert o["all_in_to"] == 10_000 and o["call"] == 500
+        assert t.act(sb, "allin") is None and sb.all_in and sb.stack == 20_000 and sb.total == 10_000
+        assert t.options(bb)["call"] == 9_000
+        assert t.act(bb, "allin") is None and bb.all_in and bb.stack == 20_000
+        assert t.pot() == 20_000 and t.runout
+        finish_runout(t)
+        assert not t.running and total_chips(t) == before and books_balance(t)
+        win, lose = (sb, bb) if "As" in sb.cards else (bb, sb)
+        assert (win.stack, lose.stack) == (40_000, 20_000), (win.stack, lose.stack)
+    engine.new_deck = deck_was
+    # 3 игрока, все с запасом: банк 30 BB, у каждого не меньше стек − 10 BB
+    t = aof_table(3, stacks=[12_000, 45_000, 30_000])
+    before = total_chips(t)
+    assert t.start_hand()
+    while t.running and t.actor is not None:
+        assert t.act(t.seats[t.actor], "allin") is None
+    assert t.pot() == 30_000 and all(p.total == 10_000 for p in t.players())
+    finish_runout(t)
+    assert total_chips(t) == before and books_balance(t)
+    assert t.seats[0].stack >= 2_000 and t.seats[1].stack >= 35_000 and t.seats[2].stack >= 20_000
+    # короткие стеки (долив отключён — проверяем побочные банки движка): 3 000 / 6 000 / 30 000 / 30 000
+    t = aof_table(4, stacks=[3_000, 6_000, 30_000, 30_000])
+    t.topup_due = lambda p: False
+    before = total_chips(t)
+    assert t.start_hand()
+    while t.running and t.actor is not None:
+        assert t.act(t.seats[t.actor], "allin") is None
+    assert [p.total for p in t.seats[:4]] == [3_000, 6_000, 10_000, 10_000] and t.pot() == 29_000
+    finish_runout(t)
+    assert total_chips(t) == before and books_balance(t)
+    assert t.seats[2].stack >= 20_000 and t.seats[3].stack >= 20_000, "больше 10 BB никто не теряет"
+    assert t.seats[0].stack <= 12_000 and t.seats[1].stack <= 6_000 + 3_000 + 6_000 * 2, "короткий выигрывает не больше своего банка"
+    print("AoF «Max 10 BB each»: 30 BB против 30 BB — в банке 20 BB, проигравший с 20 BB; 3–4 игрока и побочные банки: OK")
+
+
 def fuzz_aof(hands=2000):
     """Случайная игра AoF: случайные Fold / All-in / Check / Call / запрещённые ходы, уходы и возвраты. Сумма
     «взяли (вход + доливы) − унесли» всегда равна фишкам за столом."""
@@ -1466,7 +1513,9 @@ def fuzz_aof(hands=2000):
     t = None
     while played < hands:
         if t is None or rnd.random() < 0.02:
-            t = aof_table(rnd.randint(2, 5))
+            n = rnd.randint(2, 5)                         # стеки и больше 10 BB (выигранное сверху)
+            t = aof_table(n, stacks=[rnd.choice([10_000, rnd.randint(1, 60_000)]) for _ in range(n)])
+        start = None
         if not t.running:
             for p in t.players():
                 if rnd.random() < 0.05:
@@ -1476,6 +1525,7 @@ def fuzz_aof(hands=2000):
                     p.away = False
                 continue
             played += 1
+            start = {id(p): p.stack + p.total for p in t.players() if p.in_hand}   # после долива
         steps = 0
         while t.running:
             steps += 1
@@ -1491,12 +1541,17 @@ def fuzz_aof(hands=2000):
             assert t.street == "preflop", "в AoF после префлопа ходов нет"
             p = t.seats[t.actor]
             o = t.options(p)
-            bad = rnd.choice([("raise", rnd.randint(1, 30_000)), ("bet", 5000), ("call", 0) if o["call"] < p.stack else ("dance", 0)])
+            bad = rnd.choice([("raise", rnd.randint(1, 30_000)), ("bet", 5000), ("call", 0) if o["call"] < t.avail(p) else ("dance", 0)])
             assert t.act(p, *bad) is not None
-            a = rnd.choice(["fold", "allin", "allin"] + (["check"] if o["check"] else []) + (["call"] if o["call"] >= p.stack else []))
+            a = rnd.choice(["fold", "allin", "allin"] + (["check"] if o["check"] else []) + (["call"] if o["call"] >= t.avail(p) else []))
             assert t.act(p, a) is None, (a, o)
             assert books_balance(t), "фишки появились или пропали"
+            assert all(q.total <= t.aof_stack for q in t.players()), "в банк больше 10 BB за раздачу"
         assert books_balance(t) and all(p.stack >= 0 for p in t.players())
+        if start:                                         # за раздачу никто не проиграл больше 10 BB (доливы — до раздачи)
+            for p in t.players():
+                if id(p) in start:
+                    assert start[id(p)] - p.stack <= t.aof_stack, (start[id(p)], p.stack)
         if rnd.random() < 0.03 and len(t.players()) > 2:
             t.leave(rnd.choice(t.players()))
             assert books_balance(t)
@@ -1674,6 +1729,7 @@ if __name__ == "__main__":
     check_aof_sb_shove_bb_covers()
     check_aof_bb_check_short_sb()
     check_aof_side_pots()
+    check_aof_cap()
     check_aof_topup()
     check_aof_bust_and_restart()
     check_aof_timeout()

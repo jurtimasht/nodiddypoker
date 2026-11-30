@@ -432,10 +432,19 @@ class Table:
             return f"{first} / {hand_name(self.strength(cards, self.board2))}"
         return first
 
+    def avail(self, p):
+        """Сколько игрок ещё может положить в банк в этой раздаче. Обычно — весь стек.
+        All-in or Fold (решение Саши «Max 10 BB each», 2026-11-30): за одну раздачу каждый кладёт в банк
+        не больше aof_stack (блайнды и анте входят). Стек может быть больше — выигранное остаётся в стеке,
+        но в раздаче не играет: проиграть за раздачу можно не больше aof_stack. Олл-ин с 30 BB = ставка 10 BB."""
+        if self.aof:
+            return max(0, min(p.stack, self.aof_stack - p.total))
+        return p.stack
+
     def max_raise_to(self, p):
         """До скольки игрок может повысить: в холдеме — всё, что есть; в пот-лимите — не больше банка.
-        Пот-рейз = уравнять + ещё столько, сколько будет в банке после колла."""
-        all_in_to = p.bet + p.stack
+        Пот-рейз = уравнять + ещё столько, сколько будет в банке после колла. AoF — не больше avail()."""
+        all_in_to = p.bet + self.avail(p)
         if not self.pot_limit:
             return all_in_to
         to_call = max(0, self.current_bet - p.bet)
@@ -484,23 +493,24 @@ class Table:
         return not p.acted or p.bet < self.current_bet
 
     def put(self, p, amount):
-        """Игрок кладёт фишки в банк (не больше, чем у него есть)."""
-        amount = max(0, min(amount, p.stack))
+        """Игрок кладёт фишки в банк (не больше, чем у него есть; в AoF — не больше потолка раздачи).
+        Олл-ин — больше класть нечего (в AoF стек может остаться: это выигранное сверх потолка)."""
+        amount = max(0, min(amount, self.avail(p)))
         p.stack -= amount
         p.bet += amount
         p.total += amount
-        if p.stack == 0:
+        if self.avail(p) == 0:
             p.all_in = True
         return amount
 
     def put_ante(self, p, amount):
         """Анте: фишки идут в банк (total), но не в ставку улицы (bet) — их не нужно «уравнивать»,
         и они никогда не возвращаются как неуравненная ставка. Короткий стек кладёт сколько есть."""
-        amount = max(0, min(amount, p.stack))
+        amount = max(0, min(amount, self.avail(p)))
         p.stack -= amount
         p.total += amount
         p.ante = amount
-        if p.stack == 0:
+        if self.avail(p) == 0:
             p.all_in = True
         return amount
 
@@ -1014,7 +1024,7 @@ class Table:
         top.bet -= extra
         top.total -= extra
         top.stack += extra
-        top.all_in = top.stack == 0
+        top.all_in = self.avail(top) == 0
         self.current_bet = top.bet
         self.refund_seq += 1
         self.refund = {"seat": top.seat, "amount": extra, "id": self.refund_seq}
@@ -1094,7 +1104,7 @@ class Table:
         для колла, и есть хоть один соперник, который может ответить (не все остальные в олл-ине)."""
         to_call = max(0, self.current_bet - p.bet)
         someone_can_answer = any(o is not p and not o.all_in for o in self.active())
-        return not p.acted and p.stack > to_call and someone_can_answer
+        return not p.acted and self.avail(p) > to_call and someone_can_answer
 
     def options(self, p):
         """Что может сделать игрок сейчас (для кнопок на экране)."""
@@ -1104,12 +1114,12 @@ class Table:
         max_to = self.max_raise_to(p)
         can_raise = self.can_raise(p)
         return {
-            "call": min(to_call, p.stack),
+            "call": min(to_call, self.avail(p)),
             "check": to_call == 0,
             "raise": can_raise,
             "min_to": min(self.current_bet + self.min_raise, max_to),
             "max_to": max_to,
-            "all_in_to": p.bet + p.stack,      # в пот-лимите max_to может быть меньше «всё, что есть»
+            "all_in_to": p.bet + self.avail(p),   # в пот-лимите max_to может быть меньше «всё, что есть»
             "pot_limit": self.pot_limit,
             "is_bet": self.current_bet == 0,
             "aof": self.aof,                   # All-in or Fold: кнопки только Fold и All-in (Check — если платить нечего)
@@ -1128,7 +1138,7 @@ class Table:
         if self.aof and not _inner:
             # All-in or Fold: сервер принимает только Fold, All-in и Check (когда платить нечего).
             # «Call» — только если колл и есть олл-ин (все фишки); любые суммы и повышения — нет.
-            if action == "call" and to_call >= p.stack:
+            if action == "call" and to_call >= self.avail(p):
                 action = "allin"
             if action not in ("fold", "allin", "check"):
                 return "All-in or Fold: only All-in or Fold."
@@ -1154,14 +1164,14 @@ class Table:
             if target <= self.current_bet:
                 if action != "allin":
                     return "A raise must be bigger than the current bet."
-                self.put(p, p.stack)        # олл-ин на меньшую сумму = колл всем, что есть
+                self.put(p, self.avail(p))  # олл-ин на меньшую сумму = колл всем, что есть
                 p.last = "All-in"
                 kind = "call"
             else:
                 if not self.can_raise(p):
                     return "You cannot raise now: only call or fold."
                 if target > max_to:
-                    if self.pot_limit and target <= p.bet + p.stack:
+                    if self.pot_limit and target <= p.bet + self.avail(p):
                         return f"Pot limit: maximum {max_to:,}."
                     return "You do not have that many chips."
                 min_to = self.current_bet + self.min_raise

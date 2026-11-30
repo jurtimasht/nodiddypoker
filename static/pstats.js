@@ -110,19 +110,45 @@
       sample.append(el("b", "", fmt(d.hands)), " hands");
       if (d.since) sample.append(el("span", "ps-since", ` · since ${since(d.since)}`));
     } else sample.append("No hands yet");
+    // период: кнопка «All time ▾» открывает маленькое меню со списком, выбор — из него (Саша 2026-11-30)
+    const wrap = el("div", "ps-perwrap");
     const per = el("button", "ps-period", (PERIODS.find(([k]) => k === period) || PERIODS[0])[1] + " ▾");
     per.type = "button";
     per.title = "Change the period";
-    per.onclick = () => {                            // по кругу: всё время → 30 дней → 7 дней → сегодня
-      const i = PERIODS.findIndex(([k]) => k === period);
-      period = PERIODS[(i + 1) % PERIODS.length][0];
-      try { localStorage.setItem("poker-stats-period", period); } catch (e) { /* ничего */ }
-      const keep = open;
-      api("GET", `api/player/${keep.pid}/stats?kind=${keep.kind}&period=${period}`)
-        .then((nd) => { if (open === keep) draw(nd); })
-        .catch((e) => toast(e.message));
+    per.setAttribute("aria-haspopup", "menu");
+    per.setAttribute("aria-expanded", "false");
+    const menu = el("div", "ps-menu");
+    menu.setAttribute("role", "menu");
+    menu.hidden = true;
+    const shut = () => { menu.hidden = true; per.setAttribute("aria-expanded", "false"); };
+    for (const [k, label] of PERIODS) {
+      const it = el("button", "ps-mi" + (k === period ? " on" : ""), (k === period ? "✓ " : "") + label);
+      it.type = "button";
+      it.setAttribute("role", "menuitemradio");
+      it.setAttribute("aria-checked", String(k === period));
+      it.onclick = (e) => {
+        e.stopPropagation();
+        shut();
+        if (k === period) return;
+        period = k;
+        try { localStorage.setItem("poker-stats-period", period); } catch (err) { /* ничего */ }
+        const keep = open;
+        api("GET", `api/player/${keep.pid}/stats?kind=${keep.kind}&period=${period}`)
+          .then((nd) => { if (open === keep) draw(nd); })
+          .catch((err) => toast(err.message));
+      };
+      menu.append(it);
+    }
+    per.onclick = (e) => {
+      e.stopPropagation();
+      menu.hidden = !menu.hidden;
+      per.setAttribute("aria-expanded", String(!menu.hidden));
+      if (!menu.hidden) menu.querySelector(".on").focus();
     };
-    row.append(sample, per);
+    menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); shut(); per.focus(); } });
+    document.addEventListener("pointerdown", (e) => { if (!wrap.contains(e.target)) shut(); });
+    wrap.append(per, menu);
+    row.append(sample, wrap);
     body.append(row);
     const few = d.hands < FEW;
     if (few && d.hands) body.append(el("div", "ps-warn", `⚠ Only ${d.hands} hands — numbers are rough until ~100.`));
