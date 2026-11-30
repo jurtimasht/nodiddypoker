@@ -71,9 +71,9 @@ async function refresh() {
 // ---------- что за стол ----------
 // Вид игры: hold'em / omaha / bomb pot (кнопки на вкладке Cash game)
 const KINDS = [
-  { id: "holdem", title: "Hold'em", desc: "No-limit, 2 cards. The classic." },
-  { id: "omaha", title: "Omaha", desc: "Pot-limit, 4 cards, use exactly 2." },
-  { id: "bomb", title: "Bomb Pot", desc: "Everyone puts 5 BB, straight to the flop, two boards." },
+  { id: "holdem", title: "Hold'em" },
+  { id: "omaha", title: "Omaha" },
+  { id: "bomb", title: "Bomb Pot" },
 ];
 function kindOf(t) { return t.bomb ? "bomb" : (t.game === "plo4" || t.game === "plo5") ? "omaha" : "holdem"; }
 const isHU = (t) => t.seats === 2;
@@ -84,10 +84,10 @@ const aofTables = () => data.tables.filter((t) => t.aof)
 // Cash — 4 страницы (решение Саши 2026-11-29): Hold'em, Omaha, Bomb Pot (heads-up — на странице своей игры) и VIP
 // (VIP Hold'em и Omaha — только там). Адрес #cash/<id>; пункт Cash ведёт на последнюю открытую страницу.
 const CPAGES = [
-  { id: "holdem", icon: "nlh", title: "Hold'em", desc: "No-limit, 2 cards. The classic." },
-  { id: "omaha", icon: "omaha", title: "Omaha", desc: "Pot-limit, 4 cards, use exactly 2." },
-  { id: "bomb", icon: "bomb", title: "Bomb Pot", desc: "Everyone puts 5 BB, straight to the flop, two boards." },
-  { id: "vip", icon: "vip", title: "VIP", desc: "High stakes: Hold'em and Omaha." },
+  { id: "holdem", icon: "nlh", title: "Hold'em" },
+  { id: "omaha", icon: "omaha", title: "Omaha" },
+  { id: "bomb", icon: "bomb", title: "Bomb Pot" },
+  { id: "vip", icon: "vip", title: "VIP" },
 ];
 const freeSeats = (t) => t.seats - t.seated.length;
 const pageOf = (t) => (t.vip ? "vip" : kindOf(t));
@@ -548,7 +548,6 @@ function renderCashTable() {
   const page = currentCashPage();
   const info = CPAGES.find((p) => p.id === page);
   const list = pageTables(page);
-  const players = list.reduce((n, t) => n + t.seated.length, 0);
   const box = $("rd-cash");
   box.classList.toggle("is-vip", page === "vip");
   const head = el("div", "rd-chead");
@@ -556,20 +555,12 @@ function renderCashTable() {
   h.append(pageIcon(info, 30), info.title);
   const quick = el("a", "go quickseat", "Quick seat");
   quick.href = "#";
-  head.append(h, el("span", "muted small", `${info.desc} · ${list.length} ${list.length === 1 ? "table" : "tables"} · ${players} playing`), quick);
-  box.replaceChildren(head, gtHead(), gtList(list),
-    el("p", "rules", "Buy-in — when you press Sit. Up to 4 tables at once (cash, AoF and tournament together)."));
+  head.append(h, quick);                     // без описания игры и счётчиков (решение Саши 2026-11-30)
+  box.replaceChildren(head, gtHead(), gtList(list));
 }
 
 // ---------- All-in or Fold: своя страница ----------
 // AoF — те же ставки, что в кэше; у всех столов стек 10 BB (на 50/100 это 1,000, на 1,000/2,000 — 20,000)
-const AOF_RULES = [
-  (t) => `Everyone sits with ${t.min_buyin / t.bb} BB: ${fmt(t.min_buyin)} at ${fmt(t.sb)}/${fmt(t.bb)}.`,
-  () => "Only two moves: All-in or Fold. 10 seconds each.",
-  (t) => wal ? `Below ${t.min_buyin / t.bb} BB before a hand — topped back up from your balance. Win more — you keep it.`
-    : `Below ${t.min_buyin / t.bb} BB before a hand — topped back up. Win more — you keep it.`,
-  () => "Diddy points count here too.",
-];
 function renderAof() {
   const list = aofTables();
   const t0 = [...list].sort((a, b) => a.bb - b.bb)[0];     // пример в правилах — с самой маленькой ставки
@@ -586,7 +577,6 @@ function renderAof() {
   $("aofsubp").textContent = t0 ? `5 max · everyone ${t0.min_buyin / t0.bb} BB · All-in or Fold only · auto rebuy` : "";
   $("aoftables").replaceChildren(gtList(list));
   $("aofphead").replaceChildren(gameIcon("aof", 26), "All-in or Fold");
-  $("aofrules").replaceChildren(...(t0 ? AOF_RULES.map((f) => el("li", "", f(t0))) : []));
   renderQuick();
 }
 
@@ -606,7 +596,6 @@ function renderCash() {
     a.append(nm, el("span", "kcount" + (n ? " live" : ""), n ? `${n} playing` : "nobody"));
     return a;
   }));
-  $("kindsub").textContent = info.desc;
   $("listtitle").textContent = `${info.title} tables`;
   document.querySelector("#view-cash .a-list").classList.toggle("is-vip", page === "vip");
   $("tables").replaceChildren(gtList(pageTables(page)));

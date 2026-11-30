@@ -156,9 +156,6 @@
     "Nobody is online right now.": "Сейчас никого нет на сайте.",
     "Join": "Сесть", "Back": "Вернуться", "Full": "Мест нет", "Sit first": "Сесть",
     // Cash
-    "No-limit, 2 cards. The classic.": "Без лимита, 2 карты. Классика.",
-    "Pot-limit, 4 cards, use exactly 2.": "Пот-лимит, 4 карты, в комбинации ровно 2 свои.",
-    "Everyone puts 5 BB, straight to the flop, two boards.": "Все ставят по 5 BB, сразу флоп, две доски.",
     "Game": "Игра", "nobody yet": "пока никого", "you pick the buy-in when you sit": "бай-ин выбираешь, когда садишься",
     "Tables": "Столы", "One table at a time.": "Только за одним столом.",
     "Tables with players are always on top.": "Столы с игроками всегда сверху.", "Up to 4 tables at once": "До 4 столов сразу",
@@ -240,8 +237,6 @@
     // лобби: страница AoF, ставки и VIP в Cash
     "All stakes": "Все ставки", "Regular": "Обычные", "Stack": "Стек", "How it works": "Как играть", "auto rebuy": "автодокупка",
     "NL Hold'em · 5 max · 10 s per move": "NL Hold'em · 5 мест · 10 с на ход",
-    "Only two moves: All-in or Fold. 10 seconds each.": "Ходов два: All-in или Fold. 10 секунд на ход.",
-    "Diddy points count here too.": "Очки Diddy здесь тоже считаются.",
     "Up to 4 tables at once (cash, AoF and tournament together).": "До 4 столов сразу (кэш, AoF и турнир вместе).",
     "No tables here — pick another game or stake.": "Здесь столов нет — выбери другую игру или ставку.",
     "No tables here at this stake — pick another.": "На этой ставке столов нет — выбери другую.",
@@ -433,12 +428,8 @@
       "До 4 столов сразу (кэш, AoF и турнир вместе). Турниры — не с баланса.",
     "· buy-in": "· бай-ин",
     // лобби 2026-11-29: меню профиля, страницы Cash, строка стола, окно «Take a seat» в лобби
-    "Edit profile →": "Профиль →", "High stakes: Hold'em and Omaha.": "Крупные ставки: Hold'em и Omaha.", "Elsewhere": "В других местах",
+    "Edit profile →": "Профиль →", "Elsewhere": "В других местах",
     "nobody": "никого", "Game": "Игра", "Sit": "Сесть", "No tables here yet.": "Здесь пока нет столов.",
-    "Buy-in — when you press Sit. Up to 4 tables at once (cash, AoF and tournament together).":
-      "Бай-ин выбираешь, когда жмёшь «Сесть». До 4 столов сразу (кэш, AoF и турнир вместе).",
-    "buy-in — when you press Sit": "бай-ин — когда жмёшь «Сесть»",
-    "(cash, AoF and tournament together). Tables with players are on top.": "(кэш, AoF и турнир вместе). Столы с игроками — сверху.",
     "Everyone sits with": "У всех одинаково", "Don't ask again for AoF": "Больше не спрашивать для AoF",
     "👁 Just watch the table": "👁 Просто посмотреть стол", "Pick a smaller table →": "Выбрать стол поменьше →",
     "No connection to the server. Try again in a moment.": "Нет связи с сервером. Попробуй через секунду.",
@@ -490,13 +481,9 @@
     // лобби 2026-11-29
     [/^(#\d+|—) leaderboard$/, (m) => `${m[1]} в рейтинге`],
     [/^([\d,]+) hands$/, (m) => ruN(m[1], "раздача", "раздачи", "раздач")],
-    [/^(.+) · (\d+) tables? · (\d+) playing$/, (m) => `${T(m[1])} · ${ruN(m[2], "стол", "стола", "столов")} · играют ${m[3]}`],
     [/^(.+) tables$/, (m) => (/^(Hold'em|Omaha|Bomb Pot|VIP)$/.test(m[1]) ? `Столы ${m[1]}` : null)],
     [/^At (.+) tables$/, (m) => `За столами ${m[1]}`],
     [/^empty · (\d+) seats$/, (m) => `пусто · мест ${m[1]}`],
-    [/^Everyone sits with (\d+) BB: ([\d,]+) at ([\d,]+\/[\d,]+)\.$/, (m) => `Все садятся с ${m[1]} BB: ${m[2]} при ${m[3]}.`],
-    [/^Below (\d+) BB before a hand — topped back up from your balance\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} BB перед раздачей — доливаем с баланса. Выиграл больше — твоё.`],
-    [/^Below (\d+) BB before a hand — topped back up\. Win more — you keep it\.$/, (m) => `Меньше ${m[1]} BB перед раздачей — стек снова ${m[1]} BB. Выиграл больше — твоё.`],
     [/^5 max · everyone (\S+) BB · All-in or Fold only · auto rebuy$/, (m) => `5 мест · у всех ${m[1]} BB · только All-in или Fold · автодокупка`],
     [/^(\S+) BB · auto rebuy$/, (m) => `${m[1]} BB · автодокупка`],
     [/^Players (\d+)$/, (m) => `Игроки ${m[1]}`],
