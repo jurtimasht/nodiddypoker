@@ -1415,7 +1415,7 @@ function renderMtt() {
     items.push(el("div", "rd-msec", live ? "Now" : "Coming up"),
                item(a.id, live ? a.status : "coming", live ? (a.status === "paused" ? "Paused" : "Live") : "Soon", a.name,
                     live ? `level ${a.level} · ${nfmt(a.sb)}/${nfmt(a.bb)} · ${a.left} of ${a.entrants} left` : `${startsText(a)} · ${a.entrants} registered`,
-                    a.buy_in ? usd(a.prize_pool) : "Free"));
+                    a.buy_in ? usd(a.prize_pool + (a.pko ? a.bounty_pool || 0 : 0)) : "Free"));   // PKO: весь фонд вместе с баунти
   } else items.push(el("p", "muted small rd-mnone", "No tournaments planned. Ask Sanya to set one up!"));
   const res = mttResults();
   if (res.length) {

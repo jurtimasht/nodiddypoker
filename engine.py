@@ -1221,7 +1221,8 @@ class Table:
         winner.stack += amount
         self.say(f"{winner.name} takes the pot {chips(amount)}.")
         self.result = {"text": [f"{winner.name} takes the pot {chips(amount)}"], "show": {}, "hands": {}, "winners": [winner.seat],
-                       "won": {winner.seat: amount}}
+                       "won": {winner.seat: amount},
+                       "pots": [{"players": [winner.seat], "won": {winner.seat: amount}}]}
         self.finish_hand()
 
     def pots_on_table(self):
@@ -1262,11 +1263,14 @@ class Table:
         texts, winners = [], set()
         contested = set()           # кто выиграл хоть часть банка, за который боролись двое и больше (для W$SD)
         won_by = {}                 # кто сколько забрал из банков (свой неоспоренный остаток — не выигрыш)
+        pots_won = []               # по каждому банку: кто за него боролся и кто сколько забрал (баунти в PKO-турнире)
         if self.hist:
             self.hist["pot"] = self.pot()
         pots = self.build_pots()
         for i, pot in enumerate(pots):
             label = "Pot" if len(pots) == 1 else ("Main pot" if i == 0 else f"Side pot {i}")
+            pot_won = {}
+            pots_won.append({"players": sorted(p.seat for p in pot["players"]), "won": pot_won})
             if len(pot["players"]) == 1:            # за этот банк больше никто не боролся — забирает его
                 p = pot["players"][0]
                 p.stack += pot["amount"]
@@ -1274,6 +1278,7 @@ class Table:
                 # Всё забранное — в won (иначе итог раздачи net = won − вложил врёт: «−» вместо «+»). Свои фишки —
                 # «gets back»; если в банке есть фишки сбросивших — это выигрыш без борьбы.
                 won_by[p.seat] = won_by.get(p.seat, 0) + pot["amount"]
+                pot_won[p.seat] = pot["amount"]
                 own = pot["put"].get(p, 0)
                 if own >= pot["amount"]:
                     texts.append(f"{p.name} gets back {chips(pot['amount'])}")
@@ -1296,6 +1301,7 @@ class Table:
                     winners.add(p.seat)
                     contested.add(p.seat)
                     won_by[p.seat] = won_by.get(p.seat, 0) + gain
+                    pot_won[p.seat] = pot_won.get(p.seat, 0) + gain
                 names = " and ".join(p.name for p in won)
                 verb = "wins" if len(won) == 1 else "split"
                 where = f"{board_label} · " if board_label else ""
@@ -1310,6 +1316,7 @@ class Table:
             "winners": sorted(winners),
             "contested": sorted(contested),
             "won": won_by,
+            "pots": pots_won,
         }
         self.finish_hand()
 

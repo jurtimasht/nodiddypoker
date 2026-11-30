@@ -616,6 +616,106 @@ def check_bot_raises():
     print("боты: повышение в 2.5–3 раза, не больше 2 за улицу, раздача не дольше", worst, "ходов")
 
 
+def bounty_money(d):
+    """PKO: все деньги баунти — на головах, выплачены или ушли в фонд (убранные из пульта)."""
+    return sum(e.bounty + e.bounty_won for e in d.entries) + d.removed_bounty
+
+
+def check_pko():
+    """PKO: баунти = половина бай-ина; выбил — половина баунти деньгами, половина к своему баунти.
+    Деньги не появляются и не пропадают: ни центы баунти, ни призовой фонд."""
+    import json
+    from tournament import validate_config, card_view, past_card
+    cfg, err = validate_config({"pko": True, "buy_in": 0})
+    assert cfg is None and err, "PKO без бай-ина нельзя"
+    cfg, err = validate_config({"pko": True, "buy_in": 2500})
+    assert err is None and cfg["pko"] is True
+
+    # одна раздача руками: a вылетел, банк забрал w
+    d = Director(21, "KO", default_config(stack=1000, seats=7, test=True, buy_in=2500, pko=True),
+                 rnd=random.Random(21), bot_delay=(0, 0))
+    d.add_bots(4)
+    d.start(0.0)
+    assert all(e.bounty == 1250 for e in d.entries) and d.prize_pool() == 4 * 1250 and d.bounty_pool() == 4 * 1250
+    t = next(iter(d.tables.values()))
+    ea, eb, ec, ew = d.entries
+    a, b, c, w = ea.player, eb.player, ec.player, ew.player
+    t.history.append({"players": [{"seat": p.seat, "stack": p.stack} for p in (a, b, c, w)]})
+    # a (короткий) — только в основном банке, его выиграл w; побочный банк (без a) забрал b
+    t.result = {"pots": [{"players": sorted([a.seat, b.seat, w.seat]), "won": {w.seat: 3000}},
+                         {"players": sorted([b.seat, w.seat]), "won": {b.seat: 1000}}]}
+    w.stack += a.stack
+    a.stack = 0
+    d.tick(1.0)
+    assert ea.status == "out" and ea.bounty == 0
+    assert ew.bounty_won == 625 and ew.bounty == 1250 + 625 and ew.knockouts == 1, (ew.bounty_won, ew.bounty)
+    assert eb.bounty_won == 0 and eb.bounty == 1250
+    # делёжка: b вылетел, банк поровну у c и w → каждому половина баунти (по 625: 312 деньгами + 313 на голову)
+    t.history.append({"players": [{"seat": p.seat, "stack": p.stack} for p in (b, c, w)]})
+    t.result = {"pots": [{"players": sorted([b.seat, c.seat, w.seat]), "won": {c.seat: 500, w.seat: 500}}]}
+    c.stack += b.stack // 2
+    w.stack += b.stack - b.stack // 2
+    b.stack = 0
+    d.tick(2.0)
+    assert ec.bounty_won == 312 and ec.bounty == 1250 + 313
+    assert ew.bounty_won == 625 + 312 and ew.bounty == 1875 + 313
+    assert bounty_money(d) == 4 * 1250
+    # конец: победитель забирает и своё баунти
+    t.history.append({"players": [{"seat": p.seat, "stack": p.stack} for p in (c, w)]})
+    t.result = {"pots": [{"players": sorted([c.seat, w.seat]), "won": {w.seat: 2000}}]}
+    w.stack += c.stack
+    c.stack = 0
+    d.tick(3.0)
+    assert d.status == "finished"
+    res = {r["name"]: r for r in d.results()}
+    assert res[ew.name]["bounty"] == 625 + 312 + (1563 // 2) + (2188 + 1563 - 1563 // 2), res[ew.name]
+    assert sum(r["prize"] for r in res.values()) == 4 * 2500, "все деньги розданы: места + баунти"
+    assert sum(r["bounty"] for r in res.values()) == 4 * 1250
+    v = card_view(d, 4.0)
+    assert sum(r["prize"] for r in v["players"]) == 4 * 2500 and v["pko"] and v["bounty_start"] == 1250
+    assert all(r["net"] == r["prize"] - 2500 for r in v["players"])
+    p = past_card({"id": 21, "name": "KO", "config": d.cfg, "state": d.snapshot(4.0)},
+                  [{"pid": None, "name": r["name"], "place": r["place"], "prize": r["prize"], "paid": r["paid"],
+                    "rebuys": r["rebuys"], "bounty": r["bounty"]} for r in res.values()])
+    assert p["prize_pool"] == v["prize_pool"] and p["prizes"] == v["prizes"] and p["bounty_pool"] == 4 * 1250
+
+    # без PKO баунти нет
+    d = Director(22, "Plain", default_config(stack=1000, seats=7, test=True, buy_in=2500), rnd=random.Random(22), bot_delay=(0, 0))
+    d.add_bots(3)
+    d.start(0.0)
+    assert all(e.bounty == 0 for e in d.entries) and d.prize_pool() == 3 * 2500
+
+    # турниры ботов с ребаями, «убранными» и нечётным бай-ином: центы сходятся на каждом такте
+    for seed in range(6):
+        rnd = random.Random(700 + seed)
+        cfg = default_config(stack=1000, seats=rnd.choice([3, 5, 7]), level_seconds=40, test=True, buy_in=2501,
+                             pko=True, rebuy_level=3)
+        d = Director(700 + seed, "PKO", cfg, rnd=rnd, bot_delay=(0, 0))
+        d.add_bots(rnd.randint(4, 15))
+        d.start(0.0)
+        kicked = []
+        def poke(dd, now):
+            assert bounty_money(dd) == dd.bounty_start() * dd.entries_count(), "баунти: центы не сходятся"
+            for e in dd.entries:
+                if e.status == "out" and not e.kicked and rnd.random() < 0.3:
+                    dd.rebuy(name=e.name)
+            if not kicked and now > 30 and len(dd.alive()) > 2:
+                kicked.append(rnd.choice(dd.alive()).name)
+                dd.kick(name=kicked[0])
+        run(d, rnd, on_tick=poke)
+        assert d.status == "finished"
+        res = d.results()
+        n = d.entries_count()
+        assert sum(r["prize"] for r in res) == n * 2501, (sum(r["prize"] for r in res), n * 2501)
+        assert sum(r["bounty"] for r in res) + d.removed_bounty == n * 1250
+        assert sum(r["knockouts"] for r in res) >= n - 1 - len(kicked)
+        # перезапуск: баунти те же
+        r2 = Director.restore(json.loads(json.dumps(d.snapshot(1.0))), 2.0)
+        assert [(e.bounty, e.bounty_won, e.knockouts) for e in r2.entries] == \
+               [(e.bounty, e.bounty_won, e.knockouts) for e in d.entries] and r2.removed_bounty == d.removed_bounty
+    print("PKO: баунти половина бай-ина, выбил — половина деньгами, половина на голову; центы сходятся")
+
+
 def main():
     old, old_deck = engine.STREET_PAUSE, engine.new_deck
     engine.STREET_PAUSE = 0
@@ -638,6 +738,7 @@ def main():
         check_card()
         check_banner()
         check_bot_raises()
+        check_pko()
     finally:
         engine.STREET_PAUSE, engine.new_deck = old, old_deck
     print("турниры ok")

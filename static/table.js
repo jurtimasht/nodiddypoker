@@ -637,6 +637,12 @@ function render() {
     }
     if (anims.has(`stackup:${i}:${p.stack}:delay`)) play(stack, `stackup:${i}:${p.stack}`, "bump", 420, anims.get(`stackup:${i}:${p.stack}:delay`));
     plate.append(el("div", "name" + (p.name.length > 12 ? " long" : ""), p.name), stack);   // ник 13–16 букв — мельче, а не «Konstantino…»
+    const bounty = s.mtt && s.mtt.pko && s.mtt.bounties ? s.mtt.bounties[i] : null;
+    if (bounty) {                                        // PKO: баунти на голове игрока — строкой под стеком
+      const bt = el("span", "bounty", `🎯 ${usd(bounty)}`);
+      bt.title = `Bounty: knock ${p.name} out to win half of it, the other half is added to your own bounty`;
+      plate.append(bt);
+    }
     if (p.offload) {                                     // Auto offload: золотой значок у плашки — видят все
       const mark = el("span", "off-mark");
       mark.innerHTML = OFF_SVG;
@@ -1674,6 +1680,13 @@ function renderMttMore() {
     pos.append(el("span", "", "Your position by chips"), " ", el("b", "", `${m.my_rank} of ${m.left}`));
     people.append(pos);
   }
+  // PKO: моё баунти на голове и сколько уже выиграл за выбитых
+  if (m.pko && m.my_bounty != null) {
+    const b = el("div", "mp-line");
+    b.append(el("span", "", "Your bounty"), " ", el("b", "gold", usd(m.my_bounty)));
+    if (m.my_bounty_won) b.append(" · ", el("span", "", "won"), " ", el("b", "gold", usd(m.my_bounty_won)));
+    people.append(b);
+  }
   // поздняя регистрация — если открыта (нет — секции «Open now» нет совсем)
   const open = [];
   if (m.late_reg_left != null) {
@@ -1695,6 +1708,7 @@ function renderMttMore() {
       ol.append(li);
     });
     prizes.append(ph, ol);
+    if (m.pko) prizes.append(el("div", "mp-line", `PKO: + ${usd(m.bounty_pool)} in bounties, paid for knockouts`));
   } else prizes.append(el("div", "mp-h", "No buy-in: play for the 🏆"));
   box.replaceChildren(head, levels, people, ...(open.length ? [sec("Open now", ...open)] : []), prizes);
   box.scrollTop = scroll[0];

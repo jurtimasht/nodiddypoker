@@ -95,8 +95,9 @@ CREATE TABLE IF NOT EXISTS mtt_results (
     trophy   INTEGER NOT NULL DEFAULT 0,
     rebuys   INTEGER NOT NULL DEFAULT 0,
     test     INTEGER NOT NULL DEFAULT 0,
-    prize    INTEGER NOT NULL DEFAULT 0, -- выигрыш в центах
-    paid     INTEGER NOT NULL DEFAULT 0  -- заплатил за вход и ребаи, в центах
+    prize    INTEGER NOT NULL DEFAULT 0, -- выигрыш в центах (за место + баунти в PKO)
+    paid     INTEGER NOT NULL DEFAULT 0, -- заплатил за вход и ребаи, в центах
+    bounty   INTEGER NOT NULL DEFAULT 0  -- PKO: из выигрыша — баунти за выбитых, в центах
 );
 CREATE TABLE IF NOT EXISTS lobby_chat (
     id       INTEGER PRIMARY KEY,
@@ -181,7 +182,7 @@ def open_db():
     con.executescript(SCHEMA)
     # База прошлой версии: в итогах турниров ещё нет денег — добавляем столбцы (старые строки — с нулями)
     cols = [r[1] for r in con.execute("PRAGMA table_info(mtt_results)")]
-    for col in ("prize", "paid"):
+    for col in ("prize", "paid", "bounty"):
         if col not in cols:
             con.execute(f"ALTER TABLE mtt_results ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
     # Auto offload: настройка игрока (держать стек на уровне бай-ина, лишнее — на баланс), по умолчанию выключено
@@ -911,10 +912,10 @@ def mtt_record_results(tid, results, test=False):
     for r in results:
         if r["place"] is None:
             continue
-        db.execute("""INSERT INTO mtt_results (tid, pid, name, place, points, trophy, rebuys, test, prize, paid)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        db.execute("""INSERT INTO mtt_results (tid, pid, name, place, points, trophy, rebuys, test, prize, paid, bounty)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                    (tid, r["pid"], r["name"], r["place"], r["points"], r["trophy"], r["rebuys"], int(bool(test)),
-                    r.get("prize", 0), r.get("paid", 0)))
+                    r.get("prize", 0), r.get("paid", 0), r.get("bounty", 0)))
     db.commit()
 
 
