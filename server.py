@@ -555,13 +555,6 @@ async def broadcast(table=None):
         await push_my_tables(pids)
 
 
-def mtt_rank(d, pid):
-    """Моё место по фишкам среди оставшихся в турнире d: {"rank": 5, "of": 9} (rank None — я не играю)."""
-    alive = sorted(d.alive(), key=lambda e: -(e.player.stack + e.player.total))
-    rank = next((i + 1 for i, e in enumerate(alive) if e.pid == pid), None)
-    return {"rank": rank, "of": len(alive)}
-
-
 def my_tables(pid):
     """Мои места сейчас: стол, мой ли ход (и до какого времени), стек, sit out. Плюс запись в турнир, пока он не начался.
     Это для «My tables» в лобби и полосы «твой ход на столе X» на других столах."""
@@ -573,21 +566,17 @@ def my_tables(pid):
             turn = bool(t.running and t.actor == p.seat and not t.runout and t.deadline)
             # открыто ли у игрока окно (вкладка) этого стола — лобби гасит плашку «стол готов — Open»
             window = any(not c.lobby and c.table is t and c.profile and c.profile["id"] == pid for c in connections)
-            row = {"code": t.code, "name": t.name, "mtt": t.mtt, "tid": getattr(t, "tid", None) if t.mtt else None,
-                   "aof": t.aof, "game": t.game, "sb": t.sb, "bb": t.bb,
-                   "my_turn": turn, "deadline": round(t.deadline, 1) if turn else None,
-                   "stack": p.stack, "away": p.away, "window": window}
-            d = director_of(t)
-            if d is not None:                     # турнир: уровень и моё место (вторая строка My tables)
-                row.update(mtt_rank(d, pid), level=d.level + 1, paused=d.status == "paused")
-            out.append(row)
+            out.append({"code": t.code, "name": t.name, "mtt": t.mtt, "tid": getattr(t, "tid", None) if t.mtt else None,
+                        "aof": t.aof, "game": t.game, "sb": t.sb, "bb": t.bb,
+                        "my_turn": turn, "deadline": round(t.deadline, 1) if turn else None,
+                        "stack": p.stack, "away": p.away, "window": window})
     for d in open_directors():
         if d.status != "registration":
             continue
         e = d.find(pid=pid)
         if e is not None:
-            out.append({"code": None, "name": d.name, "mtt": True, "tid": d.tid, "registered": True, "starts_at": d.starts_at,
-                        "my_turn": False, "deadline": None, "stack": d.cfg["stack"], "away": False, "window": False})
+            out.append({"code": None, "name": d.name, "mtt": True, "tid": d.tid, "registered": True, "my_turn": False,
+                        "deadline": None, "stack": d.cfg["stack"], "away": False, "window": False})
     return out
 
 
@@ -1630,8 +1619,7 @@ async def api_mtt_admin_get(request):
         r.pop("state", None)                          # снимок большой и пульту не нужен
         if r["status"] == "finished":
             r["results"] = profiles.mtt_results(r["id"])
-    return web.json_response({"live": mtt_live_views(request, admin=True), "active": mtt_view(request, admin=True),
-                              "max_live": MAX_LIVE_MTT, "list": rows,
+    return web.json_response({"live": mtt_live_views(request, admin=True), "active": mtt_view(request, admin=True), "list": rows,
                               "defaults": tournament.default_config(), "templates": tournament.TEMPLATES},
                              headers={"Cache-Control": "private, no-store"})
 

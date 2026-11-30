@@ -1,6 +1,6 @@
 // NoDiddyPoker (adminmtt.js) — Admin › Tournaments: список, создание (шаблоны, таблица блайндов, длительность) и пульт турнира.
 // Пользуется помощниками из admin.js ($, el, api, toast, fmt, avatar, data, refresh).
-// Адреса внутри раздела: #tournaments (список), #new, #edit-<id>, #copy-<id>, #console/<id> (#console — первый открытый).
+// Адреса внутри раздела: #tournaments (список), #new, #edit-<id>, #copy-<id>, #console.
 
 // ---------- шаблоны ----------
 // Шаблоны (Turbo / Regular / Deep) приходят с сервера (tournament.TEMPLATES): анте — с первого уровня.
@@ -44,14 +44,13 @@ const mttui = { form: null, template: "regular", changed: 0, editId: null, resul
 function mttView() {
   const h = location.hash.replace("#", "");
   if (h === "new" || h.startsWith("edit-") || h.startsWith("copy-")) return "form";
-  if (h === "console" || /^console\/\d+$/.test(h)) return "console";
+  if (h === "console") return "console";
   return "list";
 }
 function mttAdmin(body) {
   return api("POST", "api/mtt/admin", body).then((res) => {
     if (res.list) data.mtt.list = res.list;
     if (res.active !== undefined) data.mtt.active = res.active;
-    if (res.live) data.mtt.live = res.live;
     renderTournaments();
     return res;
   });
@@ -59,22 +58,6 @@ function mttAdmin(body) {
 function act(body, okText) {
   return mttAdmin(body).then((res) => { if (okText) toast(okText); return res; }).catch((e) => { toast(e.message); throw e; });
 }
-
-// ---------- несколько открытых турниров ----------
-// live — все турниры в памяти сервера; старый ответ без live — один active
-const mttLiveList = () => data.mtt.live || (data.mtt.active ? [data.mtt.active] : []);
-const OPEN_ST = ["registration", "running", "paused"];
-const mttOpenList = () => mttLiveList().filter((a) => OPEN_ST.includes(a.status));
-const maxLive = () => data.mtt.max_live || 1;
-const liveOf = (id) => mttLiveList().find((a) => a.id === id) || null;
-// Турнир консоли: из адреса #console/<id>, иначе первый открытый (иначе тот, что сервер прислал в active)
-function consoleTour() {
-  const m = /^#console\/(\d+)$/.exec(location.hash);
-  if (m) return liveOf(Number(m[1]));
-  return mttOpenList()[0] || data.mtt.active || null;
-}
-// Переключатель над консолью нужен, когда турниров может быть больше одного
-const multiMtt = () => maxLive() > 1 || mttOpenList().length > 1;
 
 // ---------- главный вход: что показать в разделе Tournaments ----------
 function renderTournaments() {
@@ -121,12 +104,11 @@ function link(text, cls, href) {
 }
 function renderList() {
   const list = data.mtt.list;
-  const open = mttOpenList(), full = open.length >= maxLive();
+  const active = data.mtt.active;
   const groups = [["Now", ["running", "paused"]], ["Coming up", ["registration"]], ["Drafts", ["draft"]], ["Finished", ["finished", "cancelled"]]];
   const out = [];
   const head = el("div", "listhead");
   head.append(link("＋ New tournament", "go newt", "#new"));
-  if (maxLive() > 1) head.prepend(el("span", "opencnt" + (full ? " full" : ""), `Open: ${open.length} of ${maxLive()}`));
   out.push(head);
   for (const [title, statuses] of groups) {
     const rows = list.filter((t) => statuses.includes(t.status));
@@ -135,7 +117,7 @@ function renderList() {
     if (title === "Drafts") h.append(el("span", "muted small sub", " players don't see these"));
     out.push(h);
     for (const t of rows) {
-      const active = liveOf(t.id), isActive = Boolean(active);
+      const isActive = active && active.id === t.id;
       const row = el("div", "trow mrow st-" + t.status);
       const info = el("div", "tinfo");
       const name = el("div", "tname");
@@ -154,17 +136,9 @@ function renderList() {
       }
       if (isActive && t.status === "registration") whenBox.append(el("span", "muted small", `${active.entrants} registered`));
       const acts = el("div", "macts");
-      if (["running", "paused", "registration"].includes(t.status) && isActive) acts.append(link("Open console", "go small", `#console/${t.id}`));
+      if (["running", "paused", "registration"].includes(t.status) && isActive) acts.append(link("Open console", "go small", "#console"));
       if (t.status === "draft") {
-        const pub = btn("Publish", "gold", () => publish(t.id));
-        acts.append(pub);
-        if (full) {                                  // открыто сколько можно: Publish серый, рядом — почему
-          pub.disabled = true;
-          pub.title = maxLive() > 1 ? `${maxLive()} tournaments are already open — finish or cancel one first.`
-                                    : "Another tournament is already open — finish or cancel it first.";
-          if (maxLive() > 1) acts.append(el("span", "pubwhy", `${maxLive()} of ${maxLive()} open`));
-        }
-        acts.append(link("Edit", "mini", `#edit-${t.id}`));
+        acts.append(btn("Publish", "gold", () => publish(t.id)), link("Edit", "mini", `#edit-${t.id}`));
       }
       if (t.status === "finished") acts.append(btn(mttui.results.has(t.id) ? "Hide results" : "Results", "", () => {
         mttui.results.has(t.id) ? mttui.results.delete(t.id) : mttui.results.add(t.id);
@@ -202,13 +176,13 @@ function resultsTable(rows, cur) {
   return box;
 }
 async function publish(id) {
-  if (mttOpenList().length >= maxLive()) {
+  if (data.mtt.active && ["registration", "running", "paused"].includes(data.mtt.active.status)) {
     toast("Another tournament is already open — finish or cancel it first.");
     return;
   }
   try {
     await act({ action: "open", id }, "Published — registration is open.");
-    location.hash = `#console/${id}`;
+    location.hash = "#console";
   } catch (e) {}
 }
 
@@ -539,7 +513,7 @@ async function saveTournament(open) {
       await act({ action: "open", id });
       if (f.test) await act({ action: "add_bots", id, n: mttui.bots });
       toast("Published — registration is open.");
-      location.hash = `#console/${id}`;
+      location.hash = "#console";
     } else {
       toast("Saved as a draft.");
       location.hash = "#tournaments";
@@ -593,31 +567,11 @@ function editBox(t) {
 
 // ---------- пульт ----------
 let countdownTimer = null;
-// Переключатель над консолью: карточки открытых турниров (#console/<id>), выбранный подсвечен
-function switcher(cur) {
-  const open = mttOpenList();
-  const bar = el("div", "csw");
-  const head = el("div", "csw-h");
-  head.append(el("span", "", "Open tournaments"), el("b", "", `${open.length} of ${maxLive()}`));
-  const row = el("div", "csw-row");
-  for (const t of open) {
-    const x = link("", "csw-it" + (t.id === cur.id ? " on" : ""), `#console/${t.id}`);
-    const n = el("b", "", t.name);
-    n.dataset.notr = "";
-    x.append(el("span", "st st-" + t.status, ST_LABEL[t.status] || t.status), n,
-             el("span", "muted small", t.status === "registration" ? `${t.entrants} registered` : `Level ${t.level} · ${t.left}/${t.entrants} left`));
-    row.append(x);
-  }
-  bar.append(head, row);
-  return bar;
-}
 function renderConsole() {
-  const a = consoleTour();
+  const a = data.mtt.active;
   const box = $("mttconsole");
   if (!a) { box.replaceChildren(el("p", "muted", "No tournament is open."), link("← Tournaments", "more", "#tournaments")); return; }
   const out = [];
-  const multi = multiMtt();
-  if (multi) out.push(switcher(a));                  // сверху — все открытые турниры, выбранный подсвечен
   const crumbs = el("div", "crumbs");
   crumbs.append(link("Tournaments", "", "#tournaments"), " › ");
   const cname = el("span", "", a.name);
@@ -631,7 +585,7 @@ function renderConsole() {
                                                    : `${when(a.starts_at)} · ${a.seats} per table` + (a.test ? " · test" : "")));
   const row = data.mtt.list.find((t) => t.id === a.id);
   if (row) title.append(btn(mttui.editRow === a.id ? "Close" : "✎ Edit", "mini", () => { mttui.editRow = mttui.editRow === a.id ? null : a.id; renderConsole(); }));
-  out.push(...(multi ? [] : [crumbs]), title);
+  out.push(crumbs, title);
   if (row && mttui.editRow === a.id) out.push(editBox(row));
   if (a.error) out.push(el("p", "warn", "⚠ " + a.error));
 
@@ -683,11 +637,6 @@ function renderConsole() {
     nx.onclick = () => act({ action: "next_level", id: a.id });
     btns.append(nx);
   }
-  if (multi) btns.querySelectorAll(".go").forEach((b) => {   // кнопка называет свой турнир — чтобы не нажать Pause не тому
-    const n = el("span", "cfor", a.name);
-    n.dataset.notr = "";
-    b.append(n);
-  });
   const stats = el("div", "cstats");
   const stat = (b, s) => { const d = el("div", "stat"); d.append(el("b", "", b), el("span", "", s)); return d; };
   if (a.status === "registration") {
