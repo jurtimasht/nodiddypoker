@@ -537,10 +537,31 @@ function gtHead() {
 }
 const pageIcon = (info, size) => (info.icon ? gameIcon(info.icon, size) : el("span", "cp-hemo", "👑"));
 
-// подпункты Cash в меню: значки игр вместо эмодзи (VIP — пока корона, значок рисует дизайнер)
-document.querySelectorAll("#navsub a").forEach((a) => {
-  const info = CPAGES.find((p) => p.id === a.dataset.sub);
-  if (info && info.icon) { const e = a.querySelector(".semo"); e.classList.add("gi"); e.replaceChildren(gameIcon(info.icon, 20)); }
+// Левое меню (макет дизайнера 2026-11-30, вариант A): свои значки разделов вместо эмодзи.
+// Подпункты Cash — без значков, только текст и число (решение Саши); значок игры — в заголовке открытой страницы.
+const NCOL = { home: "#b48cff", mtt: "#ff6b81", cash: "#3ee08a", aof: "#ffc94a" };
+const NICONS = {
+  // Home: домик, на двери — пика
+  home: (c) => `<path d="M7 14.5V25.5A2 2 0 0 0 9 27.5H23A2 2 0 0 0 25 25.5V14.5" fill="${CARD_BG}" stroke="${c}" stroke-width="1.7"/>`
+    + `<path d="M3.8 15.6L16 5.2L28.2 15.6" fill="none" stroke="${c}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`
+    + `<path d="${SPADE}" transform="translate(16 19.6) scale(1.05)" fill="${c}"/>`,
+  // MTT: кубок со звездой
+  mtt: (c) => `<path d="M9.5 7.5H6.2C5 7.5 4.6 13.6 10 14.6M22.5 7.5H25.8C27 7.5 27.4 13.6 22 14.6" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`
+    + `<path d="M9 5H23V11.5C23 16.4 20 19.6 16 19.6S9 16.4 9 11.5Z" fill="${c}"/>`
+    + `<path d="${burst(16, 11.4, 1.7, 4.2, 5)}" fill="${INK}"/>`
+    + `<rect x="14.4" y="19" width="3.2" height="4" fill="${c}"/>`
+    + `<rect x="9.5" y="22.6" width="13" height="4.6" rx="1.4" fill="${CARD_BG}" stroke="${c}" stroke-width="1.6"/>`,
+  // Cash: две фишки (пунктир по краю, как у VIP)
+  cash: (c) => `<circle cx="11.5" cy="12" r="7.8" fill="${CARD_BG}" stroke="${c}" stroke-width="1.7"/>`
+    + `<circle cx="11.5" cy="12" r="5.4" fill="none" stroke="${c}" stroke-width="1.8" stroke-dasharray="2.4 2.6" opacity=".8"/>`
+    + `<circle cx="19.5" cy="19.5" r="9" fill="${c}"/>`
+    + `<circle cx="19.5" cy="19.5" r="6.6" fill="none" stroke="${INK}" stroke-width="2.1" stroke-dasharray="2.6 2.9"/>`
+    + `<circle cx="19.5" cy="19.5" r="3.1" fill="${INK}" opacity=".6"/>`,
+  aof: (c) => GICONS.aof(c),
+};
+document.querySelectorAll("#nav .nic[data-ic]").forEach((e) => {
+  const k = e.dataset.ic;
+  e.innerHTML = `<svg class="nicon ni-${k}" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">${NICONS[k](NCOL[k])}</svg>`;
 });
 
 // ---------- Cash: компьютер — страница одной игры ----------

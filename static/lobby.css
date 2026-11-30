@@ -1084,11 +1084,6 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .vipb { display: inline-flex; gap: 3px; font-style: normal; color: #fff; background: linear-gradient(135deg, #ff8a3d, #e8402a); }
 .mt-mtt.aofb { margin-left: 0; font-style: italic; }
 .aofb.big { margin: 0 4px 0 0; padding: 2px 9px; font-size: 16px; line-height: 22px; vertical-align: 3px; }
-/* пункт меню AoF: золотой; число игроков — золотая плашка */
-#nav a.nav-aof:not(.on) { color: #ffd98a; }
-#nav a.nav-aof.on { background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; box-shadow: 0 0 18px #ffd27a55; border-color: transparent; }
-#nav .aofn { background: linear-gradient(135deg, #ffe08f, #d9962b); color: #2a1800; }
-#nav a.nav-aof.on .aofn { background: #2a1800; color: #ffd27a; }
 /* строки столов: AoF — золотая черта, VIP — оранжевая */
 .rd-tt tr.aof td:first-child { box-shadow: inset 3px 0 0 #ffd27a; }
 .rd-tt tr.vip td { background: #ff6a2a0b; }
@@ -1224,9 +1219,6 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
     background: none; box-shadow: none; color: var(--muted); font: 700 14px var(--font-display); letter-spacing: .02em; text-transform: none; }
   .top .nav .navsub a:hover { color: #fff; background: #ffffff08; box-shadow: none; border-color: transparent; }
   .top .nav .navsub a.on { color: #fff; background: #9d6bff26; border-color: #9d6bff77; box-shadow: none; }
-  .top .nav .navsub a.sub-vip { color: #ffb37a; }
-  .top .nav .navsub a.sub-vip.on { background: #ff8a3d22; border-color: #ff8a3d88; color: #ffd2b0; }
-  .top .nav .navsub .semo { width: 18px; text-align: center; font-size: 14px; }
   .top .nav .navsub .sn { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: #3ee08a26; color: #8ff0b8; font-size: 12px; line-height: 18px; text-align: center; }
   .top .nav .navsub .sn[hidden] { display: none; }
 }
@@ -1359,8 +1351,6 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .top .nav .navsub a[hidden] { display: none !important; }
 .lsit .close { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
 /* 2026-11-29 v2: значки игр в подпунктах Cash и во вкладках телефона, группа Heads-up в конце списка */
-.top .nav .navsub .semo { display: inline-flex; align-items: center; justify-content: center; }
-.top .nav .navsub .semo .gicon { filter: none; }
 .cp-tab .kname { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .cp-tab .kname .gicon-w { flex: none; }
 .cp-tab .kname .kcrown { font-size: 13px; }
@@ -1371,8 +1361,38 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
   .cp-tab .kname .kcrown { font-size: 15px; line-height: 20px; }
 }
 /* v3: значок VIP (корона над фишкой), значки подпунктов 20 px, VIP-группа на странице AoF (Ember) */
-.top .nav .navsub .semo.gi { width: 20px; line-height: 0; }
-@media (min-width: 821px) and (max-width: 1180px) { .top .nav .navsub .semo.gi { width: auto; } }
 .cp-tab.cp-vip.on .kname .gicon-w { background: #0007; border-radius: 50%; padding: 2px; }   /* на оранжевой вкладке значок не сливается */
 .gt-grp-vip { display: flex; align-items: center; gap: 6px; color: #ffb37a; }
 .lsit.aof .ls-tt b { white-space: normal; }   /* «All-in or Fold 10,000/20,000» — в две строки, без «…» */
+
+/* ===== Левое меню, вариант A «Спокойный список» (макет дизайнера 2026-11-30, выбор Саши) =====
+   Обычный регистр, свои значки разделов, пункты без рамок; выбранный — один цвет везде (фиолетово-красный, как кнопки сайта).
+   AoF больше не золотой, VIP не оранжевый: цвет раздела — только в значке. Подпункты Cash — без значков. */
+.nl { white-space: nowrap; }
+.nl-short { display: none; }
+@media (max-width: 1180px) { .nl-long { display: none; } .nl-short { display: inline; } }
+.nic { display: inline-flex; flex: none; line-height: 0; }
+.nic svg { display: block; }
+#nav a.on .nic svg { filter: drop-shadow(0 1px 2px #0009); }
+#nav > a { background: none; border: 1px solid transparent; box-shadow: none; text-transform: none; letter-spacing: .005em;
+  font: 650 16.5px var(--font-display); color: #b9afd2; }
+#nav > a:hover { background: #ffffff0a; color: #fff; border-color: transparent; box-shadow: none; }
+#nav > a.on { background: var(--mix); color: #fff; border-color: transparent; box-shadow: 0 6px 18px #c026a855, inset 0 1px 0 #ffffff33; }
+#nav > a .n { font-size: 12.5px; line-height: 19px; }
+#nav .aofn { background: #3ee08a26; color: #8ff0b8; }                 /* число игроков AoF — зелёное, как у Cash */
+#nav a.on .aofn { background: #0004; color: #fff; }
+/* узкое меню 96 px (821–1180): значок над коротким словом */
+@media (min-width: 821px) and (max-width: 1180px) {
+  #nav > a { font-size: 12.5px; letter-spacing: 0; gap: 4px; padding: 9px 2px; }
+  #nav > a .nic svg { width: 24px; height: 24px; }
+}
+/* телефон: вкладки внизу, выбранная — «таблетка» за значком, слово белое и жирное */
+@media (max-width: 820px), (max-height: 500px) and (pointer: coarse) {
+  .top .nav { gap: 2px; padding-left: 6px; padding-right: 6px; }
+  #nav > a { font-size: 11.5px; letter-spacing: 0; gap: 3px; padding: 6px 2px; min-height: 58px; }
+  #nav > a .nic { display: grid; place-items: center; width: 52px; height: 28px; border-radius: 999px; }
+  #nav > a .nic svg { width: 22px; height: 22px; }
+  #nav > a.on { background: none; border-color: transparent; box-shadow: none; color: #fff; font-weight: 800; }
+  #nav > a.on .nic { background: var(--mix); box-shadow: 0 4px 12px #c026a866; }
+  .top .nav .n, .top .nav .navlive { top: 1px; right: 8%; }
+}
