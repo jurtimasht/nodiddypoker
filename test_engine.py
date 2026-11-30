@@ -495,6 +495,14 @@ def check_frontend():
         assert json.loads(r.stdout) == ["4000 (20 BB)", "registered", "5th · out at level 2", "4000 (20 BB) · 🎯 €5"], r.stdout
     else:
         print("  (node нет — синтаксис JS не проверен)")
+    # значок хода над местом: классы только с приставкой ab- (класс «bet» совпадал с .bet — плашкой фишек ставки,
+    # и значок BET был огромным); у всех видов хода свой цвет
+    tjs = open(os.path.join(static, "table.js")).read()
+    tcss = re.sub(r"/\*.*?\*/", "", open(os.path.join(static, "table.css")).read(), flags=re.S)
+    assert '"actbadge ab-" + act.toLowerCase()' in tjs, "значок хода — с приставкой ab-"
+    assert not re.search(r"\.actbadge\.(fold|check|call|raise|bet|allin)\b", tcss), "старые классы значка без ab-"
+    for kind in ("fold", "check", "call", "raise", "bet", "allin"):
+        assert f".actbadge.ab-{kind}" in tcss, kind
 
     def top_classes(path):
         css = re.sub(r"/\*.*?\*/", "", open(os.path.join(static, path)).read(), flags=re.S)

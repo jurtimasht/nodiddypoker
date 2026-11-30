@@ -1534,11 +1534,12 @@ body.portrait .mp-tname { display: none; }            /* телефон верт
   font-family: var(--font-display); font-weight: 800; font-size: 12px; line-height: 1.25; letter-spacing: .06em;
   color: #fff; box-shadow: 0 2px 6px #000a, inset 0 1px 0 #ffffff33;
 }
-.actbadge.fold { background: #5d576b; color: #e9e6f0; }
-.actbadge.check { background: #2f6fe4; }
-.actbadge.call { background: #17a05a; }
-.actbadge.raise, .actbadge.bet { background: #f28c1c; color: #2a1400; }
-.actbadge.allin { background: #e0283a; }
+/* тип хода — с приставкой ab-: без неё .bet совпадал с плашкой фишек ставки (.bet) и значок BET раздувался */
+.actbadge.ab-fold { background: #5d576b; color: #e9e6f0; }
+.actbadge.ab-check { background: #2f6fe4; }
+.actbadge.ab-call { background: #17a05a; }
+.actbadge.ab-raise, .actbadge.ab-bet { background: #f28c1c; color: #2a1400; }
+.actbadge.ab-allin { background: #e0283a; }
 .actbadge.badgeIn { animation-name: badgeIn; animation-timing-function: ease-out; }
 @keyframes badgeIn { from { opacity: 0; transform: translateY(4px) scale(.85); } }
 @media (max-height: 500px) { .actbadge { font-size: 8.5px; padding: 1px 4px 0; left: 4px; border-radius: 3px; } }

@@ -758,7 +758,8 @@ function render() {
     if (act) {
       // у самого левого места на компьютере значок слева вылезал за край стола — там он в правом углу карт
       const edge = !portrait && pos[0] < 12 ? " r" : "";
-      const badge = el("div", "actbadge " + act.toLowerCase().replace("-", "") + edge, act);
+      // класс с приставкой ab-: «bet» без неё совпадал с .bet (плашка фишек ставки) — значок BET был огромным
+      const badge = el("div", "actbadge ab-" + act.toLowerCase().replace("-", "") + edge, act);
       badge.dataset.notr = "";                            // покерные слова не переводятся
       play(badge, `act:${s.hand_no}:${s.street}:${i}:${act}:${p.last}`, "badgeIn", 220);
       plate.append(badge);
