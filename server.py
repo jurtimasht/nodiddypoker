@@ -100,23 +100,58 @@ THROW_PAUSE = 1.5               # кидать не чаще раза в 1,5 с 
 last_throws = {}                # pid -> когда кинул последний раз
 
 
-# ---------- турнир (MTT): один активный турнир, им управляет директор (tournament.py) ----------
-MTT = None                      # директор текущего (или последнего законченного) турнира
+# ---------- турниры (MTT): каждым управляет свой директор (tournament.py) ----------
+# Турниров может быть несколько сразу: MTTS = {номер турнира: директор}. Там открытые (регистрация, игра, пауза)
+# и недавно закончившиеся (их карточку ещё показывает лобби). Каждый стол турнира знает свой номер (t.tid).
+MTTS = {}
+MAX_LIVE_MTT = 1                # сколько турниров может быть открыто сразу
+MTT_OPEN = ("registration", "running", "paused")
 mtt_recorded = set()            # у каких турниров итоги уже записаны в базу
 
 
+def open_directors():
+    """Открытые турниры (регистрация, игра, пауза), по номеру."""
+    return [d for _, d in sorted(MTTS.items()) if d.status in MTT_OPEN]
+
+
+def live_directors():
+    """Идущие турниры (игра или пауза): за их столами сидят."""
+    return [d for _, d in sorted(MTTS.items()) if d.status in ("running", "paused")]
+
+
+def featured_mtt():
+    """Турнир для старого поля «active» (лобби и пульт, где турнир один): первый открытый, иначе последний закончившийся."""
+    opened = open_directors()
+    if opened:
+        return opened[0]
+    return MTTS[max(MTTS)] if MTTS else None
+
+
+def director_of(table):
+    """Директор турнира, которому принадлежит стол (None — кэш-стол или турнира уже нет в памяти)."""
+    if table is None or not table.mtt:
+        return None
+    return MTTS.get(getattr(table, "tid", None))
+
+
 def mtt_live():
-    return MTT is not None and MTT.status in ("running", "paused")
+    return bool(live_directors())
 
 
 def all_tables(active_only=False):
-    """Все столы: кэш + столы турнира. active_only — только если турнир сейчас идёт (не закончен)."""
-    extra = list(MTT.tables.values()) if MTT is not None and (mtt_live() or not active_only) else []
+    """Все столы: кэш + столы турниров. active_only — только столы идущих турниров (не законченных)."""
+    extra = [t for _, d in sorted(MTTS.items()) if d.status in ("running", "paused") or not active_only
+             for t in d.tables.values()]
     return list(TABLES.values()) + extra
 
 
 def find_table(code):
-    return TABLES.get(code) or (MTT.tables.get(code) if MTT is not None else None)
+    if code in TABLES:
+        return TABLES[code]
+    for d in MTTS.values():
+        if code in d.tables:
+            return d.tables[code]
+    return None
 
 
 def mtt_save(state):
@@ -125,16 +160,16 @@ def mtt_save(state):
 
 def mtt_load():
     """При запуске сервера: поднять активный турнир из базы (идущий — встанет на паузу и продолжится сам через минуту)."""
-    global MTT
     row = profiles.mtt_active()
     if row is None:
         return
     if row["state"]:
-        MTT = tournament.Director.restore(row["state"], time.time(), save=mtt_save)
+        d = tournament.Director.restore(row["state"], time.time(), save=mtt_save)
     else:
-        MTT = tournament.Director(row["id"], row["name"], row["config"], save=mtt_save)
-        MTT.starts_at = row["starts_at"]
-    print(f"tournament {row['id']} loaded: {MTT.status}", flush=True)
+        d = tournament.Director(row["id"], row["name"], row["config"], save=mtt_save)
+        d.starts_at = row["starts_at"]
+    MTTS[d.tid] = d
+    print(f"tournament {row['id']} loaded: {d.status}", flush=True)
 
 
 # ---------- кэш-столы переживают перезапуск сервера (решение Саши 2026-11-27) ----------
@@ -153,9 +188,11 @@ _cash_restored = False
 def log_hand(table, hand):
     """Сохранить раздачу целиком (без ключей мест и перемешки) и флажки игроков (handstats.derive)."""
     mtt = bool(table.mtt)
-    test = bool(mtt and MTT is not None and MTT.cfg.get("test"))
+    d = director_of(table)              # турнир этого стола (не «какой-то открытый»: их может быть несколько)
+    test = bool(mtt and d is not None and d.cfg.get("test"))
     # вид раздачи: турнир, All-in or Fold (своя статистика игрока — VPIP и т. п. там не имеют смысла) или обычный кэш
-    meta = {"t": time.time(), "kind": "mtt" if mtt else "aof" if table.aof else "cash", "tid": MTT.tid if mtt and MTT is not None else None,
+    meta = {"t": time.time(), "kind": "mtt" if mtt else "aof" if table.aof else "cash",
+            "tid": getattr(table, "tid", None) if mtt else None,
             "test": int(test), "tbl": table.code, "no": hand["no"], "game": table.game, "seats": len(table.seats),
             "dealt": len(hand.get("players") or []), "bomb": int(bool(table.bomb_bb)),
             "boards": 2 if table.double_board else 1, "bb": hand.get("bb") or table.bb}
@@ -366,13 +403,13 @@ MAX_TABLES = 4                  # за сколькими столами мож�
 
 
 def slots(pid):
-    """Сколько из MAX_TABLES занято: места за кэш-столами + турнир (запись или место в идущем турнире).
+    """Сколько из MAX_TABLES занято: места за кэш-столами + каждый открытый турнир, где я записан или играю.
     Зритель не считается. Вылетел из турнира — слот свободен (ребай займёт его снова)."""
     cash = sum(1 for t in TABLES.values() for p in t.players() if p.pid == pid)
     in_mtt = 0
-    if MTT is not None and MTT.status in ("registration", "running", "paused"):
-        e = MTT.find(pid=pid)
-        in_mtt = int(e is not None and e.status in ("registered", "playing"))
+    for d in open_directors():
+        e = d.find(pid=pid)
+        in_mtt += int(e is not None and e.status in ("registered", "playing"))
     return cash + in_mtt
 
 
@@ -496,8 +533,9 @@ async def broadcast(table=None):
                     "vip": getattr(conn.table, "vip", False),
                     # Auto offload: переключатель есть только при балансе Đ и только на кэш-столах (не турнир)
                     "offload_me": offload_pref.get(conn.profile["id"], False) if conn.profile and WALLET_ON and not conn.table.mtt else None}
-            if conn.table.mtt and MTT is not None:
-                data["mtt"] = tournament.table_banner(MTT, conn.table, conn.profile["id"] if conn.profile else None,
+            d = director_of(conn.table)            # табло своего турнира (уровень, призы, валюта)
+            if d is not None:
+                data["mtt"] = tournament.table_banner(d, conn.table, conn.profile["id"] if conn.profile else None,
                                                       time.time())
             await send(conn, data)
     # сводка «мои столы» — тем, кто сидит за этим столом (во все их вкладки: лобби и другие столы),
@@ -527,11 +565,13 @@ def my_tables(pid):
             out.append({"code": t.code, "name": t.name, "mtt": t.mtt, "aof": t.aof, "game": t.game, "sb": t.sb, "bb": t.bb,
                         "my_turn": turn, "deadline": round(t.deadline, 1) if turn else None,
                         "stack": p.stack, "away": p.away, "window": window})
-    if MTT is not None and MTT.status == "registration":
-        e = MTT.find(pid=pid)
+    for d in open_directors():
+        if d.status != "registration":
+            continue
+        e = d.find(pid=pid)
         if e is not None:
-            out.append({"code": None, "name": MTT.name, "mtt": True, "registered": True, "my_turn": False,
-                        "deadline": None, "stack": MTT.cfg["stack"], "away": False, "window": False})
+            out.append({"code": None, "name": d.name, "mtt": True, "registered": True, "my_turn": False,
+                        "deadline": None, "stack": d.cfg["stack"], "away": False, "window": False})
     return out
 
 
@@ -661,9 +701,9 @@ def _handle(conn, data):
         if not conn.lobby and table is None:
             # Окно стола, которого нет (стол турнира закрыли, турнир кончился, старый адрес): не подсовываем чужой Main.
             # Игрок сейчас в турнире — открыть его стол; иначе — экран «стол закрыт».
-            if mtt_live():
-                e = MTT.find(pid=pid)
-                if e is not None and e.status == "playing" and e.table in MTT.tables:
+            for d in live_directors():
+                e = d.find(pid=pid)
+                if e is not None and e.status == "playing" and e.table in d.tables:
                     return None, {"type": "elsewhere", "table": e.table}
             return None, {"type": "gone"}
         if not conn.lobby:
@@ -676,10 +716,11 @@ def _handle(conn, data):
                                  if x.pid in (None, pid) and secrets.compare_digest(x.token, token)), None)
                 if here is not None:
                     hold(conn, here)
-                elif table.mtt and mtt_live():
+                elif table.mtt and director_of(table) is not None and director_of(table).status in ("running", "paused"):
                     # окно стола турнира, а игрок за другим столом этого турнира (пересадка) — открыть его стол
-                    e = MTT.find(pid=pid)
-                    if e is not None and e.status == "playing" and e.table != table.code and e.table in MTT.tables:
+                    d = director_of(table)
+                    e = d.find(pid=pid)
+                    if e is not None and e.status == "playing" and e.table != table.code and e.table in d.tables:
                         return None, {"type": "elsewhere", "table": e.table}
             return None, {"type": "chat_history", "items": list(table.chat), "me": profiles.public(conn.profile)}
         # Вкладка лобби: держит место (по ключу места или, в турнире, по профилю), чтобы игрок не «ушёл с сайта»
@@ -690,11 +731,14 @@ def _handle(conn, data):
                 if player is not None:
                     found = (t, player)
                     break
-        if found is None and p is None and mtt_live():
-            # Турнир: место ищем и по профилю — после перезапуска сервера, со второго устройства, после пересадки
-            e = MTT.find(pid=pid)
-            if e is not None and e.status == "playing":
-                found = (MTT.tables[e.table], e.player)
+        if found is None and p is None:
+            # Турнир: место ищем и по профилю — после перезапуска сервера, со второго устройства, после пересадки.
+            # Вкладка лобби держит одно место: первый идущий турнир, где игрок играет (остальные держит held_by)
+            for d in live_directors():
+                e = d.find(pid=pid)
+                if e is not None and e.status == "playing" and e.table in d.tables:
+                    found = (d.tables[e.table], e.player)
+                    break
         if found:
             conn.table = found[0]
             hold(conn, found[1])
@@ -1452,9 +1496,11 @@ async def api_news(request):
 
 
 # ---------- API турнира ----------
-def mtt_view(request, admin=False):
+def mtt_view(request, admin=False, d=None):
+    """Вид турнира d (по умолчанию — featured_mtt(): для старого поля «active»)."""
     me = me_from(request)
-    return tournament.public_view(MTT, time.time(), me["id"] if me else None, admin=admin) if MTT is not None else None
+    d = d or featured_mtt()
+    return tournament.public_view(d, time.time(), me["id"] if me else None, admin=admin) if d is not None else None
 
 
 async def api_mtt(request):
@@ -1464,7 +1510,7 @@ async def api_mtt(request):
         return err("Log in first.", 401)
     past = []
     for t in profiles.mtt_list(10):
-        if t["status"] != "finished" or (MTT is not None and t["id"] == MTT.tid):
+        if t["status"] != "finished" or t["id"] in MTTS:          # турнир в памяти показан сверху, не в прошлых
             continue
         rows = profiles.mtt_results(t["id"])
         mine = next((r for r in rows if r["pid"] == me["id"]), None)
@@ -1488,8 +1534,9 @@ async def api_mtt_card(request):
         return err("Log in first.", 401)
     tid = int(request.match_info["tid"])
     headers = {"Cache-Control": "private, no-store"}
-    if MTT is not None and MTT.tid == tid and MTT.status != "cancelled":
-        return web.json_response(tournament.card_view(MTT, time.time(), me["id"]), headers=headers)
+    d = MTTS.get(tid)
+    if d is not None and d.status != "cancelled":
+        return web.json_response(tournament.card_view(d, time.time(), me["id"]), headers=headers)
     row = profiles.mtt_get(tid)
     if row is None or row["status"] != "finished":
         return err("No such tournament.", 404)
@@ -1511,31 +1558,32 @@ async def api_mtt_player(request):
         tid = int(request.match_info["tid"])
     except ValueError:
         raise web.HTTPNotFound()
-    if MTT is None or MTT.tid != tid:
+    d = MTTS.get(tid)
+    if d is None:
         return err("This tournament is not open.", 404)
     action = request.match_info["action"]
     if too_many("mtt:" + str(me["id"]), limit=30):
         return err(SLOW_DOWN, 429)
     failed("mtt:" + str(me["id"]))            # считаем каждый вызов: не больше 30 за 10 минут
     # запись в турнир занимает один из MAX_TABLES слотов сразу; ребай вылетевшего — снова занимает
-    entry = MTT.find(pid=me["id"])
+    entry = d.find(pid=me["id"])
     takes_slot = (action == "register" and entry is None) or (action == "rebuy" and entry is not None and entry.status == "out")
     if takes_slot and slots(me["id"]) >= MAX_TABLES:
         return err(TOO_MANY_TABLES, 409)
     if action == "register":
-        error = MTT.register(me["id"], me["name"], profiles.avatar_url(me["avatar"]))
+        error = d.register(me["id"], me["name"], profiles.avatar_url(me["avatar"]))
     elif action == "unregister":
-        error = MTT.unregister(me["id"])
+        error = d.unregister(me["id"])
     elif action == "rebuy":
-        error = MTT.rebuy(pid=me["id"])
+        error = d.rebuy(pid=me["id"])
     else:
         raise web.HTTPNotFound()
     if error:
         return err(error, 409)
-    MTT.maybe_save(time.time(), force=True)
-    await mtt_after_tick()
+    d.maybe_save(time.time(), force=True)
+    await mtt_after_tick(d)
     await push_my_tables({me["id"]})
-    return web.json_response({"active": mtt_view(request)})
+    return web.json_response({"active": mtt_view(request, d=d)})
 
 
 async def api_mtt_admin_get(request):
@@ -1553,7 +1601,6 @@ async def api_mtt_admin_get(request):
 
 async def api_mtt_admin(request):
     """Пульт хозяина: создать, изменить черновик, открыть регистрацию, старт, пауза, отмена, убрать игрока…"""
-    global MTT
     if not is_mtt_admin(request):
         return err("Only the owner can do this.", 403)
     data = await json_body(request)
@@ -1594,7 +1641,8 @@ async def api_mtt_admin(request):
         cur = data.get("currency", tournament.currency(row["config"]))
         if not isinstance(cur, str) or cur not in tournament.CURRENCIES:     # список/объект — тоже отказ, не 500
             return err("Unknown currency.")
-        live = MTT is not None and MTT.tid == tid
+        d = MTTS.get(tid)
+        live = d is not None
         old_name, old_cur = row["name"], tournament.currency(row["config"])
         notes = []
         if name != old_name:
@@ -1605,13 +1653,13 @@ async def api_mtt_admin(request):
             profiles.mtt_update(tid, name=name, config={**row["config"], "currency": cur})
             text = f"👤 {admin_who(request)} · " + " · ".join(notes)
             if live:
-                MTT.name = name
-                MTT.cfg["currency"] = cur
-                MTT.now = now
-                MTT.event("admin", text)
-                MTT.dirty = True
-                MTT.maybe_save(now, force=True)
-                await mtt_after_tick()
+                d.name = name
+                d.cfg["currency"] = cur
+                d.now = now
+                d.event("admin", text)
+                d.dirty = True
+                d.maybe_save(now, force=True)
+                await mtt_after_tick(d)
             elif row["state"]:
                 st = row["state"]
                 st["name"], st["config"] = name, {**(st.get("config") or {}), "currency": cur}
@@ -1619,7 +1667,7 @@ async def api_mtt_admin(request):
                 profiles.mtt_put_state(tid, st)
         out = {"list": profiles.mtt_list(30, drafts=True)}
         if live:
-            out["active"] = mtt_view(request, admin=True)
+            out["active"] = mtt_view(request, admin=True, d=d)
         return web.json_response(out)
     if action == "delete":
         # Черновик — стираем совсем. Законченный или отменённый — убираем из всех списков (итоги остаются в рейтинге).
@@ -1627,74 +1675,77 @@ async def api_mtt_admin(request):
         row = profiles.mtt_get(tid)
         if row is None or row["status"] == "deleted":
             return err("No such tournament.", 404)
-        live = MTT is not None and MTT.tid == tid and MTT.status in profiles.MTT_ACTIVE
+        live = tid in MTTS and MTTS[tid].status in profiles.MTT_ACTIVE
         if row["status"] in profiles.MTT_ACTIVE or live:
             return err("Cancel the tournament first.", 409)
         if row["status"] == "draft":
             profiles.mtt_delete(tid)
         else:
             profiles.mtt_hide(tid)
-            if MTT is not None and MTT.tid == tid:
-                MTT = None                     # законченный турнир больше не показываем в лобби
+            MTTS.pop(tid, None)                # законченный турнир больше не показываем в лобби
         return web.json_response({"list": profiles.mtt_list(30, drafts=True)})
     if action == "open":
         row = profiles.mtt_get(tid)
         if row is None or row["status"] != "draft":
             return err("Only a draft can be opened.", 409)
-        if MTT is not None and MTT.status in ("registration", "running", "paused"):
+        if len(open_directors()) >= MAX_LIVE_MTT:
             return err("Another tournament is already open — finish or cancel it first.", 409)
-        MTT = tournament.Director(tid, row["name"], row["config"], save=mtt_save)
-        MTT.starts_at = row["starts_at"]
-        MTT.now = now
-        MTT.event("admin", f"👤 {admin_who(request)} · open registration")
-        MTT.maybe_save(now, force=True)
-        return web.json_response({"active": mtt_view(request, admin=True)})
-    if MTT is None or MTT.tid != tid:
+        for old in [k for k, x in MTTS.items() if x.status not in MTT_OPEN]:
+            MTTS.pop(old)                      # закончившиеся уступают место в лобби новому
+        d = tournament.Director(tid, row["name"], row["config"], save=mtt_save)
+        d.starts_at = row["starts_at"]
+        d.now = now
+        d.event("admin", f"👤 {admin_who(request)} · open registration")
+        d.maybe_save(now, force=True)
+        MTTS[tid] = d
+        return web.json_response({"active": mtt_view(request, admin=True, d=d)})
+    d = MTTS.get(tid)
+    if d is None:
         return err("This tournament is not open.", 404)
     if action == "start":
-        error = MTT.start(now)              # с кэш-столов никого не поднимаем: запись уже заняла слот
+        error = d.start(now)              # с кэш-столов никого не поднимаем: запись уже заняла слот
     elif action == "pause":
-        error = MTT.pause(now)
+        error = d.pause(now)
     elif action == "next_level":
-        error = MTT.next_level(now)
+        error = d.next_level(now)
     elif action == "resume":
-        error = MTT.resume(now)
+        error = d.resume(now)
     elif action == "cancel":
-        error = MTT.cancel(now)
+        error = d.cancel(now)
     elif action == "kick":
-        error = MTT.kick(pid=data.get("pid"), name=data.get("name"))
+        error = d.kick(pid=data.get("pid"), name=data.get("name"))
     elif action == "extend_reg":
         level = data.get("level")
-        if isinstance(level, bool) or not isinstance(level, int) or not MTT.level + 1 <= level <= len(MTT.cfg["levels"]):
+        if isinstance(level, bool) or not isinstance(level, int) or not d.level + 1 <= level <= len(d.cfg["levels"]):
             error = "Pick a level from the current one to the last."
         else:
-            MTT.cfg["late_reg_level"] = level
-            MTT.dirty = MTT.urgent = True
+            d.cfg["late_reg_level"] = level
+            d.dirty = d.urgent = True
             error = None
     elif action == "add_bots":
         n = data.get("n")
-        error = MTT.add_bots(n) if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 20 else "From 1 to 20 bots."
+        error = d.add_bots(n) if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 20 else "From 1 to 20 bots."
     elif action == "remove_bots":
-        error = MTT.remove_bots()
+        error = d.remove_bots()
     elif action == "starts_at":
-        MTT.starts_at = starts_at
-        MTT.dirty = MTT.urgent = True
+        d.starts_at = starts_at
+        d.dirty = d.urgent = True
         error = None
     else:
         return err("Unknown action.")
     if error:
         return err(error, 409)
-    MTT.now = now
-    MTT.event("admin", f"👤 {admin_who(request)} · {admin_what(action, data)}")    # кто что нажал
-    MTT.maybe_save(now, force=True)
-    await mtt_after_tick()
-    return web.json_response({"active": mtt_view(request, admin=True)})
+    d.now = now
+    d.event("admin", f"👤 {admin_who(request)} · {admin_what(action, data, d)}")    # кто что нажал
+    d.maybe_save(now, force=True)
+    await mtt_after_tick(d)
+    return web.json_response({"active": mtt_view(request, admin=True, d=d)})
 
 
-def admin_what(action, data):
-    """Короткая запись действия пульта для лога турнира."""
+def admin_what(action, data, d):
+    """Короткая запись действия пульта для лога турнира d."""
     if action == "kick":
-        e = MTT.find(pid=data.get("pid"), name=data.get("name"))
+        e = d.find(pid=data.get("pid"), name=data.get("name"))
         return f"removed {e.name}" if e else "removed a player"
     if action == "extend_reg":
         return f"late reg until level {data.get('level')}"
@@ -1825,12 +1876,12 @@ def detach(conn):
 
 def seated_somewhere(p):
     return any(t.seats[p.seat] is p for t in all_tables() if p.seat < len(t.seats))
-async def mtt_after_tick():
-    """Пересадки, рассадка на старте, конец турнира: сказать браузерам и записать итоги."""
-    moved = list(MTT.moves)
-    MTT.moves.clear()
+async def mtt_after_tick(d):
+    """Турнир d: пересадки, рассадка на старте, конец турнира — сказать браузерам и записать итоги."""
+    moved = list(d.moves)
+    d.moves.clear()
     for p, code in moved:
-        new = MTT.tables.get(code)
+        new = d.tables.get(code)
         if new is None or p.pid is None:
             continue
         for conn in list(connections):
@@ -1852,25 +1903,25 @@ async def mtt_after_tick():
             detach(conn)
     recount()
     # Стол закрыли (слияние), а на нём остались зрители или вылетевшие — переводим их за оставшийся стол
-    live_tables = list(MTT.tables.values())
+    live_tables = list(d.tables.values())
     if live_tables:
         biggest = max(live_tables, key=lambda t: len(t.players()))
         for conn in list(connections):
             if conn.table is not None and conn.table.mtt and not conn.lobby and conn.table not in live_tables \
-                    and conn.table.code.startswith(f"m{MTT.tid}-"):
+                    and conn.table.code.startswith(f"m{d.tid}-"):
                 conn.table = biggest
                 await send(conn, {"type": "elsewhere", "table": biggest.code})
-    if MTT.status in ("finished", "cancelled") and MTT.tid not in mtt_recorded:
-        mtt_recorded.add(MTT.tid)
-        if MTT.status == "finished":
-            profiles.mtt_record_results(MTT.tid, MTT.results(), test=MTT.cfg["test"])
-            win = MTT.alive()[0] if MTT.alive() else None
-            if win is not None and not MTT.cfg["test"]:
-                prize = next((r["prize"] for r in MTT.results() if r["place"] == 1), 0)
-                money = f" and {tournament.usd(prize, tournament.currency(MTT.cfg))}" if prize else ""
-                profiles.news_add("tournament", f"{win.name} won the tournament {MTT.name}{money}", pid=win.pid)
-        MTT.maybe_save(time.time(), force=True)
-    for t in MTT.tables.values():
+    if d.status in ("finished", "cancelled") and d.tid not in mtt_recorded:
+        mtt_recorded.add(d.tid)
+        if d.status == "finished":
+            profiles.mtt_record_results(d.tid, d.results(), test=d.cfg["test"])
+            win = d.alive()[0] if d.alive() else None
+            if win is not None and not d.cfg["test"]:
+                prize = next((r["prize"] for r in d.results() if r["place"] == 1), 0)
+                money = f" and {tournament.usd(prize, tournament.currency(d.cfg))}" if prize else ""
+                profiles.news_add("tournament", f"{win.name} won the tournament {d.name}{money}", pid=win.pid)
+        d.maybe_save(time.time(), force=True)
+    for t in d.tables.values():
         await broadcast(t)
     await push_my_tables()                        # вылет, пересадка, конец турнира — сводки «мои столы»
 
@@ -1880,12 +1931,12 @@ async def ticker(_app):
     async def loop():
         while True:
             await asyncio.sleep(0.25)
-            if MTT is not None:
-                try:
-                    if MTT.tick(time.time()):
-                        await mtt_after_tick()
+            for d in list(MTTS.values()):
+                try:                            # у каждого турнира свой try: ошибка одного не останавливает другие
+                    if d.tick(time.time()):
+                        await mtt_after_tick(d)
                 except Exception as exc:        # ошибка директора не должна останавливать сервер
-                    log_error("tournament error", exc)
+                    log_error(f"tournament error ({d.tid})", exc)
             for table in all_tables():
                 if table.on_hand_log is None:          # столы турнира создаёт директор — подключаем запись раздач
                     table.on_hand_log = log_hand
@@ -1918,7 +1969,7 @@ async def ticker(_app):
 
 
 def make_app():
-    if MTT is None:
+    if not MTTS:
         mtt_load()                     # турнир, который шёл до перезапуска
     restore_cash()                     # кэш-столы, за которыми сидели до перезапуска
     app = web.Application(client_max_size=profiles.MAX_UPLOAD + 1024)

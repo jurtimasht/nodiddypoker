@@ -365,7 +365,7 @@ def client_ips():
 async def holds():
     """Какие вкладки держат место: стол, лобби, вторая вкладка стола, закрытие, возврат, уход — числа всегда сходятся."""
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -511,7 +511,7 @@ async def multi_tables():
     """Мультитейблинг: до 4 столов сразу (кэш + турнир). Запись в турнир занимает слот, старт никого не поднимает."""
     import tournament
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -615,10 +615,10 @@ async def multi_tables():
         assert (await c.post("/api/mtt/admin", json={"action": "start", "id": tid}, headers=OWNER)).status == 200
         await asyncio.sleep(0.3)
         assert sum(1 for t in cash[:3] for p in t.players() if p.pid == pid and not p.leaving) == 3
-        assert server.MTT.find(pid=pid).status == "playing" and server.slots(pid) == 4
+        assert server.featured_mtt().find(pid=pid).status == "playing" and server.slots(pid) == 4
         holds_ok("турнир + 3 кэша")
         # вылетел — слот свободен; ребай снова занимает (при 4 занятых — нельзя)
-        e = server.MTT.find(pid=pid)
+        e = server.featured_mtt().find(pid=pid)
         e.status = "out"
         assert server.slots(pid) == 3
         _, m = await sit(cash[3])
@@ -629,7 +629,7 @@ async def multi_tables():
         assert (await c.post("/api/mtt/admin", json={"action": "cancel", "id": tid}, headers=OWNER)).status == 200
         for ws in tabs:
             await ws.close()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -639,7 +639,7 @@ async def my_tables_push():
     """Сводка «мои столы»: ход на столе A — лобби и окно стола B того же игрока получают my_turn для A.
     Без изменений повторно не шлётся."""
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -715,7 +715,7 @@ async def cash_restart():
     """Перезапуск сервера: кэш-столы из базы — те же люди на тех же местах с теми же фишками и итогами вечера;
     кто не вернулся за RESTORE_GRACE — встал, фишки в итогах."""
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -776,7 +776,7 @@ async def tab_roles():
     """Вкладка лобби — без своего стола: её sit / chat ничего не делают за столом. Окно несуществующего стола — «gone»,
     а не чужой стол Main."""
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -809,7 +809,7 @@ async def window_close():
     Открыл окно снова раньше (обновил страницу) — сидит. Обычная вкладка (не окно) и второе окно того же стола — не встаёт."""
     import engine
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -921,7 +921,7 @@ async def mtt_server():
     """Турнир на сервере: права, статусы, запись, health, нельзя в кэш во время турнира, место ищется по профилю."""
     import tournament
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():                 # прошлые тесты могли оставить кого-то за кэш-столом
         for p in t.players():
             t.remove_player(p)
@@ -975,7 +975,7 @@ async def mtt_server():
         await cash_ws.send_json({"type": "hello", "profile": tok})
         assert (await cash_ws.receive_json(timeout=3))["type"] == "chat_history"
         assert (await admin({"action": "start", "id": tid}))[0] == 200
-        assert server.MTT.status == "running" and server.profiles.mtt_get(tid)["status"] == "running"
+        assert server.featured_mtt().status == "running" and server.profiles.mtt_get(tid)["status"] == "running"
         for _ in range(10):
             try:
                 m = await cash_ws.receive_json(timeout=0.3)
@@ -1029,16 +1029,16 @@ async def mtt_server():
         await ws.send_json({"type": "hello", "profile": tok2})
         assert (await ws.receive_json(timeout=3))["type"] == "chat_history"
         await ws.close()
-        assert (await admin({"action": "pause", "id": tid}))[0] == 200 and server.MTT.status == "paused"
+        assert (await admin({"action": "pause", "id": tid}))[0] == 200 and server.featured_mtt().status == "paused"
         assert (await admin({"action": "pause", "id": tid}))[0] == 409
         assert (await admin({"action": "resume", "id": tid}))[0] == 200
         assert (await admin({"action": "extend_reg", "id": tid, "level": 99}))[0] == 409
         # «перезапуск сервера»: турнир поднимается из базы на паузе и сам продолжится через 5 минут
-        server.MTT.maybe_save(time.time(), force=True)
-        server.MTT = None
+        server.featured_mtt().maybe_save(time.time(), force=True)
+        server.MTTS.clear()
         server.mtt_load()
-        assert server.MTT.tid == tid and server.MTT.status == "paused" and server.MTT.auto_resume_at
-        assert server.MTT.chips_in_play() == 2000 and server.table_of_pid(ann) is not None
+        assert server.featured_mtt().tid == tid and server.featured_mtt().status == "paused" and server.featured_mtt().auto_resume_at
+        assert server.featured_mtt().chips_in_play() == 2000 and server.table_of_pid(ann) is not None
         assert (await admin({"action": "cancel", "id": tid}))[0] == 200
         r = await c.get("/api/health")
         assert (await r.json())["seated"] == 0, "отменённый турнир не держит Update site"
@@ -1049,7 +1049,7 @@ async def mtt_server():
         assert (await admin({"action": "delete", "id": tid}, {"X-Profile": tok}))[0] == 403
         st, r = await admin({"action": "delete", "id": tid})
         assert st == 200 and all(t["id"] != tid for t in r["list"])
-        assert server.profiles.mtt_get(tid)["status"] == "deleted" and server.MTT is None
+        assert server.profiles.mtt_get(tid)["status"] == "deleted" and server.featured_mtt() is None
         r = await c.get("/api/mtt", headers={"X-Profile": tok})
         j = await r.json()
         assert j["active"] is None and all(t["id"] != tid for t in j["past"])
@@ -1060,10 +1060,10 @@ async def mtt_server():
         bid = r["id"]
         assert (await admin({"action": "open", "id": bid}))[0] == 200
         assert (await admin({"action": "add_bots", "id": bid, "n": 3}))[0] == 200
-        assert server.MTT.find(name="Bot#1") is not None
-        assert (await admin({"action": "remove_bots", "id": bid}))[0] == 200 and not server.MTT.entries
+        assert server.featured_mtt().find(name="Bot#1") is not None
+        assert (await admin({"action": "remove_bots", "id": bid}))[0] == 200 and not server.featured_mtt().entries
         assert (await admin({"action": "cancel", "id": bid}))[0] == 200
-    server.MTT = None
+    server.MTTS.clear()
 
 
 def stale_seat():
@@ -1096,13 +1096,13 @@ async def mtt_inputs():
     assert tournament.validate_config({"stack": 1e400})[1]
     assert tournament.validate_config({"levels": [{"sb": 1, "bb": 10 ** 12, "ante": 0}]})[1]
     assert tournament.validate_config({"points": [10 ** 20]})[1]
-    server.MTT = None
+    server.MTTS.clear()
     async with TestClient(TestServer(server.make_app())) as c:
         for bad in ("NaN", "Infinity", 1e300, 1.0):
             body = '{"action": "create", "name": "x", "config": {}, "starts_at": %s}' % bad
             r = await c.post("/api/mtt/admin", data=body, headers={**OWNER, "Content-Type": "application/json"})
             assert r.status == 400, (bad, r.status)
-    server.MTT = None
+    server.MTTS.clear()
 
 
 def seats_from_config():
@@ -1289,7 +1289,7 @@ def hand_log():
     import test_mtt
     from tournament import Director, default_config
     db = server.profiles.db
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -1384,15 +1384,27 @@ def hand_log():
     d.start(0.0)
     human = d.find(pid=pids[2]).player
     human.bot = True                                    # пусть за него ходит директор, как за бота
-    server.MTT = d
-    for t in d.tables.values():
-        t.on_hand_log, t.on_show_log = server.log_hand, server.log_shown
-    test_mtt.run(d, random.Random(5), on_tick=lambda dd, now: [setattr(t, "on_hand_log", server.log_hand) for t in dd.tables.values()])
+    server.MTTS[d.tid] = d
+    # второй турнир в то же время (их может быть несколько): у его раздач свой номер турнира
+    d2 = Director(78, "Log MTT 2", default_config(stack=500, seats=4, level_seconds=30, test=True), rnd=random.Random(6), bot_delay=(0, 0))
+    d2.add_bots(6)
+    d2.start(0.0)
+    server.MTTS[d2.tid] = d2
+    assert {t.tid for t in d.tables.values()} == {77} and {t.tid for t in d2.tables.values()} == {78}
+    for dd in (d, d2):
+        for t in dd.tables.values():
+            t.on_hand_log, t.on_show_log = server.log_hand, server.log_shown
+    hook = lambda dd, now: [setattr(t, "on_hand_log", server.log_hand) for t in dd.tables.values()]
+    test_mtt.run(d2, random.Random(6), on_tick=hook)
+    test_mtt.run(d, random.Random(5), on_tick=hook)
     mh = db.execute("SELECT * FROM hands WHERE kind = 'mtt' AND tid = 77").fetchall()
     assert mh and all(r["test"] == 1 for r in mh), len(mh)
+    mh2 = db.execute("SELECT tid, tbl FROM hands WHERE kind = 'mtt' AND tid IN (77, 78)").fetchall()
+    assert any(r["tid"] == 78 for r in mh2)
+    assert all(r["tbl"].startswith(f"m{r['tid']}-") for r in mh2), "раздача записана своему турниру"
     hpm = db.execute("SELECT DISTINCT pid FROM hand_players WHERE hand_id IN (SELECT id FROM hands WHERE tid = 77)").fetchall()
     assert [r["pid"] for r in hpm] == [pids[2]], [r["pid"] for r in hpm]         # боты без строк
-    server.MTT = None
+    server.MTTS.clear()
     # ключи мест нигде в базе: ни в таблицах, ни в сжатых раздачах
     for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
         for rr in db.execute(f"SELECT * FROM {name}").fetchall():
@@ -1407,6 +1419,44 @@ def hand_log():
     print(f"раздачи в базе: кэш и турнир ({len(mh)} раздач MTT), флажки, показ после раздачи, без ключей мест: OK")
 
 
+def mtt_many_core():
+    """Несколько турниров в памяти сервера: каждый стол находит своего директора, слоты считаются по всем
+    открытым турнирам, «Signed up» — по каждому турниру в регистрации; закончившийся слот не занимает."""
+    import random
+    from tournament import Director, default_config
+    server.MTTS.clear()
+    ds = []
+    for tid in (501, 502, 503):
+        d = Director(tid, f"Many {tid}", default_config(stack=500, seats=4, test=True), rnd=random.Random(tid), bot_delay=(0, 0))
+        assert d.register(4242, "Multi") is None
+        d.add_bots(5)
+        server.MTTS[tid] = d
+        ds.append(d)
+    a, b, c = ds
+    assert server.slots(4242) == 3, "каждый открытый турнир — свой слот"
+    assert [r["name"] for r in server.my_tables(4242) if r.get("registered")] == ["Many 501", "Many 502", "Many 503"]
+    a.start(0.0)
+    b.start(0.0)
+    assert server.featured_mtt() is a and server.mtt_live()
+    for d in (a, b):
+        for code, t in d.tables.items():
+            assert server.director_of(t) is d and server.find_table(code) is t
+    assert not set(a.tables) & set(b.tables)
+    assert len(server.all_tables(active_only=True)) == len(server.TABLES) + len(a.tables) + len(b.tables)
+    assert server.slots(4242) == 3 and [r["name"] for r in server.my_tables(4242) if r.get("registered")] == ["Many 503"]
+    mine = [r for r in server.my_tables(4242) if r["code"]]
+    assert {r["code"].split("-")[0] for r in mine} == {"m501", "m502"}, "места в двух идущих турнирах"
+    # табло стола — своего турнира
+    t2 = next(iter(b.tables.values()))
+    assert server.tournament.table_banner(server.director_of(t2), t2, 4242, 1.0)["name"] == "Many 502"
+    c.cancel(1.0)
+    assert server.slots(4242) == 2, "отменённый турнир слот не держит"
+    assert server.director_of(server.engine.Table("x", small_blind=1, big_blind=2, min_buyin=0, max_buyin=100)) is None
+    server.MTTS.clear()
+    assert server.featured_mtt() is None and not server.mtt_live()
+    print("несколько турниров в памяти: столы, слоты, «Signed up», табло — каждый у своего турнира: OK")
+
+
 def mtt_diddy():
     """Diddy points из турнира: bad beat в турнирной раздаче добавляет только Diddy-столбцы (не раздачи, победы,
     фишки); пробный турнир и боты — ничего; игрок только с турнирными очками есть в рейтинге."""
@@ -1419,12 +1469,13 @@ def mtt_diddy():
     hand = {"no": 1, "bb": 100, "pot": 2000, "players": [{"seat": 0, "pid": pid, "pos": "BTN", "stack": 1000, "end": 2000},
                                                        {"seat": 1, "pid": None, "pos": "BB", "stack": 1000, "end": 0}],
             "events": [], "board": [], "winners": [0], "badbeats": [{"seat": 1, "equity": 80, "by": {0: 1}}]}
-    was = server.MTT
+    t.tid = 99
+    was = dict(server.MTTS)
     try:
-        server.MTT = types.SimpleNamespace(tid=99, cfg={"test": True})
+        server.MTTS[99] = types.SimpleNamespace(tid=99, cfg={"test": True})
         server.log_hand(t, dict(hand))
         assert tuple(st()) == (0, 0, 0, 0, 0, 0, 0), tuple(st())                 # пробный турнир — ничего
-        server.MTT = types.SimpleNamespace(tid=99, cfg={"test": False})
+        server.MTTS[99] = types.SimpleNamespace(tid=99, cfg={"test": False})
         server.log_hand(t, dict(hand))
         r = st()
         assert (r["hands"], r["wins"], r["profit"], r["best_pot"]) == (0, 0, 0, 0), tuple(r)   # фишки турнира — не в кэш
@@ -1432,7 +1483,8 @@ def mtt_diddy():
         lb = server.profiles.leaderboard()
         assert any(x["id"] == pid and x["diddy"] > 0 for x in lb), "игрок только с турнирными Diddy points — в рейтинге"
     finally:
-        server.MTT = was
+        server.MTTS.clear()
+        server.MTTS.update(was)
     print("Diddy points из турниров: только bad beat'ы, пробные и боты не считаются, рейтинг видит турнирных: OK")
 
 
@@ -1646,7 +1698,7 @@ async def wallet_tables():
     (нечем — sit out); перезапуск посреди раздачи, старый снимок, стол убран из настроек — фишки не пропали и не задвоились."""
     P = server.profiles
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
@@ -1927,7 +1979,7 @@ async def wallet_stuck_queue():
     убирает невозможное — снимки и посадки дальше работают, журнал сходится."""
     P = server.profiles
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     A, C = server.TABLES["10"], server.TABLES["4"]
     for t in server.TABLES.values():
         for p in t.players():
@@ -2009,7 +2061,7 @@ async def lobby_sit():
     отказ — sit_failed с текстом; окно стола потом находит своё место по профилю."""
     P = server.profiles
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     C = server.TABLES["1"]
     for t in server.TABLES.values():
         for p in t.players():
@@ -2076,7 +2128,7 @@ async def wallet_offload():
     без баланса включить нельзя."""
     P = server.profiles
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     C = server.TABLES["4"]
     for t in server.TABLES.values():
         for p in t.players():
@@ -2264,7 +2316,7 @@ async def mtt_admin_role():
     """Админ турниров (mtt_admins): пульт турниров — можно, всё остальное хозяйское — 403/404. Пустой список — как раньше."""
     import tournament
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     keep = server.MTT_ADMINS
     try:
         async with TestClient(TestServer(server.make_app())) as c:
@@ -2342,7 +2394,7 @@ async def mtt_admin_role():
             assert (await c.get("/api/admin/state", headers=OWNER)).status == 200
     finally:
         server.MTT_ADMINS = keep
-        server.MTT = None
+        server.MTTS.clear()
     print("mtt admin role ok")
 
 
@@ -2351,7 +2403,7 @@ async def mtt_edit_and_currency():
     import tournament
     profiles = server.profiles
     server.fails.clear()
-    server.MTT = None
+    server.MTTS.clear()
     keep = server.MTT_ADMINS
     try:
         async with TestClient(TestServer(server.make_app())) as c:
@@ -2417,13 +2469,13 @@ async def mtt_edit_and_currency():
             assert r["active"]["buy_in"] == 1225
             assert profiles.mtt_get(euro)["name"] == "Euro Cup XL"
             # без изменений — в лог не пишем
-            n = len(server.MTT.events)
+            n = len(server.featured_mtt().events)
             assert (await admin({"action": "rename", "id": euro, "name": "Euro Cup XL", "currency": "EUR"}, A))[0] == 200
-            assert len(server.MTT.events) == n
+            assert len(server.featured_mtt().events) == n
             assert (await admin({"action": "cancel", "id": euro}))[0] == 200
     finally:
         server.MTT_ADMINS = keep
-        server.MTT = None
+        server.MTTS.clear()
     print("пульт: правка названия и валюты (и у законченного), итоги не меняются; новые турниры в евро: OK")
 
 
@@ -2446,6 +2498,7 @@ def main():
     asyncio.run(cash_restart())
     names_look_alike()
     hand_log()
+    mtt_many_core()
     mtt_diddy()
     asyncio.run(stats_api())
     asyncio.run(mtt_server())
