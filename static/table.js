@@ -1543,6 +1543,11 @@ function renderMttBar(s) {
   $("mp-next").hidden = !nb;
   $("mp-next").textContent = nb ? `next hand ${nb}` : "";
   $("mttpanel").hidden = false;
+  // Над плашкой — название турнира и номер стола (на компьютере шапки нет; два турнира — два окна, их легко спутать)
+  const tm = /^(.*) · table (\d+)$/.exec(s.table_name || "") || [null, s.table_name || "", ""];
+  const tb = el("b", "", tm[1]);
+  tb.dataset.notr = "";
+  $("mp-tname").replaceChildren(el("i", "mp-dot"), tb, ...(tm[2] ? [el("span", "", ` · table ${tm[2]}`)] : []));
   // В плашке только 4 ячейки; название турнира и блайнды — в шапке и в подробной панели
   $("mp-level").textContent = `Level ${m.level}`;
   const running = m.status === "running";

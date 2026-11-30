@@ -1388,6 +1388,13 @@ body.mtt #ledgerbtn, body.mtt #invite { display: none; }
   transition: border-color .15s;
 }
 .mp-bar:hover, .mttpanel.open .mp-bar { border-color: #9d6bff88; }
+/* над плашкой: «● Friday €25 NLH · table 1» — в каком ты турнире (макет дизайнера 2026-11-30) */
+.mp-tname { display: flex; align-items: center; gap: 6px; max-width: 320px; margin: 0 0 -1px 2px; font: 600 13px/1.2 var(--font-display, 'Inter Tight', sans-serif);
+  color: #cfc6e4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px #000c; }
+.mp-tname b { color: #fff; font-weight: 800; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; }
+.mp-tname .mp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ff6b81; box-shadow: 0 0 8px #ff6b81aa; }
+.mp-tname:empty { display: none; }
+body.portrait .mp-tname { display: none; }            /* телефон вертикально: название уже в шапке */
 .mp-bar:focus-visible { outline: 2px solid var(--accent, #9d6bff); outline-offset: 2px; }
 .mp-grid { display: grid; grid-template-columns: repeat(4, auto); }   /* одна строка: 4 ячейки */
 .mp-cell { display: grid; gap: 1px; padding: 5px 16px 6px; min-width: 96px; }   /* подпись сверху, число под ней — крупно */

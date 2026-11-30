@@ -363,7 +363,7 @@ function renderSeatbar() {
   $("sitoutall").onclick = () => sendLobby({ type: "away_all", value: !allAway });
   const passed = (performance.now() - myLiveAt) / 1000;
   $("mtlist").replaceChildren(...list.map((x) => {
-    const row = el("div", "mtrow" + (x.my_turn ? " turn" : "") + (x.away ? " away" : ""));
+    const row = el("div", "mtrow" + (x.my_turn ? " turn" : "") + (x.away ? " away" : "") + (x.mtt ? " mtt-t" : ""));
     const st = el("span", "mt-st");
     if (x.registered) st.textContent = "Signed up";
     else if (x.my_turn) {
@@ -371,7 +371,7 @@ function renderSeatbar() {
       chip.append(el("span", "", "Your turn"), " ", el("b", "mt-left", `${Math.max(0, Math.ceil((x.left || 0) - passed))}s`));
       chip.dataset.left = x.left || 0;
       st.append(chip);
-    } else st.textContent = x.away ? "Sitting out" : "Waiting";
+    } else st.textContent = x.paused ? "Paused" : x.away ? "Sitting out" : "Waiting";
     const name = el("span", "mt-name");
     if (x.mtt) name.append(el("span", "mt-mtt", "MTT"));
     if (x.aof) name.append(el("span", "mt-mtt aofb", "AoF"));
@@ -379,8 +379,12 @@ function renderSeatbar() {
     const tm = /^(.*) (· table \d+)$/.exec(x.name);
     const nm = el("b", "", tm ? tm[1] : x.name);
     nm.dataset.notr = "";
-    if (tm) name.append(nm, el("b", "", tm[2])); else name.append(nm);
-    name.append(el("span", "mt-meta", x.registered ? "starts soon" : `${x.game === "nlhe" ? "NLH" : x.game.toUpperCase()} · ${fmt(x.sb)}/${fmt(x.bb)}`));
+    if (tm) name.append(nm, el("b", "mt-tn", tm[2])); else name.append(nm);
+    // турнир: игра · уровень · блайнды · моё место (название турнира целиком, мета — второй строкой)
+    const g = x.game === "nlhe" ? "NLH" : String(x.game || "").toUpperCase();   // у записи в турнир игры нет
+    name.append(el("span", "mt-meta", x.registered ? (x.starts_at ? `starts ${startsText(x)}` : "starts soon")
+      : x.mtt && x.level ? `${g} · level ${x.level} · ${fmt(x.sb)}/${fmt(x.bb)}` + (x.rank ? ` · ${ordinalEn(x.rank)} of ${x.of}` : "")
+      : `${g} · ${fmt(x.sb)}/${fmt(x.bb)}`));
     const stack = el("span", "mt-stack", x.registered ? "" : fmt(x.stack));
     const acts = el("span", "mt-acts");
     if (x.code) {
@@ -389,7 +393,7 @@ function renderSeatbar() {
       acts.append(open);                                 // Open сам открывает стол окном (кнопку Pop out убрали — Саша, 2026-11-28)
     } else {
       const more = el("a", "mt-pop", "Details");
-      more.href = "#mtt";
+      more.href = x.tid ? `#mtt/${x.tid}` : "#mtt";
       acts.append(more);
     }
     row.append(st, name, stack, acts);
@@ -1274,13 +1278,27 @@ setInterval(refresh, 5000);          // лидеры и стол обновля�
 let mtt = null;
 let mttLoading = false;
 let mttAt = 0;                 // когда пришёл api/mtt (на вкладке Cash — для значка LIVE хватит раза в 30 с)
-// Значок LIVE у MTT в меню, пока турнир идёт или на паузе
+// Турниры в памяти сервера (открытые и только что закончившиеся). Старый сервер без live — один active.
+const mttLive = () => (mtt ? mtt.live || (mtt.active ? [mtt.active] : []) : []);
+const mttRunning = (a) => ["running", "paused"].includes(a.status);
+const mttPlaying = (a) => Boolean(a.me && a.me.status === "playing" && a.me.table);
+// Открытые турниры: где я играю → идущие → регистрация по времени старта (сервер уже прислал в этом порядке)
+const mttOpen = () => mttLive().filter((a) => ["registration", "running", "paused"].includes(a.status));
+// моё место по фишкам среди оставшихся (из списка игроков турнира)
+const mttRank = (a) => (a.players || []).filter((p) => p.status === "playing").findIndex((p) => p.me) + 1;
+// мой стол турнира из сводки My tables: «твой ход» и секунды
+const mttMyRow = (a) => myList().find((x) => x.code && x.tid === a.id);
+const mttGame = (a) => (a.game === "nlhe" ? "NLH" : String(a.game || "").toUpperCase());
+const tableNo = (code) => String(code || "").split("-").pop();
+// Значок LIVE у MTT в меню: горит, если идёт хоть один турнир; идёт больше одного — с числом
 function navLive() {
   const a = document.querySelector('#nav a[data-view="mtt"]');
-  const on = Boolean(mtt && mtt.active && ["running", "paused"].includes(mtt.active.status));
+  const n = mttLive().filter(mttRunning).length;
   let b = a.querySelector(".navlive");
-  if (on && !b) a.append(el("span", "navlive", "LIVE"));
-  if (!on && b) b.remove();
+  if (!n) { if (b) b.remove(); return; }
+  if (!b) { b = el("span", "navlive"); a.append(b); }
+  b.replaceChildren(el("span", "nl-w", "LIVE"), ...(n > 1 ? [el("b", "nl-c", String(n))] : []));
+  b.classList.toggle("multi", n > 1);
 }
 async function loadMtt() {
   if (mttLoading) return;
@@ -1297,8 +1315,8 @@ function inDays(ts) {
   const d = Math.round((new Date(ts * 1000).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
   return d <= 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`;
 }
-async function mttAct(action) {
-  try { await api("POST", `api/mtt/${mtt.active.id}/${action}`, {}); await loadMtt(); refresh(); }
+async function mttAct(action, id) {
+  try { await api("POST", `api/mtt/${id}/${action}`, {}); await loadMtt(); refresh(); }
   catch (e) { toast(e.message); }
 }
 function ordinalEn(n) {
@@ -1319,10 +1337,11 @@ function placeSeatbar(view) {
   if (view === "home") { if (bar.parentElement.id !== "rd-mytables") $("rd-mytables").prepend(bar); }
   else if (bar.previousSibling !== seatSpot) seatSpot.after(bar);
 }
-// Законченные турниры для списков: прошлые + только что закончившийся (он ещё «активный»)
+// Законченные турниры для списков: прошлые + только что закончившиеся (они ещё в live)
 function mttResults() {
-  const a = mtt && mtt.active, res = mtt ? [...mtt.past] : [];
-  if (a && a.status === "finished" && a.results) {
+  const res = mtt ? [...mtt.past] : [];
+  for (const a of mttLive()) {
+    if (a.status !== "finished" || !a.results || res.some((r) => r.id === a.id)) continue;
     const mine = a.results.find((r) => data.me && r.pid === data.me.id);
     res.unshift({ id: a.id, name: a.name, players: a.results.length, winner: (a.results.find((r) => r.place === 1) || {}).name,
                   me: mine ? { place: mine.place } : null });
@@ -1331,26 +1350,45 @@ function mttResults() {
 }
 const startsText = (a) => (a.starts_at ? `${inDays(a.starts_at)} ${new Date(a.starts_at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "start by the owner");
 function renderHome() {
-  // 1. «Сейчас»: идущий турнир / ближайший с кнопкой
-  const a = mtt && mtt.active, me = a && a.me, top = $("rd-nowtop");
-  const nameLine = (cls) => { const n = el("div", cls); n.append(cardLink(a.id, a.name)); n.dataset.notr = ""; return n; };
-  if (a && ["running", "paused"].includes(a.status)) {
-    const left = el("div");
-    const rank = a.players.filter((p) => p.status === "playing").findIndex((p) => p.me) + 1;
-    left.append(el("span", "st st-" + a.status, a.status === "paused" ? "Paused" : `Running · level ${a.level}`), nameLine("rd-big"),
-                el("span", "muted small", `${nfmt(a.sb)}/${nfmt(a.bb)} · ${a.left} of ${a.entrants} left` + (rank && me && me.status === "playing" ? ` · you are ${ordinalEn(rank)}` : "")));
-    let b;
-    if (me && me.status === "playing" && me.table) { b = el("a", "go", "Back to table"); b.href = `table?t=${encodeURIComponent(me.table)}`; }
-    else { b = el("a", "go ghost", "Watch"); b.href = `#mtt/${a.id}`; }
-    top.replaceChildren(left, b);
-  } else if (a && a.status === "registration") {
-    const left = el("div");
-    left.append(el("span", "st st-coming", "Coming up"), nameLine("rd-big"), el("span", "muted small", `${startsText(a)} · ${a.entrants} registered`));
+  // 1. «Сейчас»: строка на каждый открытый турнир (до 3), у каждой своя кнопка
+  const top = $("rd-nowtop"), list = mttOpen(), multi = list.length > 1;
+  top.classList.toggle("multi", multi);
+  const rowOf = (a) => {
+    const r = el("div", "now-row" + (mttPlaying(a) ? " mine" : ""));
+    const left = el("div", "now-l");
+    const nm = el("div", multi ? "rd-big small" : "rd-big");
+    nm.append(cardLink(a.id, a.name));
+    nm.dataset.notr = "";
+    const me = a.me, my = mttMyRow(a), rank = mttRank(a);
+    let st, meta;
+    if (mttRunning(a)) {
+      st = el("span", "st st-" + a.status, a.status === "paused" ? "Paused" : `Running · level ${a.level}`);
+      meta = `${nfmt(a.sb)}/${nfmt(a.bb)} · ${a.left} of ${a.entrants} left` + (rank && mttPlaying(a) ? ` · you are ${ordinalEn(rank)}` : "");
+    } else {
+      st = el("span", "st st-coming", "Coming up");
+      meta = `${startsText(a)} · ${a.entrants} registered`;
+    }
+    const stl = el("div", "now-st");
+    stl.append(st);
+    if (my && my.my_turn) stl.append(el("span", "now-turn", "Your turn"));
+    left.append(stl, nm, el("span", "muted small", meta));
     let b = null;
-    if (me) b = el("span", "youin", "✓ You're in");
-    else if (a.can_register) { b = el("button", "go", "Register"); b.type = "button"; b.onclick = () => mttAct("register"); }
-    top.replaceChildren(left, ...(b ? [b] : []));
-  } else top.replaceChildren(el("p", "muted rd-nonow", mtt ? "No tournament right now." : ""));
+    if (mttPlaying(a)) {
+      b = el("a", "go", multi ? `Back to table ${tableNo(me.table)}` : "Back to table");
+      b.href = `table?t=${encodeURIComponent(me.table)}`;
+      if (my && my.my_turn) b.classList.add("hot");
+    } else if (mttRunning(a)) { b = el("a", "go ghost", "Watch"); b.href = `#mtt/${a.id}`; }
+    else if (me) b = el("span", "youin", "✓ You're in");
+    else if (a.can_register) { b = el("button", "go", "Register"); b.type = "button"; b.onclick = () => mttAct("register", a.id); }
+    r.append(left, ...(b ? [b] : []));
+    return r;
+  };
+  if (list.length) top.replaceChildren(...list.map(rowOf));
+  else top.replaceChildren(el("p", "muted rd-nonow", mtt ? "No tournament right now." : ""));
+  // яркая кнопка — одна: у стола, где мой ход (или у первого турнира, где играю); остальные «Back to table» — контуром
+  const gos = [...top.querySelectorAll(".now-row.mine .go")];
+  const main = gos.find((g) => g.classList.contains("hot")) || gos[0];
+  gos.forEach((g) => g.classList.toggle("ghost", g !== main));
   // мои столы: полоса My tables (её двигает placeSeatbar) или подсказка с Quick seat
   const box = $("rd-mytables");
   let hint = box.querySelector(".rd-notable");
@@ -1362,7 +1400,7 @@ function renderHome() {
     renderQuick();                                     // адрес стола для новой ссылки Quick seat
   }
   hint.hidden = !$("seatbar").hidden;
-  // 2. «Tournaments»: идущий / ближайший + 3 последних итога
+  // 2. «Tournaments»: все открытые + 3 последних итога
   const rows = [];
   const row = (st, stTxt, id, name, right) => {
     const r = el("div", "rd-trow");
@@ -1372,7 +1410,7 @@ function renderHome() {
     r.append(el("span", "st st-" + st, stTxt), n, el("span", "muted small", right));
     return r;
   };
-  if (a && a.status !== "finished") {
+  for (const a of list) {
     const reg = a.status === "registration";
     rows.push(row(reg ? "coming" : a.status, reg ? "Soon" : a.status === "paused" ? "Paused" : "Live", a.id, a.name,
                   reg ? `${a.entrants} registered` : `lvl ${a.level} · ${a.left} left`));
@@ -1402,13 +1440,23 @@ function placeMttCard() {
 }
 matchMedia(PHONE_Q).addEventListener("change", () => { if (data && data.me && currentView() === "mtt") { placeMttCard(); renderMtt(); } });
 
-// Список турниров: «Сейчас» (идущий / ближайший) и «Итоги» (до 6 прошлых); выбранный подсвечен
+// Список турниров: «Now» (идущие), «Coming up» (регистрация), «Results» (до 6 прошлых); выбранный подсвечен.
+// У турнира, где я, — метка: Playing · table 2 · 5th of 9 / Your turn · table 1 / ✓ You're in
+function mttMeTag(a) {
+  if (mttPlaying(a)) {
+    const my = mttMyRow(a), rank = mttRank(a), tag = el("span", "mt-me play");
+    if (my && my.my_turn) { tag.classList.add("turn"); tag.append(el("b", "", "Your turn"), ` · table ${tableNo(a.me.table)}`); }
+    else tag.append(el("b", "", "Playing"), ` · table ${tableNo(a.me.table)}` + (rank ? ` · ${ordinalEn(rank)} of ${a.left}` : ""));
+    return tag;
+  }
+  if (a.me && a.me.status === "registered") return el("span", "mt-me in", "✓ You're in");
+  return null;
+}
 function renderMtt() {
   if (!mtt) return;
-  const a = mtt.active;
   const sel = (/^#mtt\/(\d+)$/.exec(location.hash) || [])[1];
-  const item = (id, st, stTxt, name, sub, right) => {
-    const x = el("a", "rd-mit" + (String(id) === sel ? " on" : ""));
+  const item = (id, st, stTxt, name, sub, right, tag) => {
+    const x = el("a", "rd-mit" + (String(id) === sel ? " on" : "") + (tag ? (tag.classList.contains("in") ? " mine-in" : " mine") : ""));
     x.href = `#mtt/${id}`;
     const top = el("div", "rd-mtop");
     top.append(el("span", "st st-" + st, stTxt));
@@ -1416,6 +1464,7 @@ function renderMtt() {
     const n = el("b", "", name);
     n.dataset.notr = "";
     x.append(top, n, el("span", "muted small", sub));
+    if (tag) x.append(tag);
     return x;
   };
   const head = el("div", "head");
@@ -1426,28 +1475,54 @@ function renderMtt() {
     head.append(adm);
   }
   const items = [];
-  if (a && a.status !== "finished") {
-    const live = a.status !== "registration";
-    items.push(el("div", "rd-msec", live ? "Now" : "Coming up"),
-               item(a.id, live ? a.status : "coming", live ? (a.status === "paused" ? "Paused" : "Live") : "Soon", a.name,
-                    live ? `level ${a.level} · ${nfmt(a.sb)}/${nfmt(a.bb)} · ${a.left} of ${a.entrants} left` : `${startsText(a)} · ${a.entrants} registered`,
-                    a.buy_in ? usd(a.prize_pool + (a.pko ? a.bounty_pool || 0 : 0), a.currency) : "Free"));   // PKO: весь фонд вместе с баунти
-  } else items.push(el("p", "muted small rd-mnone", "No tournaments planned. Ask Sanya to set one up!"));
+  const list = mttOpen(), now = list.filter(mttRunning), soon = list.filter((a) => a.status === "registration");
+  const prize = (a) => (a.buy_in ? usd(a.prize_pool + (a.pko ? a.bounty_pool || 0 : 0), a.currency) : "Free");   // PKO: весь фонд вместе с баунти
+  if (now.length) {
+    items.push(el("div", "rd-msec", now.length > 1 ? `Now · ${now.length}` : "Now"),
+               ...now.map((a) => item(a.id, a.status, a.status === "paused" ? "Paused" : "Live", a.name,
+                                      `level ${a.level} · ${nfmt(a.sb)}/${nfmt(a.bb)} · ${a.left} of ${a.entrants} left`, prize(a), mttMeTag(a))));
+  }
+  if (soon.length) {
+    items.push(el("div", "rd-msec", "Coming up"),
+               ...soon.map((a) => item(a.id, "coming", "Soon", a.name, `${startsText(a)} · ${a.entrants} registered`, prize(a), mttMeTag(a))));
+  }
+  if (!list.length) items.push(el("p", "muted small rd-mnone", "No tournaments planned. Ask Sanya to set one up!"));
   const res = mttResults();
   if (res.length) {
     items.push(el("div", "rd-msec", "Results"),
                ...res.slice(0, 6).map((r) => item(r.id, "finished", "Ended", r.name, `🏆 ${r.winner || "—"} · ${r.players} players`, r.me ? ordinalEn(r.me.place) : "")));
   }
   $("rd-mlist").replaceChildren(head, ...items);
-  // компьютер: без номера в адресе открываем идущий / ближайший (или последний закончившийся)
+  // компьютер: без номера в адресе открываем первый из списка (или последний закончившийся)
   placeMttCard();
-  const first = a ? a.id : res[0] && res[0].id;
+  const first = list[0] ? list[0].id : res[0] && res[0].id;
   if (!sel && first && !matchMedia(PHONE_Q).matches && currentView() === "mtt") {
     history.replaceState(null, "", `#mtt/${first}`);
     if (window.syncMttCard) syncMttCard();
     $("rd-mlist").querySelectorAll(".rd-mit").forEach((x) => x.classList.toggle("on", x.getAttribute("href") === `#mtt/${first}`));
   }
+  mttAlsoNote();
 }
+// Карточка турнира: «ты играешь и в другом турнире» — сверху полоса с кнопкой к тому столу
+function mttAlsoNote() {
+  const card = document.querySelector("#mttinfo .ticard");
+  if (!card) return;
+  const sel = Number((/^#mtt\/(\d+)$/.exec(location.hash) || [])[1]);
+  const other = sel ? mttLive().filter((a) => a.id !== sel && mttPlaying(a) && mttRunning(a)) : [];
+  let box = card.querySelector(".mt-also");
+  if (!other.length) { if (box) box.remove(); return; }
+  if (!box) { box = el("div", "mt-also"); card.prepend(box); }
+  box.replaceChildren(...other.map((a) => {
+    const line = el("div", "mt-also-row");
+    const n = el("b", "", a.name);
+    n.dataset.notr = "";
+    const go = el("a", "go mt-also-go", "Back to that table");
+    go.href = `table?t=${encodeURIComponent(a.me.table)}`;
+    line.append(el("span", "mt-also-i", "♠"), el("span", "", "You're also playing "), n, el("span", "muted", ` · table ${tableNo(a.me.table)}`), go);
+    return line;
+  }));
+}
+window.addEventListener("hashchange", () => setTimeout(mttAlsoNote, 0));
 
 // ---------- баланс Đ (кошелёк): карточка в меню, таблетка на телефоне, Collect, вкладка Richest ----------
 // Сервер присылает {balance, left (секунд до Collect), claim, period}; отсчёт идёт от времени, когда пришло.

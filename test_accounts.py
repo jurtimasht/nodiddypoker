@@ -1169,6 +1169,7 @@ async def mtt_windows_many():
         lob = [m for m in await drain(lobby)]
         mt = [m for m in lob if m["type"] == "my_tables"]
         assert mt and {x.get("tid") for x in mt[-1]["tables"] if x["code"]} == {701, 702}, mt[-1:]
+        assert all(x["level"] == 1 and 1 <= x["rank"] <= x["of"] == 7 for x in mt[-1]["tables"] if x["code"]), "уровень и место"
         lconn = next(x for x in server.connections if x.lobby and x.profile and x.profile["id"] == pid)
         held = lconn.player
         assert held in (pa, pb)
@@ -2538,7 +2539,7 @@ async def mtt_admin_role():
             r = await c.get("/api/mtt/admin", headers=A)
             assert r.status == 200
             got = await r.json()
-            assert set(got) == {"live", "active", "list", "defaults", "templates"}, got.keys()   # ничего хозяйского
+            assert set(got) == {"live", "active", "max_live", "list", "defaults", "templates"}, got.keys()   # ничего хозяйского
             assert (await c.get("/api/mtt/admin", headers=P)).status == 403
             r = await c.post("/api/mtt/admin", json={"action": "create", "name": "Boss Cup", "config": cfg}, headers=A)
             assert r.status == 200
