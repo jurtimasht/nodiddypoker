@@ -1066,6 +1066,61 @@ async def mtt_server():
     server.MTTS.clear()
 
 
+async def mtt_api_many():
+    """API при нескольких открытых турнирах (лимит в тесте временно 2): /api/mtt и пульт отдают live — все турниры,
+    active — первый из live (для старых вкладок); запись, карточка и действия пульта — по номеру турнира;
+    прошлые не повторяют турниры из live; сверх лимита — 409."""
+    import tournament
+    server.fails.clear()
+    server.MTTS.clear()
+    keep = server.MAX_LIVE_MTT
+    server.MAX_LIVE_MTT = 2
+    try:
+        async with TestClient(TestServer(server.make_app())) as c:
+            async def admin(body):
+                r = await c.post("/api/mtt/admin", json=body, headers=OWNER)
+                return r.status, await r.json()
+            r = await c.post("/api/register", json={"name": "ManyCid", "password": "secret12", "invite": "Royal Flush"})
+            me = {"X-Profile": (await r.json())["token"]}
+            cfg = tournament.default_config(stack=1000, seats=4, level_seconds=60, turn_seconds=15, test=True)
+            tids = []
+            for name in ("Early", "Late", "Third"):
+                st, r = await admin({"action": "create", "name": name, "config": cfg})
+                tids.append(r["id"])
+            a, b, third = tids
+            assert (await admin({"action": "open", "id": a}))[0] == 200
+            st, r = await admin({"action": "open", "id": b})
+            assert st == 200 and [x["id"] for x in r["live"]] == [a, b] and r["active"]["id"] == b
+            assert (await admin({"action": "open", "id": third}))[0] == 409, "сверх лимита — нельзя"
+            for tid in (a, b):
+                r = await c.post(f"/api/mtt/{tid}/register", json={}, headers=me)
+                body = await r.json()
+                assert r.status == 200 and body["active"]["id"] == tid, (r.status, body, sorted(server.MTTS))
+            assert (await admin({"action": "add_bots", "id": b, "n": 3}))[0] == 200
+            st, r = await admin({"action": "start", "id": b})
+            assert st == 200 and r["active"]["id"] == b and r["active"]["status"] == "running"
+            r = await (await c.get("/api/mtt", headers=me)).json()
+            assert [x["id"] for x in r["live"]] == [b, a], "сначала турнир, где я играю"
+            assert r["active"]["id"] == a, "active — как раньше: первый открытый"
+            assert not {x["id"] for x in r["past"]} & {a, b}
+            for tid in (a, b):
+                card = await (await c.get(f"/api/mtt/{tid}", headers=me)).json()
+                assert card["id"] == tid
+            r = await (await c.get("/api/mtt/admin", headers=OWNER)).json()
+            assert {x["id"] for x in r["live"]} == {a, b}
+            assert server.slots(server.profiles.by_name("ManyCid")["id"]) == 2
+            st, r = await admin({"action": "pause", "id": b})
+            assert st == 200 and server.MTTS[b].status == "paused" and server.MTTS[a].status == "registration"
+            for tid in (a, b):
+                assert (await admin({"action": "cancel", "id": tid}))[0] == 200
+            assert (await admin({"action": "open", "id": third}))[0] == 200, "отменённые место не держат"
+            assert (await admin({"action": "cancel", "id": third}))[0] == 200
+    finally:
+        server.MAX_LIVE_MTT = keep
+        server.MTTS.clear()
+    print("API нескольких турниров: live и active, запись/карточка/пульт по номеру, лимит открытых — 409: OK")
+
+
 def stale_seat():
     """Вкладка помнит место, где игрока уже нет (вылетел/пересажен/ушёл), — ходить за нового игрока нельзя."""
     t = __import__("engine").Table("stale", 5, 10, min_buyin=10, max_buyin=10_000)
@@ -2403,7 +2458,7 @@ async def mtt_admin_role():
             r = await c.get("/api/mtt/admin", headers=A)
             assert r.status == 200
             got = await r.json()
-            assert set(got) == {"active", "list", "defaults", "templates"}, got.keys()   # ничего хозяйского
+            assert set(got) == {"live", "active", "list", "defaults", "templates"}, got.keys()   # ничего хозяйского
             assert (await c.get("/api/mtt/admin", headers=P)).status == 403
             r = await c.post("/api/mtt/admin", json={"action": "create", "name": "Boss Cup", "config": cfg}, headers=A)
             assert r.status == 200
@@ -2545,6 +2600,7 @@ def main():
     mtt_diddy()
     asyncio.run(stats_api())
     asyncio.run(mtt_server())
+    asyncio.run(mtt_api_many())
     stale_seat()
     asyncio.run(mtt_inputs())
     asyncio.run(fair_shuffle())

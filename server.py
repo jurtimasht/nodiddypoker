@@ -1499,6 +1499,21 @@ async def api_news(request):
 
 
 # ---------- API турнира ----------
+def mtt_live_views(request, admin=False):
+    """Все турниры в памяти (открытые и недавно закончившиеся) для поля «live»: где я играю → идущие →
+    регистрация по времени старта → закончившиеся."""
+    me = me_from(request)
+    pid = me["id"] if me else None
+    now = time.time()
+
+    def order(d):
+        e = d.find(pid=pid) if pid is not None else None
+        rank = 0 if e is not None and e.status == "playing" and d.status in ("running", "paused") else \
+            1 if d.status in ("running", "paused") else 2 if d.status == "registration" else 3
+        return (rank, d.starts_at or float("inf") if rank == 2 else 0, d.tid)
+    return [tournament.public_view(d, now, pid, admin=admin) for d in sorted(MTTS.values(), key=order)]
+
+
 def mtt_view(request, admin=False, d=None):
     """Вид турнира d (по умолчанию — featured_mtt(): для старого поля «active»)."""
     me = me_from(request)
@@ -1525,7 +1540,9 @@ async def api_mtt(request):
                      "pool": sum(r["paid"] for r in rows),
                      "me": {"place": mine["place"], "points": mine["points"], "trophy": mine["trophy"],
                             "prize": mine["prize"], "paid": mine["paid"]} if mine else None})
-    return web.json_response({"active": mtt_view(request), "past": past, "leaders": profiles.mtt_leaderboard()},
+    # live — все турниры в памяти; active — первый из них для старых вкладок (убрать через неделю после включения)
+    return web.json_response({"live": mtt_live_views(request), "active": mtt_view(request), "past": past,
+                              "leaders": profiles.mtt_leaderboard()},
                              headers={"Cache-Control": "private, no-store"})
 
 
@@ -1586,7 +1603,7 @@ async def api_mtt_player(request):
     d.maybe_save(time.time(), force=True)
     await mtt_after_tick(d)
     await push_my_tables({me["id"]})
-    return web.json_response({"active": mtt_view(request, d=d)})
+    return web.json_response({"active": mtt_view(request, d=d), "live": mtt_live_views(request)})
 
 
 async def api_mtt_admin_get(request):
@@ -1597,7 +1614,7 @@ async def api_mtt_admin_get(request):
         r.pop("state", None)                          # снимок большой и пульту не нужен
         if r["status"] == "finished":
             r["results"] = profiles.mtt_results(r["id"])
-    return web.json_response({"active": mtt_view(request, admin=True), "list": rows,
+    return web.json_response({"live": mtt_live_views(request, admin=True), "active": mtt_view(request, admin=True), "list": rows,
                               "defaults": tournament.default_config(), "templates": tournament.TEMPLATES},
                              headers={"Cache-Control": "private, no-store"})
 
@@ -1671,6 +1688,7 @@ async def api_mtt_admin(request):
         out = {"list": profiles.mtt_list(30, drafts=True)}
         if live:
             out["active"] = mtt_view(request, admin=True, d=d)
+            out["live"] = mtt_live_views(request, admin=True)
         return web.json_response(out)
     if action == "delete":
         # Черновик — стираем совсем. Законченный или отменённый — убираем из всех списков (итоги остаются в рейтинге).
@@ -1701,7 +1719,7 @@ async def api_mtt_admin(request):
         d.event("admin", f"👤 {admin_who(request)} · open registration")
         d.maybe_save(now, force=True)
         MTTS[tid] = d
-        return web.json_response({"active": mtt_view(request, admin=True, d=d)})
+        return web.json_response({"active": mtt_view(request, admin=True, d=d), "live": mtt_live_views(request, admin=True)})
     d = MTTS.get(tid)
     if d is None:
         return err("This tournament is not open.", 404)
@@ -1742,7 +1760,7 @@ async def api_mtt_admin(request):
     d.event("admin", f"👤 {admin_who(request)} · {admin_what(action, data, d)}")    # кто что нажал
     d.maybe_save(now, force=True)
     await mtt_after_tick(d)
-    return web.json_response({"active": mtt_view(request, admin=True, d=d)})
+    return web.json_response({"active": mtt_view(request, admin=True, d=d), "live": mtt_live_views(request, admin=True)})
 
 
 def admin_what(action, data, d):
