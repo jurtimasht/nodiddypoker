@@ -19,7 +19,7 @@ def run(director, rnd, limit=200_000, check_balance=True, on_tick=None):
         steps += 1
         assert steps < limit, "турнир не заканчивается"
         now += 1.0
-        was_idle = {c: (not t.running and t.next_hand_at is not None) for c, t in director.tables.items()}
+        was_idle = {c: (not t.running and (t.next_hand_at is not None or t.show_until)) for c, t in director.tables.items()}
         director.moves.clear()
         director.tick(now)
         # пересадка со стола, где идёт раздача, невозможна: Table.take_out() падает с assert (проверено ниже отдельно)
@@ -30,8 +30,11 @@ def run(director, rnd, limit=200_000, check_balance=True, on_tick=None):
                     t.street_end_at = 0
                 if t.runout and t.next_street_at is not None:
                     t.next_street_at = 0
-            elif was_idle.get(code) and t.next_hand_at is not None:
-                t.next_hand_at = 0                  # пауза между раздачами прошла (директор уже убрал вылетевших)
+            elif was_idle.get(code):
+                # пауза между раздачами (показ вскрытия) прошла: директор на следующем такте уберёт вылетевших
+                if t.next_hand_at is not None:
+                    t.next_hand_at = 0
+                t.show_until = 0
             t.tick()
         check(director, False)                     # баланс проверяем только сразу после директора
         if on_tick:
@@ -52,7 +55,7 @@ def check(d, check_balance=True):
         assert where.get(id(e.player)) == e.table, f"{e.name}: не там, где думает директор"
     if check_balance and d.status == "running":
         open_t = [t for c, t in d.tables.items() if c not in d.closing]
-        idle = [t for t in open_t if not t.running]
+        idle = [t for t in open_t if d.table_idle(t)]       # раздачи нет и показ вскрытия кончился
         if len(open_t) > 1 and idle:
             counts = [len(t.players()) for t in open_t]
             # стол без раздачи никогда не больше самого маленького на 2+ (иначе его бы уже разгрузили)
@@ -773,7 +776,7 @@ def check_two_at_once(seeds=6):
             for d in ds:
                 if d.status not in ("running", "paused"):
                     continue
-                was_idle = {c: (not t.running and t.next_hand_at is not None) for c, t in d.tables.items()}
+                was_idle = {c: (not t.running and (t.next_hand_at is not None or t.show_until)) for c, t in d.tables.items()}
                 d.moves.clear()
                 d.tick(now)
                 check(d)
@@ -789,8 +792,10 @@ def check_two_at_once(seeds=6):
                             t.street_end_at = 0
                         if t.runout and t.next_street_at is not None:
                             t.next_street_at = 0
-                    elif was_idle.get(code) and t.next_hand_at is not None:
-                        t.next_hand_at = 0
+                    elif was_idle.get(code):
+                        if t.next_hand_at is not None:
+                            t.next_hand_at = 0
+                        t.show_until = 0
                     t.tick()
                 check(d, False)
             assert not set(a.tables) & set(b.tables), "коды столов разных турниров не пересекаются"
@@ -805,6 +810,98 @@ def check_two_at_once(seeds=6):
             assert d.status == "finished" and len(d.alive()) == 1
             assert d.alive()[0].player.stack == d.chips_total()
     print(f"{seeds} пар турниров одновременно, один человек в обоих: фишки сходятся, столы не путаются")
+
+
+def check_bust_waits_for_showdown(seeds=6):
+    """Вылет и пересадка — только после показа вскрытия (4 с после раздачи), не сразу (Саша 2026-11-30).
+    Пока идёт показ, вылетевший сидит за столом с 0 фишек; новая раздача не начинается, пока директор не разобрался.
+    Вылетевший человек, который может сделать ребай, оставляет место «Rebuy?»: ребай — на то же место; Leave,
+    конец ребаев или 30 с без сайта — место свободно; место ничего не блокирует. Фишки и баунти сходятся."""
+    SHOW = 4.0
+    ghosts_seen = back_home = offline_drop = 0
+    for seed in range(seeds):
+        rnd = random.Random(1500 + seed)
+        cfg = default_config(stack=1000, seats=rnd.choice([3, 4, 6]), level_seconds=60, test=True, rebuy_level=3,
+                             buy_in=2500, pko=seed % 2 == 0)
+        d = Director(1500 + seed, "Show", cfg, rnd=rnd, bot_delay=(0, 0))
+        online = {}
+        d.online = lambda pid: online.get(pid, True)
+        for pid in range(1, 5):
+            d.register(pid, f"H{pid}")
+        d.add_bots(rnd.randint(4, 10))
+        d.start(0.0)
+        for e in d.entries:
+            if e.pid:
+                e.player.bot = True                 # за людей ходит директор (как за ботов); вылет — как у людей
+        now, steps, rebuys = 0.0, 0, 0
+        ran = {c: t.running for c, t in d.tables.items()}
+        while d.status in ("running", "paused"):
+            steps += 1
+            assert steps < 200_000
+            now += 1.0
+            for e in d.entries:
+                if e.pid and e.player is not None:
+                    e.player.bot = True             # и после ребая (новое место) за человека ходит директор
+            d.moves.clear()
+            d.tick(now)
+            check(d)
+            for code, t in list(d.tables.items()):
+                if ran.get(code) and not t.running:
+                    t.show_until = now + SHOW           # раздача только что кончилась: идёт показ вскрытия
+                    t.next_hand_at = 0                  # стол готов сразу — ждать должен директор (gate)
+                if not t.running and t.show_until and now < t.show_until:
+                    busted = [p for p in t.players() if p.stack == 0]
+                    for p in busted:
+                        assert d.entry_of(p).status == "playing", "вылетевший пропал до конца показа"
+                    hand = t.hand_no
+                    t.tick()
+                    assert t.hand_no == hand, "новая раздача во время показа"
+                    continue
+                if t.running:
+                    if t.street_end_at is not None:
+                        t.street_end_at = 0
+                    if t.runout and t.next_street_at is not None:
+                        t.next_street_at = 0
+                elif t.next_hand_at is not None:
+                    t.next_hand_at = 0                  # показ прошёл — пауза стола по настоящим часам не нужна
+                was = t.running
+                t.tick()
+                if was and not t.running:
+                    t.show_until = now + SHOW           # раздача кончилась в такте стола: показ по часам теста
+                if not t.running and t.next_hand_at is not None:
+                    t.next_hand_at = 0
+            ran = {c: t.running for c, t in d.tables.items()}
+            check(d, False)
+            # места «Rebuy?»: у людей, только пока ребаи открыты
+            for t in d.tables.values():
+                for seat, g in t.ghosts.items():
+                    ghosts_seen += 1
+                    assert t.seats[seat] is None and d.can_rebuy_now()
+                    e = d.find(pid=g["pid"])
+                    assert e.status == "out" and not e.bot
+                    r = rnd.random()
+                    if r < 0.15:
+                        assert d.rebuy(pid=g["pid"]) is None
+                        rebuys += 1
+                        back_home += e.player is t.seats[seat]
+                        break
+                    if r < 0.2:
+                        assert d.drop_ghost(g["pid"]) and d.ghost_of(g["pid"]) is None
+                        break
+                    if r < 0.25:
+                        online[g["pid"]] = False         # ушёл с сайта: через 30 с место свободно
+                else:
+                    continue
+                break
+            for pid, on in list(online.items()):
+                if not on and d.ghost_of(pid) is None:
+                    offline_drop += 1
+                    online[pid] = True
+        assert d.status == "finished" and len(d.alive()) == 1
+        assert d.alive()[0].player.stack == d.chips_total()
+        assert not any(t.ghosts for t in d.tables.values())
+    assert ghosts_seen and back_home and offline_drop, (ghosts_seen, back_home, offline_drop)
+    print(f"вылет и пересадка — после показа вскрытия; «Rebuy?» держит место (ребай на своё место {back_home} раз): OK")
 
 
 def main():
@@ -832,6 +929,7 @@ def main():
         check_pko()
         check_rebuys_during_merge()
         check_two_at_once()
+        check_bust_waits_for_showdown()
     finally:
         engine.STREET_PAUSE, engine.new_deck = old, old_deck
     print("турниры ok")

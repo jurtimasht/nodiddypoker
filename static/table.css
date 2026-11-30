@@ -2527,3 +2527,11 @@ body.portrait .off-note button { min-height: 44px; }
 .card.rabcard:disabled { animation: none; }
 @media (prefers-reduced-motion: reduce) { .card.rabcard { animation: none; } }
 .actbadge.r { left: auto; right: 8px; }   /* левое боковое место: значок хода — справа, внутри стола */
+
+/* ---------- турнир: место «Rebuy?» — вылетел, но может сделать ребай (Саша 2026-11-30) ---------- */
+.seat.ghost .plate { opacity: .55; filter: grayscale(.8); border-style: dashed; }
+.seat.ghost .plate .stack { font-size: 15px; color: #ffd27a; letter-spacing: .02em; }
+.seat.ghost.me .plate { opacity: .9; filter: none; cursor: pointer; border-color: #ffd27a88; }
+.seat.ghost.me .plate:hover { border-color: #ffd27a; }
+/* телефон: долгое нажатие на плашке — фишки/BB; без выделения текста и меню-лупы iOS */
+#seats .plate { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

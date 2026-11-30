@@ -312,6 +312,8 @@ class Table:
             if self.aof_stack < 2 * big_blind:
                 raise ValueError("All-in or Fold: aof_stack must be at least 2 big blinds")
         self.pay_topup = lambda p, amount: True   # долив AoF: откуда берутся фишки (пока бесплатно; потом — кошелёк)
+        self.show_until = None      # до какого времени показываем вскрытие прошлой раздачи (см. end_hand)
+        self.gate = None            # турнир: функция «можно начинать раздачу» (директор сначала убирает вылетевших)
         self.topup = None           # последний долив {"id", "seats": {место: сколько}} — браузер показывает «↻ Rebuy +N»
         self.topup_seq = 0
         # Стол турнира (MTT): им управляет директор турнира (tournament.py) — уровни блайндов, пересадки, вылеты.
@@ -1389,6 +1391,9 @@ class Table:
         self.auto_offload()
         # пауза: посмотреть, кто выиграл (после bad beat — только пока показывается картинка)
         self.next_hand_at = time.time() + (BADBEAT_SHOW if self.badbeat else HAND_BREAK)
+        # до какого времени на столе показ вскрытия и банка. В отличие от next_hand_at не сбрасывается, когда
+        # играть некому: турнир ждёт этот срок, прежде чем убрать вылетевших и пересаживать (Саша 2026-11-30)
+        self.show_until = self.next_hand_at
         for p in self.players() if not self.mtt and not self.aof else []:   # проиграл всё — 10 с на докупку (в AoF долив сам)
             if p.in_hand and p.stack == 0:
                 p.rebuy_from = self.next_hand_at
@@ -1497,6 +1502,8 @@ class Table:
             if now >= self.next_hand_at:
                 if any(self.rebuy_wait(p, now) for p in self.players()):
                     return False            # кто-то докупается — ждём (отсчёт браузеры ведут сами)
+                if self.gate is not None and not self.gate():
+                    return False            # турнир: директор ещё не убрал вылетевших и не пересадил — ждём его такта
                 return self.start_hand()
         return False
 

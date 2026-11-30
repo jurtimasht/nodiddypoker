@@ -1202,6 +1202,59 @@ async def mtt_windows_many():
     print("два турнира у одного игрока: пересадка уводит только окно своего турнира, лобби держит место: OK")
 
 
+async def mtt_rebuy_seat():
+    """Место «Rebuy?» на сервере: вылетевший видит его в состоянии стола (me — у себя), Leave освобождает место;
+    сервер говорит директору, кто на сайте (adopt): без сайта место ждёт только 30 секунд."""
+    import random
+    from tournament import Director, default_config
+    server.fails.clear()
+    server.MTTS.clear()
+    async with TestClient(TestServer(server.make_app())) as c:
+        r = await c.post("/api/register", json={"name": "GhostCat", "password": "secret12", "invite": "Royal Flush"})
+        tok = (await r.json())["token"]
+        pid = server.profiles.by_name("GhostCat")["id"]
+        d = Director(801, "Ghosts", default_config(stack=800, seats=4, level_seconds=600, test=True, rebuy_level=3),
+                     rnd=random.Random(801), bot_delay=(60, 60))
+        d.register(pid, "GhostCat")
+        d.add_bots(3)
+        d.start(time.time())
+        server.adopt(d)
+        t = next(iter(d.tables.values()))
+        assert d.online(pid) is False, "сайт не открыт"
+        e = d.find(pid=pid)
+        seat = e.player.seat
+        # вылет между раздачами: фишки другому (сумма та же), директор убирает его — место «Rebuy?»
+        t.running = False
+        other = next(p for p in t.players() if p is not e.player)
+        other.stack += e.player.stack
+        e.player.stack = 0
+        t.show_until = None
+        d.tick(time.time())
+        assert e.status == "out" and t.ghosts.get(seat, {}).get("pid") == pid and d.chips_in_play() == d.chips_total()
+        ws = await c.ws_connect(f"/ws?t={t.code}")
+        await ws.send_json({"type": "hello", "profile": tok, "window": True})
+        got = None
+        for _ in range(8):
+            m = await ws.receive_json(timeout=3)
+            if m["type"] == "state":
+                got = m
+                break
+        assert got and got["ghosts"] == [{"seat": seat, "name": "GhostCat", "avatar": "", "me": True}], got and got.get("ghosts")
+        assert d.online(pid) is True
+        await ws.send_json({"type": "mtt_leave"})
+        for _ in range(8):
+            m = await ws.receive_json(timeout=3)
+            if m["type"] == "state" and not m["ghosts"]:
+                break
+        else:
+            raise AssertionError("Leave не освободил место")
+        assert d.ghost_of(pid) is None and e.status == "out"
+        assert d.rebuy(pid=pid) is None and e.status == "playing"      # ребай после Leave — можно (из лобби)
+        await ws.close()
+    server.MTTS.clear()
+    print("место «Rebuy?»: в состоянии стола, Leave освобождает, ребай после Leave — можно: OK")
+
+
 def stale_seat():
     """Вкладка помнит место, где игрока уже нет (вылетел/пересажен/ушёл), — ходить за нового игрока нельзя."""
     t = __import__("engine").Table("stale", 5, 10, min_buyin=10, max_buyin=10_000)
@@ -2683,6 +2736,7 @@ def main():
     asyncio.run(mtt_server())
     asyncio.run(mtt_api_many())
     asyncio.run(mtt_windows_many())
+    asyncio.run(mtt_rebuy_seat())
     stale_seat()
     asyncio.run(mtt_inputs())
     asyncio.run(fair_shuffle())

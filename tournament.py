@@ -201,6 +201,7 @@ class Director:
         self.error = None           # что-то не сошлось при восстановлении — турнир стоит на паузе
         self.starts_at = None       # когда стартовать самому (None — только кнопкой)
         self.now = 0.0              # время последнего вызова (для журнала событий)
+        self.online = lambda pid: True   # сервер подставит: открыт ли у игрока сайт (для мест «Rebuy?»)
 
     # ---------- уровни ----------
     def blinds(self, level=None):
@@ -295,6 +296,8 @@ class Director:
         t = Table(code, b["sb"], b["bb"], min_buyin=0, max_buyin=10 ** 12, turn_seconds=self.cfg["turn_seconds"],
                   game=self.cfg["game"], seats=self.cfg["seats"], mtt=True)
         t.tid = self.tid                   # свой турнир: турниров может быть несколько, сервер ищет директора по столу
+        t.ghosts = {}                      # место -> вылетевший, который может сделать ребай («Rebuy?», см. clean_table)
+        self.gate(t)
         t.ante = b.get("ante", 0)
         t.name = f"{self.name} · table {code.rsplit('-', 1)[1]}"
         t.chat = deque(maxlen=60)          # чат стола (как у кэша)
@@ -356,8 +359,14 @@ class Director:
             else:
                 free = [self.new_table()]
         t = min(free, key=lambda x: len(x.players()))
+        home = self.ghost_of(e.pid)
+        if home is not None and home[0].code not in self.closing and home[0].seats[home[1]] is None:
+            t, seat = home                  # ребай: обратно на своё место, которое ждало его («Rebuy?»)
+        else:
+            seat = self.pick_seat(t)
+        self.drop_ghost(e.pid)
         e.player = self.make_player(e)
-        t.put_in(e.player, self.rnd.choice([i for i, s in enumerate(t.seats) if s is None]))
+        t.put_in(e.player, seat)
         e.status, e.table = "playing", t.code
         e.bust_seq = None
         self.moves.append((e.player, t.code))
@@ -455,10 +464,13 @@ class Director:
             changed = True
         if self.status == "running":
             changed |= self.bots(now)          # сначала ходы ботов: раздача может закончиться прямо сейчас
-        for t in list(self.tables.values()):
-            if not t.running:
-                changed |= self.clean_table(t)
+        idle = [t for t in self.tables.values() if self.table_idle(t)]
+        for t in idle:
+            changed |= self.clean_table(t)
+        changed |= self.expire_ghosts(now)
         changed |= self.rebalance()
+        for t in idle:
+            t.cleared_no = t.hand_no            # раздачу разобрали — стол может начинать следующую
         if len(self.alive()) <= 1:
             changed |= self.finish(now)
         if changed:
@@ -483,6 +495,10 @@ class Director:
                 self.removed_chips += p.stack
                 self.removed_bounty += e.bounty     # убранного никто не выбил — его баунти в призовой фонд
                 e.bounty = 0
+            elif not e.bot and e.pid is not None and self.can_rebuy_now():
+                # место ждёт его решения: «Rebuy?» (ребай — сядет сюда же), Leave, или время ребая / 5 минут /
+                # 30 секунд без сайта. Место ничего не блокирует: если сесть больше некуда — его займут
+                t.ghosts[p.seat] = {"pid": e.pid, "name": e.name, "avatar": e.avatar, "since": self.now, "seen": self.now}
             t.take_out(p)
             e.status, e.player, e.table = "out", None, None
             e.bust_seq = self.bust_seq
@@ -565,9 +581,65 @@ class Director:
     def free_seats(self, t):
         return [i for i, s in enumerate(t.seats) if s is None]
 
+    def pick_seat(self, t):
+        """Свободное место: сначала те, где никто не ждёт ребая; если других нет — место «Rebuy?» (ожидание кончается)."""
+        free = self.free_seats(t)
+        plain = [i for i in free if i not in t.ghosts]
+        seat = self.rnd.choice(plain or free)
+        t.ghosts.pop(seat, None)
+        return seat
+
+    # ---------- место «Rebuy?»: вылетевший видит вскрытие и решает, делать ли ребай ----------
+    GHOST_MAX = 300                 # дольше 5 минут место не держим
+    GHOST_OFFLINE = 30              # ушёл с сайта — 30 секунд, и место свободно
+
+    def can_rebuy_now(self):
+        return self.status in ("running", "paused") and bool(self.cfg["rebuy_level"]) and self.level + 1 <= self.cfg["rebuy_level"]
+
+    def ghost_of(self, pid):
+        """Где ждёт ребая игрок pid: (стол, место) или None."""
+        if pid is None:
+            return None
+        for t in self.tables.values():
+            for seat, g in t.ghosts.items():
+                if g["pid"] == pid:
+                    return t, seat
+        return None
+
+    def drop_ghost(self, pid):
+        """Убрать место «Rebuy?» игрока (ребай, Leave, время вышло). True — было что убирать."""
+        home = self.ghost_of(pid)
+        if home is None:
+            return False
+        del home[0].ghosts[home[1]]
+        return True
+
+    def expire_ghosts(self, now):
+        changed = False
+        for t in self.tables.values():
+            for seat, g in list(t.ghosts.items()):
+                if self.online(g["pid"]):
+                    g["seen"] = now
+                if not self.can_rebuy_now() or now - g["since"] >= self.GHOST_MAX or now - g["seen"] >= self.GHOST_OFFLINE \
+                        or t.seats[seat] is not None:
+                    del t.ghosts[seat]
+                    changed = True
+        return changed
+
+    def gate(self, t):
+        """Новая раздача на столе — только после того, как директор после прошлой раздачи убрал вылетевших
+        (по её итогам считаются места и баунти) и пересадил. Иначе стол мог начать раздачу раньше такта директора."""
+        t.cleared_no = None
+        t.gate = lambda: t.cleared_no == t.hand_no
+
+    def table_idle(self, t):
+        """Раздачи нет и показ вскрытия прошлой раздачи закончился: можно убирать вылетевших и пересаживать.
+        Раньше это делалось сразу после раздачи — вылетевший и пересаженный пропадали до того, как видно вскрытие."""
+        return not t.running and (t.show_until is None or self.now >= t.show_until)
+
     def move(self, p, src, dst):
         src.take_out(p)
-        seat = self.rnd.choice(self.free_seats(dst))
+        seat = self.pick_seat(dst)
         dst.put_in(p, seat)
         self.entry_of(p).table = dst.code
         self.moves.append((p, dst.code))
@@ -594,7 +666,7 @@ class Director:
             changed = True
         for code in list(self.closing):
             t = self.tables[code]
-            if t.running:
+            if not self.table_idle(t):          # раздача или показ вскрытия — пересадим после
                 continue
             others = [x for x in self.tables.values() if x.code not in self.closing]
             if sum(len(self.free_seats(x)) for x in others) < len(t.players()):
@@ -619,7 +691,7 @@ class Director:
             if len(open_tables) < 2:
                 break
             small = min(open_tables, key=lambda t: len(t.players()))
-            big = max((t for t in open_tables if not t.running and t is not small),
+            big = max((t for t in open_tables if self.table_idle(t) and t is not small),
                       key=lambda t: len(t.players()), default=None)
             if big is None or len(big.players()) - len(small.players()) < 2 or not self.free_seats(small):
                 break
@@ -804,6 +876,8 @@ class Director:
             t = Table(ts["code"], b["sb"], b["bb"], min_buyin=0, max_buyin=10 ** 12, turn_seconds=d.cfg["turn_seconds"],
                       game=d.cfg["game"], seats=d.cfg["seats"], mtt=True)
             t.tid = d.tid                      # свой турнир (как в new_table)
+            t.ghosts = {}
+            d.gate(t)
             t.ante = b.get("ante", 0)
             t.name = f"{d.name} · table {ts['code'].rsplit('-', 1)[1]}"
             t.chat = deque(maxlen=60)          # чат стола (как у кэша)

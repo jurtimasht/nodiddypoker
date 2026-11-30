@@ -181,6 +181,8 @@
     "🏆 Tournament stats": "🏆 Турниры", "💵 Cash stats": "💵 Кэш", "· You": "· Ты", "Goes to showdown": "Доходит до вскрытия",
     "Wins at showdown": "Выигрывает вскрытие", "Your note": "Твоя заметка", "🔒 only you see it": "🔒 только тебе", "No hands yet": "Ещё нет раздач",
     "e.g. bluffs a lot on the river": "например: часто блефует на ривере", "Note saved — only you see it.": "Заметка сохранена — её видишь только ты.",
+    "Rebuy?": "Ребай?", "Rebuy and sit here again": "Сделать ребай и сесть сюда же", "Chips / BB": "Фишки / BB",
+    "now: big blinds": "сейчас: большие блайнды", "now: chips": "сейчас: фишки",
     "All time": "Всё время", "30 days": "30 дней", "7 days": "7 дней",
     "All time ▾": "Всё время ▾", "30 days ▾": "30 дней ▾", "7 days ▾": "7 дней ▾", "Today ▾": "Сегодня ▾", "Change the period": "Сменить период",
     "Throw something": "Кинуть что-нибудь", "No color": "Без цвета", "Color": "Цвет",
@@ -499,6 +501,7 @@
     [/^Running · level (\d+)$/, (m) => `Идёт · уровень ${m[1]}`],
     // несколько турниров сразу (лобби, My tables, карточка, пульт)
     [/^Back to table (\d+)$/, (m) => `К столу ${m[1]}`],
+    [/^(.+) is out and can still rebuy$/, (m) => `${m[1]} вылетел, но ещё может сделать ребай`],
     [/^✓ (All time|30 days|7 days|Today)$/, (m) => `✓ ${T(m[1])}`],        // меню периода в окне статистики
     [/^· table (\d+) · (\d+)(?:st|nd|rd|th) of (\d+)$/, (m) => `· стол ${m[1]} · ${m[2]}-й из ${m[3]}`],
     [/^Now · (\d+)$/, (m) => `Сейчас · ${m[1]}`],

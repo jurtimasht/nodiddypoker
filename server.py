@@ -127,6 +127,18 @@ def featured_mtt():
     return MTTS[max(MTTS)] if MTTS else None
 
 
+def mtt_online(pid):
+    """Открыт ли у игрока сайт (любая вкладка) — место «Rebuy?» без сайта ждёт только 30 секунд."""
+    return any(c.profile is not None and c.profile["id"] == pid for c in connections)
+
+
+def adopt(d):
+    """Директор в памяти сервера: знает, кто на сайте."""
+    d.online = mtt_online
+    MTTS[d.tid] = d
+    return d
+
+
 def director_of(table):
     """Директор турнира, которому принадлежит стол (None — кэш-стол или турнира уже нет в памяти)."""
     if table is None or not table.mtt:
@@ -171,7 +183,7 @@ def mtt_load():
         except Exception as exc:
             log_error(f"tournament {row['id']} load", exc)
             continue
-        MTTS[d.tid] = d
+        adopt(d)
         print(f"tournament {row['id']} loaded: {d.status}", flush=True)
 
 
@@ -541,6 +553,10 @@ async def broadcast(table=None):
             if d is not None:
                 data["mtt"] = tournament.table_banner(d, conn.table, conn.profile["id"] if conn.profile else None,
                                                       time.time())
+                # вылетевшие, чьё место ждёт ребая: серое место «Rebuy?»
+                data["ghosts"] = [{"seat": seat, "name": g["name"], "avatar": g["avatar"],
+                                   "me": bool(conn.profile and conn.profile["id"] == g["pid"])}
+                                  for seat, g in sorted(conn.table.ghosts.items())]
             await send(conn, data)
     # сводка «мои столы» — тем, кто сидит за этим столом (во все их вкладки: лобби и другие столы),
     # и тем, кто только что встал сам по себе (закрыл окно, ушёл с сайта, «Leave» в конце раздачи) — иначе
@@ -874,6 +890,14 @@ def _handle(conn, data):
         if hand is None:
             return "That hand is no longer stored.", None
         return None, {"type": "history_hand", "hand": hand}
+
+    if kind == "mtt_leave":
+        # вылетел из турнира и нажал Leave: место «Rebuy?» больше не ждёт (ребай потом можно сделать из лобби)
+        if conn.profile is not None and table is not None and table.mtt:
+            d = director_of(table)
+            if d is not None and d.drop_ghost(conn.profile["id"]):
+                d.dirty = True                     # стол разошлёт ws-цикл (сообщение не из QUIET)
+        return None, None
 
     if kind == "ledger_reset":
         if not conn.owner:
@@ -1735,7 +1759,7 @@ async def api_mtt_admin(request):
         d.now = now
         d.event("admin", f"👤 {admin_who(request)} · open registration")
         d.maybe_save(now, force=True)
-        MTTS[tid] = d
+        adopt(d)
         return web.json_response({"active": mtt_view(request, admin=True, d=d), "live": mtt_live_views(request, admin=True)})
     d = MTTS.get(tid)
     if d is None:

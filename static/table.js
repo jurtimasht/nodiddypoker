@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 const base = location.pathname.replace(/\/table\/?$/, "").replace(/\/+$/, "");   // "/poker"
-const TABLE_ID = new URLSearchParams(location.search).get("t") || "";            // какой стол открыт (?t=violet)
+let TABLE_ID = new URLSearchParams(location.search).get("t") || "";              // какой стол открыт (?t=violet)
 // Стол в своём окне (окно из лобби ndp-…, или окно программы 0.2+). Тогда кнопки «Lobby» нет,
 // а закрыл окно — через 12 с встал из-за стола (сервер ждёт: вдруг это обновление страницы)
 const DESKTOP_WINDOW = Boolean(window.__ndpDesktop && window.__ndpDesktop !== true);
@@ -43,6 +43,27 @@ let bustSince = null;           // когда фишки закончились 
 const BUST_DELAY = 4000;
 let rebuyEnds = {};             // место -> когда кончится отсчёт докупки (performance.now)
 let rebuyStarts = {};           // место -> когда начнётся отсчёт докупки        // 4 секунды — успеть посмотреть вскрытие, кто и чем выиграл
+
+// Пересадка в турнире: тот же турнир — без перезагрузки страницы (быстрее и без мигания): новый адрес, новая
+// связь, всё про прошлый стол забываем. Другой стол (кэш, чужой турнир) — как раньше, загрузкой страницы.
+const mttOf = (code) => (/^m(\d+)-\d+$/.exec(code || "") || [])[1];
+function switchTable(code) {
+  if (!mttOf(code) || mttOf(code) !== mttOf(TABLE_ID)) { location.replace(`table?t=${encodeURIComponent(code)}`); return; }
+  if (code === TABLE_ID) return;
+  TABLE_ID = code;
+  history.replaceState(null, "", `table?t=${encodeURIComponent(code)}`);
+  state = null;
+  seenCards = { hand: -1, seats: {} };
+  mucks = {};
+  pre = null;
+  deadline = null; deadlineKey = ""; lastActionKey = ""; wasMyTurn = false;
+  rebuyEnds = {}; rebuyStarts = {};
+  histItems = []; histKnown = -1;
+  if (typeof closeReplay === "function") closeReplay();
+  clearTimeout(retryTimer);
+  if (ws) { ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch (e) { /* уже закрыт */ } }
+  connect();
+}
 
 // ---------- связь с сервером ----------
 function connect() {
@@ -89,7 +110,7 @@ function connect() {
     else if (msg.type === "gone") { showGone(); }
     else if (msg.type === "my_tables") { myTables = msg.tables || []; myTablesAt = performance.now(); renderTurnChip(); }
     else if (msg.type === "auth") { ws.onclose = null; location.href = "./"; return; }   // не вошёл / вход устарел — в лобби
-    else if (msg.type === "elsewhere") { location.replace(`table?t=${encodeURIComponent(msg.table)}`); }   // ты сидишь за другим столом
+    else if (msg.type === "elsewhere") { switchTable(msg.table); }      // ты сидишь за другим столом (пересадка в турнире)
   };
   ws.onclose = () => {
     // Связь пропала (сервер перезапускается, нет сети, ноутбук уснул): страницу НЕ перезагружаем — на странице ошибки
@@ -164,6 +185,28 @@ function stackSize(n) {
 }
 // Тексты с сервера: суммы помечены §…§ — показываем их в выбранных единицах
 const txt = (text) => String(text).replace(/§(\d+)§/g, (_, n) => amt(Number(n)));
+
+// Телефон: долгое нажатие (~0,5 с, палец не сдвинулся) на плашке игрока — тоже фишки <-> BB. iPhone Safari не присылает
+// contextmenu на долгое нажатие, поэтому своё; на Android contextmenu тоже придёт — его после долгого нажатия пропускаем.
+// После долгого нажатия «клик» (окно статистики) не срабатывает; обычный короткий тап — как раньше.
+const LONG_PRESS = 500;
+let lpTimer = null, lpAt = null, lpFired = 0;
+document.addEventListener("touchstart", (e) => {
+  const plate = e.target.closest && e.target.closest("#seats .plate");
+  clearTimeout(lpTimer);
+  if (!plate || e.touches.length !== 1) { lpAt = null; return; }
+  lpAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  lpTimer = setTimeout(() => { lpAt = null; lpFired = performance.now(); if (navigator.vibrate) navigator.vibrate(15); toggleUnits(); }, LONG_PRESS);
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (!lpAt) return;
+  const t = e.touches[0];
+  if (Math.hypot(t.clientX - lpAt.x, t.clientY - lpAt.y) > 10) { clearTimeout(lpTimer); lpAt = null; }
+}, { passive: true });
+for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, () => { clearTimeout(lpTimer); lpAt = null; }, { passive: true });
+const justLongPressed = () => performance.now() - lpFired < 800;
+// клик сразу после долгого нажатия — не открывать окно статистики
+document.addEventListener("click", (e) => { if (justLongPressed() && e.target.closest && e.target.closest("#seats .plate")) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 function toggleUnits() {
   units = units === "bb" ? "chips" : "bb";
@@ -524,6 +567,22 @@ function render() {
   }
   s.seats.forEach((p, i) => {
     const pos = spot(i);
+    const ghost = !p && (s.ghosts || []).find((g) => g.seat === i);
+    if (ghost) {                          // турнир: вылетел, но может сделать ребай — место ждёт его («Rebuy?»)
+      const box = el("div", "seat ghost" + (ghost.me ? " me" : ""));
+      const plate = el("div", "plate");
+      const nm = el("div", "name", ghost.name);
+      nm.dataset.notr = "";
+      plate.append(nm, el("div", "stack", "Rebuy?"));
+      if (ghost.me) {
+        plate.title = "Rebuy and sit here again";
+        plate.onclick = () => $("mttrebuy").click();
+      } else plate.title = `${ghost.name} is out and can still rebuy`;
+      box.append(plate);
+      place(box, pos);
+      seats.append(box);
+      return;
+    }
     if (!p) {
       const empty = el("div", "empty", "empty");
       place(empty, pos);
@@ -651,7 +710,7 @@ function render() {
       plate.append(mark);
     }
     // Правый клик по любой плашке игрока: все суммы за столом (и средний стек в панели турнира) — фишки <-> BB
-    plate.oncontextmenu = (e) => { e.preventDefault(); toggleUnits(); };
+    plate.oncontextmenu = (e) => { e.preventDefault(); if (!justLongPressed()) toggleUnits(); };   // телефон: долгое нажатие — выше
     if (isMe) plate.title = "Right-click any stack: show amounts in chips or BB";
     // Значок в углу плашки: «отошёл», «не в сети» (плюс/минус за вечер — в окне 📊 Итоги)
     // Пометки над плашкой: «sitting out», «in lobby», красным — «left the website»
@@ -1738,6 +1797,15 @@ function ordinal(n) {
   if (!n) return "?";
   return n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
 }
+// Lobby / Close в окне «ты вылетел» — это Leave: место «Rebuy?» больше не ждёт (ребай можно сделать из лобби)
+// (сначала сообщение серверу, через 150 мс — уходим: иначе связь могла закрыться раньше, чем оно ушло)
+document.querySelector("#mttout .lobbylink").addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  send({ type: "mtt_leave" });
+  const href = e.currentTarget.href;
+  setTimeout(() => { if (IN_WINDOW && !DESKTOP_WINDOW) window.close(); else location.href = href; }, 150);
+}, true);
 $("mttwatch").onclick = () => {
   const m = state && state.mtt;
   mttOutClosed = m ? (m.status === "finished" ? "won" : `out-${m.my_place}`) : null;
@@ -2370,6 +2438,8 @@ function openMenu() {
   langRow.append(el("span", "pic-i", "🌐"), el("span", "pt", "Language"), lang);
   items.push(langRow);
   if (s && s.mtt) items.push(menuItem("ℹ️", "Tournament", "prizes, levels", () => setMttMore(true)));
+  // суммы: фишки или большие блайнды (то же, что долгое нажатие на плашке игрока)
+  items.push(menuItem("🔢", "Chips / BB", units === "bb" ? "now: big blinds" : "now: chips", toggleUnits));
   if (fullscreenOk()) {
     const on = Boolean(document.fullscreenElement);
     items.push(menuItem("⛶", on ? "Exit full screen" : "Full screen", on ? "" : "hide the browser bars", toggleFullscreen));
