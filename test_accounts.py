@@ -1121,6 +1121,86 @@ async def mtt_api_many():
     print("API нескольких турниров: live и active, запись/карточка/пульт по номеру, лимит открытых — 409: OK")
 
 
+async def mtt_windows_many():
+    """Один игрок в двух идущих турнирах: пересадка в турнире A уводит только окно стола A (окно B и место,
+    которое держит лобби, не трогает); окно закрытого стола турнира B ведёт за стол в B; в «мои столы» — номер турнира."""
+    import random
+    from tournament import Director, default_config
+    server.fails.clear()
+    server.MTTS.clear()
+    for t in server.TABLES.values():
+        for p in t.players():
+            t.remove_player(p)
+    async with TestClient(TestServer(server.make_app())) as c:
+        r = await c.post("/api/register", json={"name": "TwoWin", "password": "secret12", "invite": "Royal Flush"})
+        tok = (await r.json())["token"]
+        pid = server.profiles.by_name("TwoWin")["id"]
+        ds = []
+        for tid in (701, 702):
+            d = Director(tid, f"Win {tid}", default_config(stack=800, seats=4, level_seconds=600, test=True),
+                         rnd=random.Random(tid), save=None, bot_delay=(60, 60))
+            d.register(pid, "TwoWin")
+            d.add_bots(6)
+            d.start(time.time())
+            server.MTTS[tid] = d
+            ds.append(d)
+        A, B = ds
+        pa, pb = A.find(pid=pid).player, B.find(pid=pid).player
+
+        async def window(code):
+            ws = await c.ws_connect(f"/ws?t={code}")
+            await ws.send_json({"type": "hello", "profile": tok, "window": True})
+            return ws
+
+        async def drain(ws, secs=0.4):
+            got = []
+            try:
+                while True:
+                    got.append(await ws.receive_json(timeout=secs))
+            except (asyncio.TimeoutError, TypeError):
+                return got
+        lobby = await c.ws_connect("/ws")
+        await lobby.send_json({"type": "hello", "profile": tok, "lobby": True})
+        wa = await window(A.find(pid=pid).table)
+        wb = await window(B.find(pid=pid).table)
+        states = [m for m in await drain(wa) if m["type"] == "state"]
+        assert states and states[-1]["mtt"]["id"] == 701, "табло своего турнира"
+        assert [m for m in await drain(wb) if m["type"] == "state"][-1]["mtt"]["id"] == 702
+        lob = [m for m in await drain(lobby)]
+        mt = [m for m in lob if m["type"] == "my_tables"]
+        assert mt and {x.get("tid") for x in mt[-1]["tables"] if x["code"]} == {701, 702}, mt[-1:]
+        lconn = next(x for x in server.connections if x.lobby and x.profile and x.profile["id"] == pid)
+        held = lconn.player
+        assert held in (pa, pb)
+        # пересадка в A: окно A уходит за новый стол, окно B — нет
+        other_a = next(code for code in A.tables if code != A.find(pid=pid).table)
+        A.moves.append((pa, other_a))
+        await server.mtt_after_tick(A)
+        ga, gb = await drain(wa), await drain(wb)
+        assert any(m["type"] == "elsewhere" and m["table"] == other_a for m in ga), ga
+        assert not any(m["type"] == "elsewhere" for m in gb), "окно другого турнира не уводим"
+        # пересадка в B: окно A на месте, лобби не бросает место в другом турнире
+        other_b = next(code for code in B.tables if code != B.find(pid=pid).table)
+        B.moves.append((pb, other_b))
+        await server.mtt_after_tick(B)
+        ga, gb = await drain(wa), await drain(wb)
+        assert any(m["type"] == "elsewhere" and m["table"] == other_b for m in gb)
+        assert not any(m["type"] == "elsewhere" for m in ga)
+        if held is pa:
+            assert lconn.player is pa, "лобби держит место в A, пересадка в B его не забирает"
+        # окно закрытого стола турнира B — за стол в B (не в A)
+        ws = await window("m702-99")
+        m = [x for x in await drain(ws) if x["type"] in ("elsewhere", "gone")]
+        assert m == [{"type": "elsewhere", "table": B.find(pid=pid).table}], m
+        await ws.close()
+        ws = await window("m799-1")
+        assert [x["type"] for x in await drain(ws) if x["type"] in ("elsewhere", "gone")] == ["gone"], "турнира нет — стол закрыт"
+        for w in (ws, wa, wb, lobby):
+            await w.close()
+    server.MTTS.clear()
+    print("два турнира у одного игрока: пересадка уводит только окно своего турнира, лобби держит место: OK")
+
+
 def stale_seat():
     """Вкладка помнит место, где игрока уже нет (вылетел/пересажен/ушёл), — ходить за нового игрока нельзя."""
     t = __import__("engine").Table("stale", 5, 10, min_buyin=10, max_buyin=10_000)
@@ -2601,6 +2681,7 @@ def main():
     asyncio.run(stats_api())
     asyncio.run(mtt_server())
     asyncio.run(mtt_api_many())
+    asyncio.run(mtt_windows_many())
     stale_seat()
     asyncio.run(mtt_inputs())
     asyncio.run(fair_shuffle())

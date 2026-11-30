@@ -264,7 +264,7 @@ const seatedAt = (code) => myList().some((x) => x.code === code);
 const tablesFull = () => myList().length >= maxTables();
 const TOO_MANY = "You can play at most 4 tables at once. Leave one first.";
 // ---------- столы в своих окнах ----------
-// На компьютере стол сразу открывается окном 960×720 (имя ndp-<код>, у турнира ndp-mtt), лобби остаётся лобби.
+// На компьютере стол сразу открывается окном 960×720 (имя ndp-<код>, у турнира ndp-mtt-<номер турнира>), лобби остаётся лобби.
 // Окна — единственный режим (настройки больше нет). Браузер не дал открыть окно без нажатия — плашка «стол готов — Open».
 // Телефон и старая программа (0.1, окон не умеет) — всегда в этой вкладке.
 const phoneView = () => matchMedia("(max-width: 600px), (max-height: 500px) and (pointer: coarse)").matches;   // телефон и боком тоже
@@ -286,11 +286,13 @@ $("appbarclose").onclick = () => { try { localStorage.setItem("poker-appbar", "h
 renderAppBar();
 const useWindows = () => !phoneView() && window.__ndpDesktop !== true;   // окна столов всегда (кроме телефона и программы 0.1)
 const isMttCode = (code) => /^m\d+-\d+$/.test(code);
+// окно турнира: одно на турнир (ndp-mtt-<номер>), при пересадке окно меняет адрес само; турниров может быть несколько
+const mttWindow = (code) => { const m = /^m(\d+)-/.exec(code || ""); return m ? "ndp-mtt-" + m[1] : "ndp-mtt"; };
 // Открыть стол. byClick — после нажатия игрока (браузер разрешает окно). Без нажатия окно может быть заблокировано —
 // тогда возвращаем false и ничего не трогаем (лобби покажет плашку «стол готов — Open»).
 function openTable(code, mtt, byClick = true) {
   const url = new URL(`table?t=${encodeURIComponent(code)}`, location.href).href;
-  const name = mtt ? "ndp-mtt" : "ndp-" + code;
+  const name = mtt ? mttWindow(code) : "ndp-" + code;
   if (!useWindows()) {
     if (byClick) location.href = url;
     return byClick;

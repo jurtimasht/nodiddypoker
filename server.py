@@ -444,6 +444,7 @@ class Conn:
         self.window = False     # стол открыт в своём окне (компьютер): закрыл окно — встал из-за стола
         self.bye = False        # страница сама сказала «ухожу» (закрыли окно или вкладку), а не оборвалась связь
         self.app = None         # версия программы для компьютера (присылает лобби), None — браузер
+        self.want = ""          # какой код стола просила вкладка (окно закрытого стола турнира — по нему ищем турнир)
 
 
 # ---------- журнал ошибок ----------
@@ -565,7 +566,8 @@ def my_tables(pid):
             turn = bool(t.running and t.actor == p.seat and not t.runout and t.deadline)
             # открыто ли у игрока окно (вкладка) этого стола — лобби гасит плашку «стол готов — Open»
             window = any(not c.lobby and c.table is t and c.profile and c.profile["id"] == pid for c in connections)
-            out.append({"code": t.code, "name": t.name, "mtt": t.mtt, "aof": t.aof, "game": t.game, "sb": t.sb, "bb": t.bb,
+            out.append({"code": t.code, "name": t.name, "mtt": t.mtt, "tid": getattr(t, "tid", None) if t.mtt else None,
+                        "aof": t.aof, "game": t.game, "sb": t.sb, "bb": t.bb,
                         "my_turn": turn, "deadline": round(t.deadline, 1) if turn else None,
                         "stack": p.stack, "away": p.away, "window": window})
     for d in open_directors():
@@ -573,7 +575,7 @@ def my_tables(pid):
             continue
         e = d.find(pid=pid)
         if e is not None:
-            out.append({"code": None, "name": d.name, "mtt": True, "registered": True, "my_turn": False,
+            out.append({"code": None, "name": d.name, "mtt": True, "tid": d.tid, "registered": True, "my_turn": False,
                         "deadline": None, "stack": d.cfg["stack"], "away": False, "window": False})
     return out
 
@@ -704,7 +706,9 @@ def _handle(conn, data):
         if not conn.lobby and table is None:
             # Окно стола, которого нет (стол турнира закрыли, турнир кончился, старый адрес): не подсовываем чужой Main.
             # Игрок сейчас в турнире — открыть его стол; иначе — экран «стол закрыт».
-            for d in live_directors():
+            m = re.fullmatch(r"m(\d+)-\d+", conn.want or "")
+            d = MTTS.get(int(m.group(1))) if m else None
+            if d is not None and d.status in ("running", "paused"):
                 e = d.find(pid=pid)
                 if e is not None and e.status == "playing" and e.table in d.tables:
                     return None, {"type": "elsewhere", "table": e.table}
@@ -954,6 +958,7 @@ async def ws_handler(request):
     # Окно стола с неизвестным кодом — тоже без стола: на hello оно получит «gone» или «elsewhere».
     code = request.query.get("t", "")
     conn.table = find_table(code) if code else None
+    conn.want = code[:40]
     # nginx пишет "site:sanya", если открыто с входом сайта (это хозяин); у остальных заголовка нет
     conn.owner = is_owner(request)
     connections.add(conn)
@@ -1909,11 +1914,16 @@ async def mtt_after_tick(d):
             if not conn.profile or conn.profile["id"] != p.pid:
                 continue
             if conn.lobby:
-                hold(conn, p)                       # вкладка лобби теперь «держит» место в турнире
-                conn.table = new
+                # вкладка лобби теперь «держит» место в турнире; место в ДРУГОМ турнире она не бросает (его держит held_by)
+                other = conn.player is not None and conn.player is not p and conn.table is not None \
+                    and conn.table.mtt and getattr(conn.table, "tid", None) != d.tid
+                if not other:
+                    hold(conn, p)
+                    conn.table = new
                 await send(conn, {"type": "mtt_seat", "table": code})
-            elif conn.table is not new and (conn.player is p or (conn.table is not None and conn.table.mtt)):
-                # окно этого места или окно стола турнира переходит само; кэш-окна игрока не трогаем
+            elif conn.table is not new and (conn.player is p or (conn.table is not None and conn.table.mtt
+                                                                  and getattr(conn.table, "tid", None) == d.tid)):
+                # окно этого места или окно стола ЭТОГО турнира переходит само; кэш-окна и окна других турниров не трогаем
                 await send(conn, {"type": "elsewhere", "table": code})
     # Вылетел, убран из пульта или пересажен: старые вкладки больше не держат его прежнее место
     for conn in list(connections):

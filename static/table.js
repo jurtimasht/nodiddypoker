@@ -1060,11 +1060,13 @@ setInterval(() => {                                   // «⏰ Your turn» ми�
 let myTables = [];                  // сводка сервера: мои места (стол, мой ли ход, сколько секунд осталось)
 let myTablesAt = 0;                 // когда пришла (секунды считаем от неё)
 const tableUrl = (code) => new URL(`table?t=${encodeURIComponent(code)}`, location.href).href;
-// Открыть стол в своём окне (или показать уже открытое). Имя окна: ndp-<код>, у турнира всегда ndp-mtt (при пересадке
-// окно меняет адрес само). Телефон и старая программа (0.1) — в этом же окне. Программа 0.2+ создаёт окна сама.
+// Открыть стол в своём окне (или показать уже открытое). Имя окна: ndp-<код>, у турнира — ndp-mtt-<номер турнира>,
+// одно окно на турнир (при пересадке окно меняет адрес само). Телефон и старая программа (0.1) — в этом же окне.
+// Программа 0.2+ создаёт окна сама.
+const mttWindow = (code) => { const m = /^m(\d+)-/.exec(code || ""); return m ? "ndp-mtt-" + m[1] : "ndp-mtt"; };
 function openTable(code, mtt) {
   const url = tableUrl(code);
-  const name = mtt ? "ndp-mtt" : "ndp-" + code;
+  const name = mtt ? mttWindow(code) : "ndp-" + code;
   if (portrait || window.__ndpDesktop === true) { location.href = url; return false; }
   if (window.__ndpDesktop) { window.open(url, name); return true; }
   const w = window.open("", name, "popup,width=960,height=720");
@@ -1076,10 +1078,11 @@ function openTable(code, mtt) {
   return true;
 }
 // Красная плашка в шапке (на телефоне — полоса под шапкой): «⏰ стол 9s» — мой ход за ДРУГИМ столом. Тап — к нему.
+// Столы своего турнира не показываем (это окно и так переходит за мой стол), столы другого турнира — показываем.
 function renderTurnChip() {
   const here = TABLE_ID;
   const passed = (performance.now() - myTablesAt) / 1000;
-  const others = myTables.filter((x) => x.my_turn && x.code && x.code !== here && !(state && state.mtt && x.mtt))
+  const others = myTables.filter((x) => x.my_turn && x.code && x.code !== here && !(state && state.mtt && x.mtt && x.tid === state.mtt.id))
     .map((x) => ({ ...x, secs: Math.max(0, Math.ceil((x.left || 0) - passed)) })).sort((a, b) => a.secs - b.secs);
   const had = document.body.classList.contains("has-pturn");
   document.body.classList.toggle("has-pturn", others.length > 0);
