@@ -294,6 +294,7 @@ class Director:
         b = self.blinds()
         t = Table(code, b["sb"], b["bb"], min_buyin=0, max_buyin=10 ** 12, turn_seconds=self.cfg["turn_seconds"],
                   game=self.cfg["game"], seats=self.cfg["seats"], mtt=True)
+        t.tid = self.tid                   # свой турнир: турниров может быть несколько, сервер ищет директора по столу
         t.ante = b.get("ante", 0)
         t.name = f"{self.name} · table {code.rsplit('-', 1)[1]}"
         t.chat = deque(maxlen=60)          # чат стола (как у кэша)
@@ -802,6 +803,7 @@ class Director:
         for ts in state["tables"]:
             t = Table(ts["code"], b["sb"], b["bb"], min_buyin=0, max_buyin=10 ** 12, turn_seconds=d.cfg["turn_seconds"],
                       game=d.cfg["game"], seats=d.cfg["seats"], mtt=True)
+            t.tid = d.tid                      # свой турнир (как в new_table)
             t.ante = b.get("ante", 0)
             t.name = f"{d.name} · table {ts['code'].rsplit('-', 1)[1]}"
             t.chat = deque(maxlen=60)          # чат стола (как у кэша)

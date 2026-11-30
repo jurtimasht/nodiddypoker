@@ -747,6 +747,66 @@ def check_rebuys_during_merge(seeds=40):
     print(f"{seeds} турниров ботов с ребаями во время слияния столов: без падений (закрытие отменено {unclosed} раз)")
 
 
+def check_two_at_once(seeds=6):
+    """Несколько турниров одновременно: два директора идут параллельно, один человек (pid 7) записан в оба
+    и играет в обоих. У каждого фишки сходятся на каждом такте, коды столов не пересекаются,
+    каждый стол знает свой турнир (t.tid) — и после восстановления из снимка тоже."""
+    import json
+    from tournament import bot_action
+    for seed in range(seeds):
+        rnd = random.Random(1300 + seed)
+        ds = []
+        for tid in (41 + 2 * seed, 42 + 2 * seed):
+            cfg = default_config(stack=1000, seats=rnd.choice([3, 4, 6]), level_seconds=40, test=True)
+            d = Director(tid, f"T{tid}", cfg, rnd=random.Random(tid), bot_delay=(0, 0))
+            assert d.register(7, "Sam") is None
+            d.add_bots(rnd.randint(4, 14))
+            assert d.start(0.0) is None
+            ds.append(d)
+        a, b = ds
+        assert a.find(pid=7).player is not b.find(pid=7).player, "у человека в каждом турнире своё место"
+        now, steps, restored = 0.0, 0, False
+        while any(d.status in ("running", "paused") for d in ds):
+            steps += 1
+            assert steps < 200_000, "турниры не заканчиваются"
+            now += 1.0
+            for d in ds:
+                if d.status not in ("running", "paused"):
+                    continue
+                was_idle = {c: (not t.running and t.next_hand_at is not None) for c, t in d.tables.items()}
+                d.moves.clear()
+                d.tick(now)
+                check(d)
+                for code, t in list(d.tables.items()):
+                    assert t.tid == d.tid and code.startswith(f"m{d.tid}-"), "стол знает свой турнир"
+                    if t.running and t.actor is not None and not t.seats[t.actor].bot:     # ход человека
+                        p = t.seats[t.actor]
+                        act, amt = bot_action(t, p, rnd)
+                        if t.act(p, act, amt):
+                            t.act(p, "check" if t.options(p)["check"] else "fold")
+                    if t.running:
+                        if t.street_end_at is not None:
+                            t.street_end_at = 0
+                        if t.runout and t.next_street_at is not None:
+                            t.next_street_at = 0
+                    elif was_idle.get(code) and t.next_hand_at is not None:
+                        t.next_hand_at = 0
+                    t.tick()
+                check(d, False)
+            assert not set(a.tables) & set(b.tables), "коды столов разных турниров не пересекаются"
+            if not restored and steps == 30 and b.status == "running":       # перезапуск одного посреди игры
+                snap = json.loads(json.dumps(b.snapshot(now)))
+                b = Director.restore(snap, now, rnd=random.Random(seed), bot_delay=(0, 0))
+                assert all(t.tid == b.tid for t in b.tables.values())
+                assert b.resume(now) is None
+                ds[1] = b
+                restored = True
+        for d in ds:
+            assert d.status == "finished" and len(d.alive()) == 1
+            assert d.alive()[0].player.stack == d.chips_total()
+    print(f"{seeds} пар турниров одновременно, один человек в обоих: фишки сходятся, столы не путаются")
+
+
 def main():
     old, old_deck = engine.STREET_PAUSE, engine.new_deck
     engine.STREET_PAUSE = 0
@@ -771,6 +831,7 @@ def main():
         check_bot_raises()
         check_pko()
         check_rebuys_during_merge()
+        check_two_at_once()
     finally:
         engine.STREET_PAUSE, engine.new_deck = old, old_deck
     print("турниры ok")
