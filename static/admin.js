@@ -201,7 +201,7 @@ function render() {
     const live = data.mtt.list.filter((t) => ["running", "paused"].includes(t.status)).length;
     $("livecount").hidden = !live;
     $("livecount").textContent = `${live} live`;
-  } else renderTournaments();
+  } else if (mttui.editRow == null) renderTournaments();   // правку названия не перерисовываем — сотрётся то, что печатаешь
 }
 
 showSection();

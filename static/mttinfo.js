@@ -154,10 +154,12 @@ function fact(dl, term, ...value) {
   dl.append(el("dt", "", term), dd);
 }
 // PKO: весь фонд = за места + баунти; приз за место пишем «$xx + bounty»
+let cardCur = "USD";                       // валюта открытой карточки (ставится в renderCard)
+const cusd = (c) => usd(c, cardCur);
 const fullPool = (a) => a.prize_pool + (a.pko ? a.bounty_pool || 0 : 0);
-const placeUsd = (a, c) => usd(c) + (a.pko ? " + bounty" : "");
+const placeUsd = (a, c) => cusd(c) + (a.pko ? " + bounty" : "");
 const rebuysTxt = (n) => `(${n} rebuy${n === 1 ? "" : "s"})`;
-const netTxt = (c) => (c > 0 ? "+" : c < 0 ? "" : "±") + usd(c);
+const netTxt = (c) => (c > 0 ? "+" : c < 0 ? "" : "±") + cusd(c);
 
 // ---------- значки мест: кубок за 1-е, серебряная и бронзовая медали за 2-е и 3-е (свои SVG, не эмодзи) ----------
 const TROPHY_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="ti-gold" x1="0" y1="0" x2="0" y2="1">
@@ -188,6 +190,7 @@ function placeIcon(place) {
 // ---------- окно целиком ----------
 function renderCard() {
   const a = card;
+  cardCur = a.currency;
   const reg = a.status === "registration", live = a.status === "running" || a.status === "paused", done = a.status === "finished";
   $("ti-backt").textContent = a.test ? "Test tournament" : "Tournament";
 
@@ -197,7 +200,7 @@ function renderCard() {
   const tags = el("div", "tags");
   const stTxt = { registration: "Coming up", running: "Running", paused: "Paused", finished: "Ended" }[a.status] || a.status;
   tags.append(el("span", "st st-" + (reg ? "coming" : a.status), stTxt), el("span", "mtag", a.game === "plo4" ? "Omaha" : "Hold'em"));
-  if (a.buy_in) tags.append(el("span", "mtag", `${usd(a.buy_in)} buy-in`));
+  if (a.buy_in) tags.append(el("span", "mtag", `${cusd(a.buy_in)} buy-in`));
   if (a.pko) tags.append(el("span", "mtag pko", "PKO"));
   if (a.test) tags.append(el("span", "mtag", "test — no points"));
   const h2 = el("h2", "ti-name", a.name);
@@ -231,7 +234,7 @@ function renderCard() {
   if (reg) {
     const tables = Math.max(1, Math.ceil(a.entrants / a.seats));
     kpis.append(kpi("Registered", [String(a.entrants), " ", el("span", "of", `of ${a.max_players}`)], tables === 1 ? "1 table" : `${tables} tables`),
-                a.buy_in ? kpi("Prize pool", usd(fullPool(a)), "grows with each player", "gold") : kpi("Prize pool", "Free", "no buy-in"),
+                a.buy_in ? kpi("Prize pool", cusd(fullPool(a)), "grows with each player", "gold") : kpi("Prize pool", "Free", "no buy-in"),
                 kpi("Starting stack", nfmt(a.stack), `${Math.round(a.stack / a.levels[0].bb)} BB at level 1`),
                 a.late_reg_level ? kpi("Late reg", `to lvl ${a.late_reg_level}`,
                                        a.level_starts[a.late_reg_level] ? `until about ${hm(a.level_starts[a.late_reg_level])}` : `until the end of level ${a.late_reg_level}`)
@@ -241,17 +244,17 @@ function renderCard() {
     kpis.append(kpi("Players left", [String(a.left), " ", el("span", "of", `of ${a.entrants}`)], tables === 1 ? "1 table" : `${tables} tables`),
                 kpi(`Blinds · lvl ${a.level}`, [`${nfmt(a.sb)} / ${nfmt(a.bb)}`, anteSpan(a.ante)],
                     a.next ? `next ${nfmt(a.next.sb)} / ${nfmt(a.next.bb)}` + (a.next.ante ? ` · ante ${nfmt(a.next.ante)}` : "") : "last level"),
-                a.buy_in ? kpi("Prize pool", usd(fullPool(a)), a.next_prize ? `next prize ${placeUsd(a, a.next_prize.amount)} (${ordinalEn(a.next_prize.place)})` : "", "gold")
+                a.buy_in ? kpi("Prize pool", cusd(fullPool(a)), a.next_prize ? `next prize ${placeUsd(a, a.next_prize.amount)} (${ordinalEn(a.next_prize.place)})` : "", "gold")
                          : kpi("Prize pool", "Free", "no buy-in"),
                 kpi("Avg. stack", nfmt(a.avg_stack || 0), a.bb ? `${Math.round((a.avg_stack || 0) / a.bb)} BB` : ""));
   } else {
     const win = a.players.filter((p) => p.place === 1);
     const wv = [placeIcon(1), " "];
     win.forEach((p, i) => { if (i) wv.push(", "); wv.push(nick(p.name)); });
-    kpis.append(kpi("Winner", wv, win.length && a.buy_in ? `won ${usd(win[0].prize)}` : "", "gold"),
+    kpis.append(kpi("Winner", wv, win.length && a.buy_in ? `won ${cusd(win[0].prize)}` : "", "gold"),
                 kpi("Players", String(a.entrants), a.rebuys ? `+ ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"}` : "no rebuys"),
-                a.buy_in ? kpi("Prize pool", usd(fullPool(a)), `${a.prizes.length} place${a.prizes.length === 1 ? "" : "s"} paid`) : kpi("Prize pool", "Free", "no buy-in"),
-                a.me ? kpi("Your place", ordinalEn(a.me.place), a.buy_in ? (a.me.prize ? `won ${usd(a.me.prize)} · paid ${usd(a.me.paid)}` : `no prize · paid ${usd(a.me.paid)}`) : "")
+                a.buy_in ? kpi("Prize pool", cusd(fullPool(a)), `${a.prizes.length} place${a.prizes.length === 1 ? "" : "s"} paid`) : kpi("Prize pool", "Free", "no buy-in"),
+                a.me ? kpi("Your place", ordinalEn(a.me.place), a.buy_in ? (a.me.prize ? `won ${cusd(a.me.prize)} · paid ${cusd(a.me.paid)}` : `no prize · paid ${cusd(a.me.paid)}`) : "")
                      : kpi("Levels played", [String(a.level), " ", el("span", "of", `of ${a.levels.length}`)], ""));
   }
 
@@ -299,7 +302,7 @@ function actions(a) {
       const row = el("div", "row2");
       row.append(el("span", "youin", "✓ You're in"), u);
       box.append(row, el("span", "note", "you can unregister until the start"));
-    } else if (a.can_register) box.append(btn("Register", "register"), el("span", "note", a.buy_in ? `buy-in ${usd(a.buy_in)}` : "free to play"));
+    } else if (a.can_register) box.append(btn("Register", "register"), el("span", "note", a.buy_in ? `buy-in ${cusd(a.buy_in)}` : "free to play"));
     else box.append(el("span", "note closed", "Registration is closed"));
   } else if (a.status === "running" || a.status === "paused") {
     if (me && me.status === "playing") {
@@ -309,7 +312,7 @@ function actions(a) {
     } else if (me && me.can_rebuy) {
       box.append(btn("💰 Rebuy", "rebuy"), el("span", "note", "you get the starting stack again"));
     } else if (!me && a.can_register) {
-      box.append(btn("Late register", "register"), el("span", "note", a.buy_in ? `buy-in ${usd(a.buy_in)}` : "free to play"));
+      box.append(btn("Late register", "register"), el("span", "note", a.buy_in ? `buy-in ${cusd(a.buy_in)}` : "free to play"));
     }
   }
   return box;
@@ -346,8 +349,8 @@ function playersSec(a) {
     // PKO: баунти на голове (пока играет) и сколько уже выиграл баунти
     if (a.pko && !reg) {
       const b = [];
-      if (!done && !out && p.bounty != null) b.push(`🎯 ${usd(p.bounty)}`);
-      if (p.bounty_won) b.push(`won ${usd(p.bounty_won)} in bounties`);
+      if (!done && !out && p.bounty != null) b.push(`🎯 ${cusd(p.bounty)}`);
+      if (p.bounty_won) b.push(`won ${cusd(p.bounty_won)} in bounties`);
       if (b.length) nm.append(el("span", "sub bty", b.join(" · ")));
     }
     const val = el("span", "val");
@@ -357,10 +360,10 @@ function playersSec(a) {
     else if (out) val.append(ordinalEn(p.place));
     else if (done) {
       if (a.buy_in) {
-        val.append(p.prize ? usd(p.prize) : "—");
+        val.append(p.prize ? cusd(p.prize) : "—");
         if (p.prize) val.classList.add("won");
         val.append(el("small", "net" + (p.net > 0 ? " plus" : ""), netTxt(p.net)));
-        if (p.prize && p.bounty_won) val.title = `incl. ${usd(p.bounty_won)} in bounties`;
+        if (p.prize && p.bounty_won) val.title = `incl. ${cusd(p.bounty_won)} in bounties`;
       } else val.append("—");
     }
     const noBox = el("span", "no");
@@ -379,10 +382,10 @@ function detailsSec(a) {
   const dl = el("dl", "facts");
   const muted = (t) => el("span", "muted", t);
   fact(dl, "Game", gameName(a.game));
-  if (a.buy_in) fact(dl, "Buy-in", usd(a.buy_in), " ", muted(reg ? "· each rebuy costs the same"
+  if (a.buy_in) fact(dl, "Buy-in", cusd(a.buy_in), " ", muted(reg ? "· each rebuy costs the same"
                      : `· ${a.entrants} entr${a.entrants === 1 ? "y" : "ies"} + ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"}`));
   else fact(dl, "Buy-in", "Free");
-  if (a.pko) fact(dl, "PKO", `${usd(a.bounty_start)} bounty on every player`, " ",
+  if (a.pko) fact(dl, "PKO", `${cusd(a.bounty_start)} bounty on every player`, " ",
                   muted("· knock someone out: half of their bounty is yours right away, half is added to your bounty"));
   fact(dl, "Starting stack", `${nfmt(a.stack)} chips`);
   const lvlOpen = (n) => live && a.level <= n;
@@ -426,11 +429,11 @@ function prizesSec(a) {
   if (!a.buy_in) { s.append(el("p", "pempty", "Free tournament: no prize pool. The winner gets the trophy.")); return s; }
   const pool = el("div", "pool");
   const players = a.entrants, entries = a.entrants + a.rebuys;
-  pool.append(el("b", "", usd(fullPool(a))),
-              el("span", "muted", reg ? `${players} × ${usd(a.buy_in)} so far`
-                 : `${entries} entries × ${usd(a.buy_in)} (${players} players + ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"})`));
+  pool.append(el("b", "", cusd(fullPool(a))),
+              el("span", "muted", reg ? `${players} × ${cusd(a.buy_in)} so far`
+                 : `${entries} entries × ${cusd(a.buy_in)} (${players} players + ${a.rebuys} rebuy${a.rebuys === 1 ? "" : "s"})`));
   s.append(pool);
-  if (a.pko) s.append(el("p", "ti-hint", `PKO: ${usd(a.prize_pool)} for places + ${usd(a.bounty_pool)} in bounties (${usd(a.bounty_start)} on every entry).`));
+  if (a.pko) s.append(el("p", "ti-hint", `PKO: ${cusd(a.prize_pool)} for places + ${cusd(a.bounty_pool)} in bounties (${cusd(a.bounty_start)} on every entry).`));
   // Итог или ещё растёт: регистрация / поздняя регистрация / ребаи открыты — фонд и призы ещё меняются
   const lateOpen = live && a.late_reg_level && a.level <= a.late_reg_level;
   const rebuyOpen = live && a.rebuy_level && a.level <= a.rebuy_level;

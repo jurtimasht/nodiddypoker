@@ -902,7 +902,7 @@ let leadersAll = false;
 let lbMode = load("poker-lb") === "rich" ? "rich" : "diddy";   // вкладка рейтинга: Diddy points / Richest
 // Рейтинг Diddy (кто переезжает фаворитов): на Home первые 5, «Full table» — все
 function renderLeaders(me) {
-  $("since").textContent = "since " + new Date(data.since * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  $("since").textContent = "";                 // «since …» убрано (решение Саши 2026-11-30)
   const head = el("tr");
   for (const h of ["#", "Player", "Points", "Bad beats", "Hands", "Sickest"]) head.append(el("th", "", h));
   $("lbhead").replaceChildren(head);
@@ -1288,7 +1288,9 @@ async function loadMtt() {
   finally { mttLoading = false; }
 }
 const nfmt = (n) => Number(n).toLocaleString("en-US");
-const usd = (cents) => (cents < 0 ? "−" : "") + "$" + (Math.abs(cents) % 100 ? (Math.abs(cents) / 100).toFixed(2) : String(Math.abs(cents) / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+// Деньги турниров: центы → «€25», «$12.50». cur — валюта турнира (старые без поля — доллары)
+const CUR_SIGN = { USD: "$", EUR: "€" };
+const usd = (cents, cur) => (cents < 0 ? "−" : "") + (CUR_SIGN[cur] || "$") + (Math.abs(cents) % 100 ? (Math.abs(cents) / 100).toFixed(2) : String(Math.abs(cents) / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 function inDays(ts) {
   const d = Math.round((new Date(ts * 1000).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
   return d <= 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`;
@@ -1427,7 +1429,7 @@ function renderMtt() {
     items.push(el("div", "rd-msec", live ? "Now" : "Coming up"),
                item(a.id, live ? a.status : "coming", live ? (a.status === "paused" ? "Paused" : "Live") : "Soon", a.name,
                     live ? `level ${a.level} · ${nfmt(a.sb)}/${nfmt(a.bb)} · ${a.left} of ${a.entrants} left` : `${startsText(a)} · ${a.entrants} registered`,
-                    a.buy_in ? usd(a.prize_pool + (a.pko ? a.bounty_pool || 0 : 0)) : "Free"));   // PKO: весь фонд вместе с баунти
+                    a.buy_in ? usd(a.prize_pool + (a.pko ? a.bounty_pool || 0 : 0), a.currency) : "Free"));   // PKO: весь фонд вместе с баунти
   } else items.push(el("p", "muted small rd-mnone", "No tournaments planned. Ask Sanya to set one up!"));
   const res = mttResults();
   if (res.length) {
@@ -1619,7 +1621,7 @@ function renderRichTabs(me) {
     nm.dataset.notr = "";
     $("leaderspeek").replaceChildren("🥇 ", nm, " ", Dw.dAmt(rows[0].balance, { short: true }));
   }
-  $("fulltable").hidden = rows.length <= 5;
-  $("fulltable").textContent = leadersAll ? "Show less" : `Full table (${rows.length}) →`;
+  $("fulltable").hidden = !rows.length;        // как у Diddy: кнопка есть всегда — карточки одного размера
+  $("fulltable").textContent = leadersAll ? "Show less" : `Full table${rows.length > 5 ? ` (${rows.length})` : ""} →`;
   card.classList.remove("lb-diddy");
 }

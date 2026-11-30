@@ -2346,6 +2346,82 @@ async def mtt_admin_role():
     print("mtt admin role ok")
 
 
+async def mtt_edit_and_currency():
+    """Пульт: правка названия и валюты у идущего и законченного турнира; призы и итоги не меняются. Новые турниры — в евро."""
+    import tournament
+    profiles = server.profiles
+    server.fails.clear()
+    server.MTT = None
+    keep = server.MTT_ADMINS
+    try:
+        async with TestClient(TestServer(server.make_app())) as c:
+            async def account(name):
+                r = await c.post("/api/register", json={"name": name, "password": "secret12", "invite": "Royal Flush"})
+                return (await r.json())["token"]
+
+            async def admin(body, headers=OWNER):
+                r = await c.post("/api/mtt/admin", json=body, headers=headers)
+                return r.status, await r.json()
+
+            boss, pleb = await account("EditBoss"), await account("EditPleb")
+            A, P = {"X-Profile": boss}, {"X-Profile": pleb}
+            boss_id = (await (await c.get("/api/lobby", headers=A)).json())["me"]["id"]
+            server.MTT_ADMINS = frozenset({boss_id})
+            # новый турнир — в евро; без поля в базе (старый) — в долларах
+            cfg = tournament.default_config(stack=1000, seats=3, level_seconds=60, turn_seconds=15)
+            cfg.pop("currency", None)
+            st, r = await admin({"action": "create", "name": "Euro Cup", "config": {**cfg, "buy_in": 1225}})
+            assert st == 200
+            euro = r["id"]
+            assert profiles.mtt_get(euro)["config"]["currency"] == "EUR"
+            assert (await admin({"action": "create", "name": "x", "config": {**cfg, "currency": "GBP"}}))[0] == 400
+            assert tournament.usd(1225, "EUR") == "€12.25" and tournament.usd(2500, "EUR") == "€25" and tournament.usd(2500) == "$25"
+            # «старый» законченный турнир в долларах с итогами
+            old = profiles.mtt_create("Old Cup", {**cfg, "buy_in": 2500}, status="finished")
+            assert "currency" not in profiles.mtt_get(old)["config"]
+            profiles.mtt_put_state(old, {"name": "Old Cup", "config": {**cfg, "buy_in": 2500}, "events": [], "entries": []})
+            results = [{"pid": boss_id, "name": "EditBoss", "place": 1, "points": 10, "trophy": 1, "rebuys": 0, "prize": 5000, "paid": 2500},
+                       {"pid": None, "name": "Bot#1", "place": 2, "points": 6, "trophy": 0, "rebuys": 0, "prize": 0, "paid": 2500}]
+            profiles.mtt_record_results(old, results)
+            before = profiles.mtt_results(old)
+            card = await (await c.get(f"/api/mtt/{old}", headers=P)).json()
+            assert card["currency"] == "USD", card.get("currency")
+            # обычный игрок — нельзя; черновик и чужой статус — нельзя этим действием
+            assert (await admin({"action": "rename", "id": old, "name": "Hack", "currency": "EUR"}, P))[0] == 403
+            assert (await admin({"action": "rename", "id": euro, "name": "Draft new"}))[0] == 404       # черновик правят формой
+            assert (await admin({"action": "rename", "id": old, "name": "  ", "currency": "EUR"}))[0] == 400
+            assert (await admin({"action": "rename", "id": old, "name": "Old", "currency": "GBP"}))[0] == 400
+            # админ турниров: название и валюта; лишние поля (бай-ин, призы) игнорируются
+            st, r = await admin({"action": "rename", "id": old, "name": "Old  Cup 2025", "currency": "EUR", "buy_in": 1,
+                                 "config": {"buy_in": 1}, "prize": 999999}, A)
+            assert st == 200, r
+            row = profiles.mtt_get(old)
+            assert row["name"] == "Old Cup 2025" and row["config"]["currency"] == "EUR" and row["config"]["buy_in"] == 2500
+            assert row["status"] == "finished"
+            assert profiles.mtt_results(old) == before, "итоги и призы не меняются"
+            assert row["state"]["events"][-1]["text"] == "👤 EditBoss · renamed Old Cup → Old Cup 2025 · currency $ → €"
+            card = await (await c.get(f"/api/mtt/{old}", headers=P)).json()
+            assert card["name"] == "Old Cup 2025" and card["currency"] == "EUR"
+            assert [p["prize"] for p in card["players"]] == [5000, 0]
+            # идущий (регистрация): название в живом директоре и в логе
+            assert (await admin({"action": "update", "id": euro, "name": "Euro Cup", "config": {**cfg, "buy_in": 1225, "test": True}}))[0] == 200
+            assert (await admin({"action": "open", "id": euro}))[0] == 200
+            st, r = await admin({"action": "rename", "id": euro, "name": "Euro Cup XL", "currency": "EUR"}, A)
+            assert st == 200 and r["active"]["name"] == "Euro Cup XL" and r["active"]["currency"] == "EUR"
+            assert r["active"]["log"][0]["text"] == "👤 EditBoss · renamed Euro Cup → Euro Cup XL"
+            assert r["active"]["buy_in"] == 1225
+            assert profiles.mtt_get(euro)["name"] == "Euro Cup XL"
+            # без изменений — в лог не пишем
+            n = len(server.MTT.events)
+            assert (await admin({"action": "rename", "id": euro, "name": "Euro Cup XL", "currency": "EUR"}, A))[0] == 200
+            assert len(server.MTT.events) == n
+            assert (await admin({"action": "cancel", "id": euro}))[0] == 200
+    finally:
+        server.MTT_ADMINS = keep
+        server.MTT = None
+    print("пульт: правка названия и валюты (и у законченного), итоги не меняются; новые турниры в евро: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -2381,6 +2457,7 @@ def main():
     asyncio.run(wallet_offload())
     rescale_script()
     asyncio.run(mtt_admin_role())
+    asyncio.run(mtt_edit_and_currency())
     print("accounts ok")
 
 

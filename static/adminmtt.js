@@ -7,7 +7,9 @@
 const mttTemplates = () => (data.mtt && data.mtt.templates) || {};
 const POINTS = [10, 6, 4, 2, 1];
 // Деньги: всё в центах, на экране — доллары ($25, $52.08). Проценты призов — как на сервере (tournament.PAYOUTS).
-const usd = (cents) => "$" + (cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+// Валюта турнира: € или $ (старые турниры без поля — $). Центы те же, меняется только знак.
+const CUR_SIGN = { USD: "$", EUR: "€" };
+const usd = (cents, cur) => (CUR_SIGN[cur] || "$") + (cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const PAYOUTS = [[3, [100]], [6, [65, 35]], [10, [50, 30, 20]], [17, [40, 25, 18, 10, 7]], [27, [33, 21, 15, 11, 8, 6, 6]], [1e9, [30, 20, 14, 10, 8, 6, 5, 4, 3]]];
 function prizeList(pool, entries) {
   const pct = (PAYOUTS.find(([upto]) => Math.max(1, entries) <= upto) || PAYOUTS[PAYOUTS.length - 1])[1];
@@ -38,7 +40,7 @@ function estimate(cfg, players) {
 }
 
 // ---------- состояние раздела ----------
-const mttui = { form: null, template: "regular", changed: 0, editId: null, results: new Set(), bots: 3, startMode: "button" };
+const mttui = { form: null, template: "regular", changed: 0, editId: null, results: new Set(), bots: 3, startMode: "button", editRow: null };
 function mttView() {
   const h = location.hash.replace("#", "");
   if (h === "new" || h.startsWith("edit-") || h.startsWith("copy-")) return "form";
@@ -71,7 +73,7 @@ function renderTournaments() {
   if (view === "form") renderForm();
   if (view === "console") renderConsole();
 }
-window.addEventListener("hashchange", () => { mttui.form = null; renderTournaments(); });
+window.addEventListener("hashchange", () => { mttui.form = null; mttui.editRow = null; renderTournaments(); });
 function tabFor() {               // #new, #console и т.п. — это раздел Tournaments
   return ["form", "console"].includes(mttView()) ? "tournaments" : null;
 }
@@ -82,7 +84,7 @@ const ST_LABEL = { draft: "Draft", registration: "Registration", running: "Runni
 const mttLevelLen = (sec) => (sec % 60 ? `${sec}-sec levels` : `${sec / 60}-min levels`);
 function summary(c) {
   const parts = [`${c.game === "plo4" ? "Omaha" : "Hold'em"}`, `${fmt(c.stack)} chips`, mttLevelLen(c.level_seconds)];
-  if (c.buy_in) parts.unshift(`${usd(c.buy_in)} buy-in` + (c.pko ? " PKO" : ""));
+  if (c.buy_in) parts.unshift(`${usd(c.buy_in, c.currency)} buy-in` + (c.pko ? " PKO" : ""));
   const ante = (c.levels || []).findIndex((l) => l.ante > 0);
   if (ante >= 0) parts.push(ante === 0 ? "ante from the start" : `ante from level ${ante + 1}`);
   if (c.rebuy_level) parts.push(`rebuys to level ${c.rebuy_level}`);
@@ -142,6 +144,10 @@ function renderList() {
         mttui.results.has(t.id) ? mttui.results.delete(t.id) : mttui.results.add(t.id);
         renderList();
       }));
+      if (t.status !== "draft") acts.append(btn(mttui.editRow === t.id ? "Close" : "Edit", "mini editbtn", () => {
+        mttui.editRow = mttui.editRow === t.id ? null : t.id;
+        renderList();
+      }));
       acts.append(link("Copy", "mini", `#copy-${t.id}`));
       // Delete: черновик, законченный или отменённый (идущий — сначала Cancel). Турнир пропадает из всех списков
       if (["draft", "finished", "cancelled"].includes(t.status)) acts.append(btn("Delete", "danger", async () => {
@@ -150,20 +156,21 @@ function renderList() {
       }));
       row.append(el("span", "st st-" + t.status, ST_LABEL[t.status] || t.status), info, whenBox, acts);
       out.push(row);
-      if (t.status === "finished" && mttui.results.has(t.id)) out.push(resultsTable(t.results || []));
+      if (t.status === "finished" && mttui.results.has(t.id)) out.push(resultsTable(t.results || [], t.config && t.config.currency));
+      if (mttui.editRow === t.id && t.status !== "draft") out.push(editBox(t));
     }
   }
   if (out.length === 1) out.push(el("p", "muted", "No tournaments yet — create one."));
   out.push(el("p", "muted small", "Delete removes a tournament from all lists. Points and money already won stay on the leaderboard. A running tournament has to be cancelled first."));
   $("mttlistview").replaceChildren(...out);
 }
-function resultsTable(rows) {
+function resultsTable(rows, cur) {
   const box = el("div", "mres");
   for (const r of rows) {
     const line = el("div", "mresrow");
     const who = el("span", "", r.name);
     who.dataset.notr = "";
-    line.append(el("b", "", `${r.place}.`), who, el("span", "muted", (r.prize ? usd(r.prize) : "") + (r.trophy ? " 🏆" : "")));
+    line.append(el("b", "", `${r.place}.`), who, el("span", "muted", (r.prize ? usd(r.prize, cur) : "") + (r.trophy ? " 🏆" : "")));
     box.append(line);
   }
   return box;
@@ -184,7 +191,7 @@ function blankForm() {
   const tpl = mttTemplates().regular;
   return { name: "", game: "nlhe", starts_at: null, max_players: 8, stack: tpl.stack, level_seconds: tpl.level_seconds,
            levels: tpl.levels.map((l) => ({ ...l })), seats: 7, late_on: true, late_reg_level: tpl.late_reg_level,
-           rebuy_on: true, rebuy_level: tpl.rebuy_level, points: [...POINTS], test: false, turn_seconds: 15, buy_in: 2500, pko: false };
+           rebuy_on: true, rebuy_level: tpl.rebuy_level, points: [...POINTS], test: false, turn_seconds: 15, buy_in: 2500, pko: false, currency: "EUR" };
 }
 function formFrom(row, copy) {
   const c = row.config;
@@ -192,12 +199,13 @@ function formFrom(row, copy) {
            max_players: c.max_players, stack: c.stack, level_seconds: c.level_seconds, levels: c.levels.map((l) => ({ ...l })),
            seats: c.seats, late_on: c.late_reg_level > 0, late_reg_level: c.late_reg_level || 4, rebuy_on: c.rebuy_level > 0,
            rebuy_level: c.rebuy_level || 4, points: [...(c.points || POINTS)], test: c.test, turn_seconds: c.turn_seconds,
-           buy_in: c.buy_in || 0, pko: Boolean(c.pko) };
+           buy_in: c.buy_in || 0, pko: Boolean(c.pko),
+           currency: c.currency || (copy ? "EUR" : "USD") };     // старые турниры без поля — в долларах; копия — новый, в евро
 }
 function formConfig(f) {
   return { game: f.game, stack: f.stack, level_seconds: f.level_seconds, levels: f.levels, seats: f.seats, max_players: f.max_players,
            turn_seconds: f.turn_seconds, late_reg_level: f.late_on ? f.late_reg_level : 0, rebuy_level: f.rebuy_on ? f.rebuy_level : 0,
-           points: f.points, test: f.test, buy_in: f.buy_in, pko: f.pko && f.buy_in > 0 };
+           points: f.points, test: f.test, buy_in: f.buy_in, pko: f.pko && f.buy_in > 0, currency: f.currency };
 }
 function ensureForm() {
   if (mttui.form) return;
@@ -417,9 +425,9 @@ function renderForm() {
     const n = Math.min(f.max_players, 7) || 7;
     const pool = (f.buy_in - bounty()) * n;
     const pr = prizeList(pool, n);
-    preview.replaceChildren(el("span", "muted small", `With ${n} players: prize pool ${usd(pool)} → `),
-      ...pr.map((c, i) => el("span", "paychip", `${i + 1}${["st", "nd", "rd"][i] || "th"} ${usd(c)}`)),
-      ...(f.pko ? [el("span", "muted small", ` + bounty ${usd(bounty())} on every player`)] : []));
+    preview.replaceChildren(el("span", "muted small", `With ${n} players: prize pool ${usd(pool, f.currency)} → `),
+      ...pr.map((c, i) => el("span", "paychip", `${i + 1}${["st", "nd", "rd"][i] || "th"} ${usd(c, f.currency)}`)),
+      ...(f.pko ? [el("span", "muted small", ` + bounty ${usd(bounty(), f.currency)} on every player`)] : []));
   };
   buy.oninput = () => { f.buy_in = Math.max(0, Math.round(Number(buy.value || 0) * 100)); drawPreview(); renderSide(); };
   drawPreview();
@@ -429,7 +437,9 @@ function renderForm() {
       ? "Half of every buy-in is a bounty on the player's head. Knock someone out: half of their bounty goes straight to your winnings, the other half is added to your own bounty. The winner also takes their own bounty."
       : "Turn on to put half of every buy-in on the players' heads as bounties."));
   if (f.pko && !f.buy_in) pko.append(el("p", "warn small", "⚠ PKO needs a buy-in."));
-  main.append(card(5, "Buy-in and prizes", field("Buy-in, $", buy, f.pko ? "Every entry and every rebuy costs this: half goes to the prize pool, half is the bounty."
+  const curSeg = seg([["EUR", "€ Euro"], ["USD", "$ Dollar"]], f.currency, (v) => { f.currency = v; touched(); renderForm(); });
+  main.append(card(5, "Buy-in and prizes", field("Currency", curSeg, "Only the sign changes: € or $."),
+    field(`Buy-in, ${CUR_SIGN[f.currency] || "$"}`, buy, f.pko ? "Every entry and every rebuy costs this: half goes to the prize pool, half is the bounty."
                                                                             : "Every entry and every rebuy costs this. The prize pool is all of it together."),
     preview, pko, el("p", "muted small", "Paid places depend on how many enter: up to 3 — winner takes all, 4–6 — two places, 7–10 — three (50/30/20%), more — up to 9 places."),
     el("p", "muted small", "🏆 The winner gets a trophy next to the nickname, and the win is posted to News. The site only counts the money — friends settle up themselves.")));
@@ -474,9 +484,9 @@ function renderSide() {
     ["Levels", `${cfg.levels.length} × ${f.level_seconds % 60 ? f.level_seconds + " sec" : f.level_seconds / 60 + " min"}`],
     ["Ante from", firstAnte === 0 ? "the start" : firstAnte > 0 ? `level ${firstAnte + 1}` : "no ante"],
     ["Late reg · rebuys", `${f.late_on ? "to level " + f.late_reg_level : "no"} · ${f.rebuy_on ? "to level " + f.rebuy_level : "no"}`],
-    ["Buy-in", f.buy_in ? usd(f.buy_in) + (f.pko && f.buy_in ? " · PKO" : "") : "free"],
-    ["Prize pool", f.buy_in ? `${usd((f.buy_in - (f.pko ? Math.floor(f.buy_in / 2) : 0)) * players)} with ${players} players` : "—"],
-    ...(f.pko && f.buy_in ? [["Bounty", `${usd(Math.floor(f.buy_in / 2))} on every player`]] : []),
+    ["Buy-in", f.buy_in ? usd(f.buy_in, f.currency) + (f.pko && f.buy_in ? " · PKO" : "") : "free"],
+    ["Prize pool", f.buy_in ? `${usd((f.buy_in - (f.pko ? Math.floor(f.buy_in / 2) : 0)) * players, f.currency)} with ${players} players` : "—"],
+    ...(f.pko && f.buy_in ? [["Bounty", `${usd(Math.floor(f.buy_in / 2), f.currency)} on every player`]] : []),
   ];
   const list = el("dl", "sum");
   for (const [k, v] of rows) list.append(el("dt", "", k), el("dd", "", v));
@@ -511,6 +521,50 @@ async function saveTournament(open) {
   } catch (e) {}
 }
 
+// ---------- правка идущего / законченного турнира: название и валюта (деньги, места и итоги — нет) ----------
+const LOCKED_NOTE = {
+  registration: "Players are registered: blinds, stack, buy-in and prizes stay as they are.",
+  running: "The tournament is running: blinds, stacks, buy-in and prizes can't change. To give more time to register, use \"Reopen until level\".",
+  paused: "The tournament is running: blinds, stacks, buy-in and prizes can't change. To give more time to register, use \"Reopen until level\".",
+  finished: "Prizes, places and results can't be changed — they are the money history.",
+  cancelled: "Prizes, places and results can't be changed — they are the money history.",
+};
+function editBox(t) {
+  const cur0 = (t.config && t.config.currency) || "USD";
+  const f = { name: t.name, currency: cur0 };
+  const box = el("div", "card editbox");
+  const nm = el("input");
+  nm.maxLength = 40;
+  nm.value = t.name;
+  nm.setAttribute("aria-label", "Tournament name");
+  nm.oninput = () => { f.name = nm.value; };
+  const segBox = el("div");
+  const drawSeg = () => segBox.replaceChildren(seg([["EUR", "€ Euro"], ["USD", "$ Dollar"]], f.currency, (v) => { f.currency = v; drawSeg(); }));
+  drawSeg();
+  const curField = el("div", "fld");               // не <label>: внутри кнопки, клик по подписи нажимал бы первую
+  curField.append(el("span", "flabel", "Currency"), segBox, el("span", "fhint muted small", "Only the sign changes: € or $."));
+  const locked = el("div", "lockedf");
+  for (const label of ["Buy-in", "Stack and blinds", "Prizes and places"]) {
+    const x = el("div", "lockedv", "🔒 locked");        // текст, а не поле ввода: так его переводит i18n
+    x.title = LOCKED_NOTE[t.status] || "";
+    const f2 = el("div", "fld");
+    f2.append(el("span", "flabel", label), x);
+    locked.append(f2);
+  }
+  const save = btn("Save", "go small", async () => {
+    try {
+      await act({ action: "rename", id: t.id, name: f.name, currency: f.currency }, "Saved.");
+      mttui.editRow = null;
+      renderTournaments();
+    } catch (e) {}
+  });
+  const cancel = btn("Cancel", "mini", () => { mttui.editRow = null; renderTournaments(); });
+  const acts = el("div", "macts");
+  acts.append(save, cancel);
+  box.append(el("h3", "", "Edit tournament"), field("Name", nm), curField, locked, el("p", "muted small", LOCKED_NOTE[t.status] || ""), acts);
+  return box;
+}
+
 // ---------- пульт ----------
 let countdownTimer = null;
 function renderConsole() {
@@ -529,7 +583,10 @@ function renderConsole() {
   title.append(tname, el("span", "st st-" + a.status, ST_LABEL[a.status] || a.status),
                el("span", "muted small", a.started ? `started ${new Date(a.started * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} · ${a.seats} per table`
                                                    : `${when(a.starts_at)} · ${a.seats} per table` + (a.test ? " · test" : "")));
+  const row = data.mtt.list.find((t) => t.id === a.id);
+  if (row) title.append(btn(mttui.editRow === a.id ? "Close" : "✎ Edit", "mini", () => { mttui.editRow = mttui.editRow === a.id ? null : a.id; renderConsole(); }));
   out.push(crumbs, title);
+  if (row && mttui.editRow === a.id) out.push(editBox(row));
   if (a.error) out.push(el("p", "warn", "⚠ " + a.error));
 
   // часы и управление
@@ -591,10 +648,10 @@ function renderConsole() {
   }
   ctr.append(btns, stats);
   if (a.buy_in) {
-    stats.append(stat(usd(a.prize_pool), `prize pool · buy-in ${usd(a.buy_in)}`));
-    if (a.pko) stats.append(stat(usd(a.bounty_pool), `in bounties · ${usd(a.bounty_start)} each`));
+    stats.append(stat(usd(a.prize_pool, a.currency), `prize pool · buy-in ${usd(a.buy_in, a.currency)}`));
+    if (a.pko) stats.append(stat(usd(a.bounty_pool, a.currency), `in bounties · ${usd(a.bounty_start, a.currency)} each`));
     const pays = el("div", "payprev");
-    pays.append(el("span", "muted small", "Prizes: "), ...a.prizes.map((c, i) => el("span", "paychip", `${i + 1}${["st", "nd", "rd"][i] || "th"} ${usd(c)}`)));
+    pays.append(el("span", "muted small", "Prizes: "), ...a.prizes.map((c, i) => el("span", "paychip", `${i + 1}${["st", "nd", "rd"][i] || "th"} ${usd(c, a.currency)}`)));
     ctr.append(pays);
   }
   if (a.auto_resume_in) ctr.append(el("p", "warn small", `Restored after a restart — continues by itself in ${Math.ceil(a.auto_resume_in / 60)} min, or press Resume.`));
@@ -643,7 +700,7 @@ function renderConsole() {
     if (out2) right.textContent = `${ordinal(p.place)} · out at level ${p.bust_level || "?"}`;
     else if (p.status === "playing") right.append(el("b", "", fmt(p.chips)), el("span", "muted", ` (${a.bb ? Math.round(p.chips / a.bb) : 0} BB)`));
     if (a.pko && (p.status === "playing" || p.bounty_won)) {
-      right.append(el("span", "muted small", (p.status === "playing" ? ` · 🎯 ${usd(p.bounty)}` : "") + (p.bounty_won ? ` · bounties ${usd(p.bounty_won)}` : "")));
+      right.append(el("span", "muted small", (p.status === "playing" ? ` · 🎯 ${usd(p.bounty, a.currency)}` : "") + (p.bounty_won ? ` · bounties ${usd(p.bounty_won, a.currency)}` : "")));
     }
     else right.textContent = "registered";
     li.append(el("span", "pos", out2 ? String(p.place || "") : p.status === "playing" ? String(pos) : ""), avatar(p.name, p.avatar, 30), nm, right);
@@ -676,7 +733,7 @@ function renderConsole() {
   sidecol.append(log);
   if (a.status === "finished" && a.results) {
     const rc = el("section", "card");
-    rc.append(el("h2", "", "Results"), resultsTable(a.results));
+    rc.append(el("h2", "", "Results"), resultsTable(a.results, a.currency));
     sidecol.append(rc);
   }
   if (!["finished", "cancelled"].includes(a.status)) {

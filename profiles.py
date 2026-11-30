@@ -727,6 +727,12 @@ def mtt_update(tid, **fields):
     db.commit()
 
 
+def mtt_put_state(tid, state):
+    """Поправить только снимок (правка названия и валюты у законченного турнира): статус и время не трогаем."""
+    db.execute("UPDATE tournaments SET state = ? WHERE id = ?", (json.dumps(state), tid))
+    db.commit()
+
+
 def mtt_save_state(tid, state):
     """Снимок директора (вызывается часто, раз в несколько секунд) — одна запись."""
     db.execute("UPDATE tournaments SET state = ?, status = ?, started = ?, ended = ?, saved = ? WHERE id = ?",

@@ -387,6 +387,7 @@ function render() {
 
   const blinds = $("blinds");
   document.body.classList.toggle("mtt", Boolean(s.mtt));
+  if (s.mtt) mttCur = s.mtt.currency;              // валюта турнира для сумм на столе
   $("pinfo").hidden = !s.mtt;
   if (s.mtt) renderMttBar(s);
   else blinds.replaceChildren(el("b", "tname", s.table_name || ""), " · ", el("b", "game", gameLabel(s)),
@@ -1519,7 +1520,9 @@ function renderMine(me, mySeat) {
 
 // ---------- турнир: полоса в шапке и окно «ты вылетел» ----------
 let mttLevelEnd = null;          // когда кончится уровень (по часам браузера)
-const usd = (cents) => "$" + (cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+// деньги турнира: «€25», «$12.50»; валюта — из табло турнира (mttCur, старые турниры без поля — доллары)
+let mttCur = "USD";
+const usd = (cents) => ({ EUR: "€" }[mttCur] || "$") + (cents % 100 ? (cents / 100).toFixed(2) : String(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 let mttLateEnd = null;           // когда закончится поздняя регистрация
 let mttRebuyEnd = null;          // когда закончатся ребаи
 let mttLast = null;              // последний state с турниром (для подробной панели)

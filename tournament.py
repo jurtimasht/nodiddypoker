@@ -62,6 +62,15 @@ def prize_list(pool, entries):
 STATUSES = ("registration", "running", "paused", "finished", "cancelled")
 
 
+# Валюта турнира: только для показа сумм (центы те же). Старые турниры без поля — в долларах.
+CURRENCIES = {"USD": "$", "EUR": "€"}
+
+
+def currency(cfg):
+    c = (cfg or {}).get("currency")
+    return c if c in CURRENCIES else "USD"
+
+
 def default_config(**over):
     cfg = {
         "game": "nlhe",
@@ -125,6 +134,9 @@ def validate_config(raw):
         cfg["test"] = bool(raw.get("test", False))
         cfg["buy_in"] = num("buy_in", 0, 1_000_000)            # до $10 000, в центах
         cfg["pko"] = bool(raw.get("pko", False))
+        cfg["currency"] = raw.get("currency", "EUR")            # новые турниры — в евро (решение Саши 2026-11-30)
+        if cfg["currency"] not in CURRENCIES:
+            raise ValueError("Currency: $ or €.")
         if cfg["pko"] and cfg["buy_in"] < 2:
             raise ValueError("A PKO tournament needs a buy-in: half of it is the bounty.")
     except ValueError as exc:
@@ -524,8 +536,9 @@ class Director:
             we.bounty_won += cash
             we.bounty += part - cash
             we.knockouts += 1
-            t.say(f"{w.name} knocks out {p.name} and wins a bounty of {usd(cash)}")
-            self.event("ko", f"{w.name} knocks out {p.name}: {usd(cash)} now, bounty {usd(we.bounty)}")
+            cur = currency(self.cfg)
+            t.say(f"{w.name} knocks out {p.name} and wins a bounty of {usd(cash, cur)}")
+            self.event("ko", f"{w.name} knocks out {p.name}: {usd(cash, cur)} now, bounty {usd(we.bounty, cur)}")
 
     def bounty_pool(self):
         """PKO: сколько всего денег в баунти (входы × половина бай-ина)."""
@@ -824,9 +837,9 @@ class Director:
         return d
 
 
-def usd(cents):
-    """$12.50 / $25 — для текстов событий и стола."""
-    return f"${cents / 100:,.2f}".replace(".00", "")
+def usd(cents, cur="USD"):
+    """$12.50 / €25 — для текстов событий и стола (cur — валюта турнира)."""
+    return f"{CURRENCIES.get(cur, '$')}{cents / 100:,.2f}".replace(".00", "")
 
 
 def ordinal(n):
@@ -927,7 +940,7 @@ def public_view(d, now, viewer_pid=None, admin=False):
         "entrants": len(d.entries), "left": len(d.alive()), "avg_stack": avg_stack(d),
         "players": playing + out + reg, "tables": tables, "auto_resume_in": max(0, d.auto_resume_at - now) if d.auto_resume_at else None,
         "error": d.error, "started": d.started, "ended": d.ended, "rebuys": sum(e.rebuys for e in d.entries),
-        "buy_in": d.cfg.get("buy_in", 0), "prize_pool": d.prize_pool(), "prizes": d.prizes(), "next_prize": d.next_prize(),
+        "buy_in": d.cfg.get("buy_in", 0), "currency": currency(d.cfg), "prize_pool": d.prize_pool(), "prizes": d.prizes(), "next_prize": d.next_prize(),
         "pko": bool(d.cfg.get("pko")), "bounty_start": d.bounty_start(), "bounty_pool": d.bounty_pool(),
         "log": d.events[-40:][::-1] if admin else None,
         "me": None if me is None else {"status": me.status, "place": d.place(me), "table": me.table, "rebuys": me.rebuys,
@@ -950,7 +963,7 @@ def table_banner(d, t, viewer_pid, now):
             "my_status": me.status if me else None, "my_table": me.table if me else None,
             "can_rebuy": bool(me and me.status == "out" and not me.kicked and d.status in ("running", "paused")
                               and d.cfg["rebuy_level"] and d.level + 1 <= d.cfg["rebuy_level"]),
-            "test": d.cfg["test"], "game": d.cfg["game"], "buy_in": d.cfg.get("buy_in", 0), "prize_pool": d.prize_pool(),
+            "test": d.cfg["test"], "game": d.cfg["game"], "buy_in": d.cfg.get("buy_in", 0), "currency": currency(d.cfg), "prize_pool": d.prize_pool(),
             "next_prize": d.next_prize(), "level_seconds": d.cfg["level_seconds"],
             "winner": d.alive()[0].name if d.status == "finished" and d.alive() else None,
             # для подробной панели над столом: призы по местам, уровни вперёд, моё место по фишкам, сроки
@@ -1012,7 +1025,7 @@ def level_starts(cfg, level_times, level, status, now=None, level_left=None, sta
 
 def _card_base(tid, name, status, cfg):
     return {"id": tid, "name": name, "status": status, "test": cfg["test"], "game": cfg["game"],
-            "buy_in": cfg.get("buy_in", 0), "stack": cfg["stack"], "seats": cfg["seats"], "max_players": cfg["max_players"],
+            "buy_in": cfg.get("buy_in", 0), "currency": currency(cfg), "stack": cfg["stack"], "seats": cfg["seats"], "max_players": cfg["max_players"],
             "level_seconds": cfg["level_seconds"], "levels": cfg["levels"], "late_reg_level": cfg["late_reg_level"],
             "rebuy_level": cfg["rebuy_level"], "pko": bool(cfg.get("pko")),
             "bounty_start": cfg.get("buy_in", 0) // 2 if cfg.get("pko") else 0}

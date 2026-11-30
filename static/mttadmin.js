@@ -8,7 +8,7 @@ async function refresh() {
       const live = data.mtt.list.filter((t) => ["running", "paused"].includes(t.status)).length;
       $("livecount").hidden = !live;
       $("livecount").textContent = `${live} live`;
-    } else renderTournaments();
+    } else if (mttui.editRow == null) renderTournaments();   // правку названия не перерисовываем — сотрётся то, что печатаешь
   } catch (e) {
     if (e.status === 403 || e.status === 401) {     // не админ турниров: данных нет, только надпись
       clearInterval(timer);

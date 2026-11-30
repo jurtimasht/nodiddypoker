@@ -1469,6 +1469,7 @@ async def api_mtt(request):
         rows = profiles.mtt_results(t["id"])
         mine = next((r for r in rows if r["pid"] == me["id"]), None)
         past.append({"id": t["id"], "name": t["name"], "ended": t["ended"], "started": t["started"], "test": t["test"],
+                     "currency": tournament.currency(t["config"]),
                      "players": len(rows), "winner": next((r["name"] for r in rows if r["place"] == 1), None),
                      "places": [{"place": r["place"], "name": r["name"], "points": r["points"], "trophy": r["trophy"],
                                  "prize": r["prize"]} for r in rows],
@@ -1581,6 +1582,45 @@ async def api_mtt_admin(request):
                 return err("Only a draft can be changed.", 409)
             profiles.mtt_update(tid, name=name, config=cfg, test=int(cfg["test"]), starts_at=starts_at)
         return web.json_response({"id": tid, "list": profiles.mtt_list(30, drafts=True)})
+    if action == "rename":
+        # Правка идущего, закончившегося или отменённого турнира: только название и валюта (знак у сумм).
+        # Деньги, стеки, места и итоги (mtt_results) не трогаем — это история денег.
+        row = profiles.mtt_get(tid)
+        if row is None or row["status"] in ("draft", "deleted"):
+            return err("No such tournament.", 404)
+        name = " ".join(str(data.get("name") or "").split())[:40]
+        if not name:
+            return err("Give the tournament a name.")
+        cur = data.get("currency", tournament.currency(row["config"]))
+        if cur not in tournament.CURRENCIES:
+            return err("Currency: $ or €.")
+        live = MTT is not None and MTT.tid == tid
+        old_name, old_cur = row["name"], tournament.currency(row["config"])
+        notes = []
+        if name != old_name:
+            notes.append(f"renamed {old_name} → {name}")
+        if cur != old_cur:
+            notes.append(f"currency {tournament.CURRENCIES[old_cur]} → {tournament.CURRENCIES[cur]}")
+        if notes:
+            profiles.mtt_update(tid, name=name, config={**row["config"], "currency": cur})
+            text = f"👤 {admin_who(request)} · " + " · ".join(notes)
+            if live:
+                MTT.name = name
+                MTT.cfg["currency"] = cur
+                MTT.now = now
+                MTT.event("admin", text)
+                MTT.dirty = True
+                MTT.maybe_save(now, force=True)
+                await mtt_after_tick()
+            elif row["state"]:
+                st = row["state"]
+                st["name"], st["config"] = name, {**(st.get("config") or {}), "currency": cur}
+                st["events"] = (list(st.get("events") or []) + [{"kind": "admin", "text": text, "t": now}])[-100:]
+                profiles.mtt_put_state(tid, st)
+        out = {"list": profiles.mtt_list(30, drafts=True)}
+        if live:
+            out["active"] = mtt_view(request, admin=True)
+        return web.json_response(out)
     if action == "delete":
         # Черновик — стираем совсем. Законченный или отменённый — убираем из всех списков (итоги остаются в рейтинге).
         # Идущий (регистрация, игра, пауза) удалить нельзя: сначала Cancel.
@@ -1827,7 +1867,7 @@ async def mtt_after_tick():
             win = MTT.alive()[0] if MTT.alive() else None
             if win is not None and not MTT.cfg["test"]:
                 prize = next((r["prize"] for r in MTT.results() if r["place"] == 1), 0)
-                money = f" and ${prize / 100:,.2f}".replace(".00", "") if prize else ""
+                money = f" and {tournament.usd(prize, tournament.currency(MTT.cfg))}" if prize else ""
                 profiles.news_add("tournament", f"{win.name} won the tournament {MTT.name}{money}", pid=win.pid)
         MTT.maybe_save(time.time(), force=True)
     for t in MTT.tables.values():
