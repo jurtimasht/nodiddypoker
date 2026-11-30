@@ -1465,7 +1465,7 @@ body.portrait .mp-tname { display: none; }            /* телефон верт
 .chip.c4 { --c: linear-gradient(#ffe38a, #d99a0c); }     /* золотая */
 
 /* ставка перед игроком: стопка + число */
-.bet { gap: 6px; padding: 3px 11px 3px 7px; }
+.bet { gap: 6px; padding: 3px 9px 3px 7px; }   /* отступы по виду ровные: у числа справа свой маленький край */
 .bet .chips { margin-bottom: 1px; }
 
 /* банки в середине: каждая стопка — свой банк (основной и побочные) */
@@ -1721,7 +1721,7 @@ body.portrait .timer { height: 3px; margin-top: 2px; }
 body.portrait .wonamt { font-size: 18px; padding: 1px 9px; }
 body.portrait .bubble { max-width: 150px; font-size: 12px; }
 body.portrait .bet { font-size: 15px; padding: 2px 8px 2px 6px; gap: 4px; }
-body.portrait .bet .chips { transform: scale(.8); transform-origin: right center; }
+body.portrait .bet .chips { zoom: .8; }      /* zoom, а не transform: место под фишки тоже меньше — без пустого края */
 body.portrait .dealer { width: 22px; height: 22px; font-size: 12px; }
 
 /* я: карты крупно (44–62 px в ширину), над ними комбинация, ниже плашка с ником и стеком */
@@ -1955,7 +1955,7 @@ html.z43 body {
 :where(html.z43) .seat, :where(html.z43) .empty { transform-origin: 0 0; scale: 1.25; }
 :where(html.z43) .seat.me { scale: 1.2; }
 /* ставки и банк ~+25 %, кнопка дилера 24 → 30 */
-:where(html.z43) .bet { font-size: 20px; padding: 4px 13px 4px 8px; }
+:where(html.z43) .bet { font-size: 20px; padding: 4px 10px 4px 8px; }   /* фишки ×1.2 + 3px сбоку: по виду поровну с числом */
 :where(html.z43) .bet .chips { scale: 1.2; transform-origin: 50% 100%; margin: 0 3px; }
 :where(html.z43) .potstack b { font-size: 18px; }
 :where(html.z43) .potstack small { font-size: 11px; }
@@ -2135,7 +2135,8 @@ body.portrait .dialog.replay #rpevents { max-height: none; overflow: visible; }
 /* =====================================================================
    Статистика игрока у стола (макет дизайнера v4, без вкладки «Карьера»): pstats.js
    ===================================================================== */
-.seat.hasstats .plate, .seat.hasstats .avatar { cursor: pointer; }
+.seat.hasstats .plate .name { cursor: pointer; }   /* статистика — по клику на ник */
+@media (hover: hover) { .seat.hasstats .plate .name:hover { text-decoration: underline; text-decoration-color: #ffffff66; text-underline-offset: 3px; } }
 .pstat {
   position: fixed; z-index: 30; width: 352px; overflow: hidden;
   border-radius: 16px; background: linear-gradient(#1a1329, #120d1e);
@@ -2527,6 +2528,8 @@ body.portrait .off-note button { min-height: 44px; }
 .card.rabcard:disabled { animation: none; }
 @media (prefers-reduced-motion: reduce) { .card.rabcard { animation: none; } }
 .actbadge.r { left: auto; right: 8px; }   /* левое боковое место: значок хода — справа, внутри стола */
+.blindbadge.l { right: auto; left: 8px; }  /* …а SB/BB у него — слева, чтобы не закрывать значок хода */
+@media (max-height: 500px) { .blindbadge.l { right: auto; left: -6px; } .actbadge.r { left: auto; right: -6px; } }
 
 /* ---------- турнир: место «Rebuy?» — вылетел, но может сделать ребай (Саша 2026-11-30) ---------- */
 .seat.ghost .plate { opacity: .55; filter: grayscale(.8); border-style: dashed; }
@@ -2535,3 +2538,6 @@ body.portrait .off-note button { min-height: 44px; }
 .seat.ghost.me .plate:hover { border-color: #ffd27a; }
 /* телефон: долгое нажатие на плашке — фишки/BB; без выделения текста и меню-лупы iOS */
 #seats .plate { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* телефон: ник — место для тапа (статистика), чуть шире самого текста */
+body.portrait .seat.hasstats .plate .name { position: relative; }
+body.portrait .seat.hasstats .plate .name::after { content: ""; position: absolute; inset: -6px -8px; }

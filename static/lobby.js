@@ -1237,6 +1237,8 @@ window.addEventListener("pagehide", () => { if (lobbyWs && lobbyWs.readyState ==
 function startPresence() { if (!presenceOn) { presenceOn = true; presence(); } }   // только после входа
 function presence() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  // связь лобби всегда одна: прошлую отключаем совсем (иначе две живые связи — сообщения чата дважды)
+  if (lobbyWs) { lobbyWs.onopen = lobbyWs.onmessage = lobbyWs.onclose = null; try { lobbyWs.close(); } catch (e) { /* уже закрыта */ } }
   const ws = new WebSocket(`${proto}//${location.host}${location.pathname.replace(/\/+$/, "")}/ws`);
   lobbyWs = ws;
   ws.onopen = () => {
@@ -1247,7 +1249,10 @@ function presence() {
     const msg = JSON.parse(event.data);
     if (msg.type === "auth") { ws.onclose = null; presenceOn = false; refresh(); return; }   // вход устарел
     if (msg.type === "lobby_chat_history") { chat.items = msg.items; chat.owner = msg.owner; renderChat(true); return; }
-    if (msg.type === "lobby_chat") { chat.items.push(msg.msg); chat.items = chat.items.slice(-200); renderChat(true); return; }
+    if (msg.type === "lobby_chat") {
+      if (chat.items.some((m) => m.id === msg.msg.id)) return;       // это сообщение уже есть — не повторяем
+      chat.items.push(msg.msg); chat.items = chat.items.slice(-200); renderChat(true); return;
+    }
     if (msg.type === "lobby_chat_deleted") { chat.items = chat.items.filter((m) => m.id !== msg.id); renderChat(false); return; }
     if (msg.type === "error") { toast(msg.text); return; }
     if (msg.type === "mtt_seat") { tableReady(msg.table); return; }      // рассадка / пересадка / ребай в турнире
@@ -1268,7 +1273,11 @@ function presence() {
       if (data && (data.mine || null) !== (msg.table || null)) refresh();   // сел или встал — обновить кнопки столов
     }
   };
-  ws.onclose = () => { if (lobbyWs === ws) lobbyWs = null; setTimeout(presence, 3000); };
+  ws.onclose = () => {                     // переподключаемся, только если это и есть текущая связь
+    if (lobbyWs !== ws) return;
+    lobbyWs = null;
+    setTimeout(() => { if (!lobbyWs) presence(); }, 3000);
+  };
 }
 
 refresh();

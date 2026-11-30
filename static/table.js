@@ -68,6 +68,10 @@ function switchTable(code) {
 // ---------- связь с сервером ----------
 function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  // Связь всегда одна: старую (если ещё закрывается) отключаем совсем. Раньше «вкладку снова открыли» при
+  // закрывающейся связи открывало новую, а старая, закрывшись, — ещё одну: две живые связи, и каждое сообщение
+  // чата приходило дважды (Саша 2026-11-30)
+  if (ws) { ws.onopen = ws.onmessage = ws.onclose = null; try { ws.close(); } catch (e) { /* уже закрыта */ } }
   ws = new WebSocket(`${proto}//${location.host}${base}/ws?t=${encodeURIComponent(TABLE_ID)}`);
   ws.onopen = () => {
     retry = 1000;
@@ -603,7 +607,7 @@ function render() {
     box.classList.toggle("involved", involved.has(i));
     box.dataset.throwSeat = i;
     box.dataset.pid = p.pid == null ? "" : p.pid;
-    // Клик по игроку — его статистика (pstats.js; у бота её нет). Бросить в соперника — значок 🍅 у аватара:
+    // Клик по нику игрока — его статистика (pstats.js; у бота её нет). Бросить в соперника — значок 🍅 у аватара:
     // на компьютере появляется при наведении, на телефоне — в «режиме бросков» (кнопка 🍅 в углу стола)
     if (me && !isMe) box.classList.add("throwable");
     if (p.pid != null) box.classList.add("hasstats");
@@ -826,7 +830,8 @@ function render() {
     // SB / BB: кто на блайндах в этой раздаче (присылает сервер) — в правом углу карт, в стиле кнопки дилера
     const blind = !rebuying && s.blinds ? (s.blinds.sb === i ? "SB" : s.blinds.bb === i ? "BB" : "") : "";
     if (blind) {
-      const bb = el("div", "blindbadge", blind);
+      // левое боковое место: значок хода там справа (.r) — SB/BB уходит в левый угол, иначе они наезжали («ALI SB»)
+      const bb = el("div", "blindbadge" + (!portrait && pos[0] < 12 ? " l" : ""), blind);
       bb.dataset.notr = "";
       bb.title = blind === "SB" ? "Small blind" : "Big blind";
       plate.append(bb);
@@ -863,7 +868,8 @@ function render() {
       let betRect = null;
       if (p.bet > 0) {
         const bet = el("div", "bet");
-        bet.append(chipStack(p.bet), amtSteady(p.bet));
+        // ширина — по сумме в текущем виде (без запаса под второй вид фишки/BB: овал был шире ставки, Саша 2026-11-30)
+        bet.append(chipStack(p.bet), amtNode(p.bet));
         seats.append(bet);
         // телефон вертикально: стол узкий — пробуем и в стороны от прямой к центру, берём ближайшее свободное место
         const turns = portrait ? [0, 0.45, -0.45, 0.9, -0.9, 1.3, -1.3] : [0];
@@ -2093,6 +2099,7 @@ $("watch").onclick = () => { watching = true; render(); };
 
 // ---------- чат ----------
 function gotChat(msg) {
+  if (msg.id != null && chatItems.some((m) => m.id === msg.id)) return;   // это сообщение уже есть — не повторяем
   chatItems.push(msg);
   if (chatItems.length > 60) chatItems.shift();
   if ($("chatpanel").hidden) unread++;
@@ -2207,7 +2214,8 @@ $("seats").addEventListener("click", (e) => {
     else openThrowbox(seat, tb);
     return;
   }
-  if (node.dataset.pid && window.openStats) openStats(Number(node.dataset.throwSeat), node);   // клик по игроку — статистика
+  // статистика — только по клику на ник (Саша 2026-11-30): клик по своим картам — показать карту, а не окно
+  if (node.dataset.pid && window.openStats && e.target.closest(".plate .name")) openStats(Number(node.dataset.throwSeat), node);
 });
 document.addEventListener("pointerdown", (e) => {
   if (throwAt && !e.target.closest("#throwbox, .throwbtn")) closeThrowbox();

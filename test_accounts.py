@@ -1255,6 +1255,41 @@ async def mtt_rebuy_seat():
     print("место «Rebuy?»: в состоянии стола, Leave освобождает, ребай после Leave — можно: OK")
 
 
+async def chat_ids():
+    """Чат стола: у каждого сообщения свой номер (id), в истории те же номера — браузер отбрасывает повторы
+    (раньше при переподключении бывало две живые связи и сообщение показывалось дважды)."""
+    server.fails.clear()
+    async with TestClient(TestServer(server.make_app())) as c:
+        r = await c.post("/api/register", json={"name": "ChatIds", "password": "secret12", "invite": "Royal Flush"})
+        tok = (await r.json())["token"]
+        code = next(iter(server.TABLES))
+        ws = await c.ws_connect(f"/ws?t={code}")
+        await ws.send_json({"type": "hello", "profile": tok})
+        got = []
+        for text in ("one", "two"):
+            await ws.send_json({"type": "chat", "text": text})
+            for _ in range(10):
+                m = await ws.receive_json(timeout=3)
+                if m["type"] == "chat" and m["msg"]["text"] == text:
+                    got.append(m["msg"])
+                    break
+            await asyncio.sleep(0.8)                       # не чаще раза в 0,7 с
+        assert len(got) == 2 and got[0]["id"] < got[1]["id"], got
+        await ws.close()
+        ws = await c.ws_connect(f"/ws?t={code}")
+        await ws.send_json({"type": "hello", "profile": tok})
+        for _ in range(10):
+            m = await ws.receive_json(timeout=3)
+            if m["type"] == "chat_history":
+                ids = [x.get("id") for x in m["items"] if x["text"] in ("one", "two")]
+                assert ids[-2:] == [got[0]["id"], got[1]["id"]], ids
+                break
+        else:
+            raise AssertionError("нет истории чата")
+        await ws.close()
+    print("чат стола: у сообщений номера, в истории те же — повторы браузер отбрасывает: OK")
+
+
 def stale_seat():
     """Вкладка помнит место, где игрока уже нет (вылетел/пересажен/ушёл), — ходить за нового игрока нельзя."""
     t = __import__("engine").Table("stale", 5, 10, min_buyin=10, max_buyin=10_000)
@@ -2737,6 +2772,7 @@ def main():
     asyncio.run(mtt_api_many())
     asyncio.run(mtt_windows_many())
     asyncio.run(mtt_rebuy_seat())
+    asyncio.run(chat_ids())
     stale_seat()
     asyncio.run(mtt_inputs())
     asyncio.run(fair_shuffle())

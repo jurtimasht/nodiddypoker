@@ -15,6 +15,7 @@
 import asyncio
 import collections
 import ipaddress
+import itertools
 import json
 import math
 import os
@@ -638,6 +639,7 @@ async def send_fair_notes(table):
 
 
 # ---------- сообщения от браузера ----------
+CHAT_IDS = itertools.count(1)              # номера сообщений чата столов (лобби — номер строки в базе)
 QUIET = ("seed_commit", "seed_reveal")      # после них стол не меняется: рассылать его всем незачем
 
 
@@ -875,6 +877,7 @@ def _handle(conn, data):
         else:                                   # зритель: имя из его профиля
             name = conn.profile["name"] if conn.profile else "Guest"
             msg = {"name": name, "seat": None, "watcher": True, "text": text, "t": now}
+        msg["id"] = next(CHAT_IDS)              # номер сообщения: браузер не покажет одно сообщение дважды
         table.chat.append(msg)
         outbox.append((table, {"type": "chat", "msg": msg}))
         return None, None

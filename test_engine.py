@@ -471,6 +471,11 @@ def check_junk_amounts():
     print("мусорные суммы (Infinity, NaN, текст) — ошибка, а не исключение: OK")
 
 
+def tjs_src(static):
+    import os
+    return open(os.path.join(static, "table.js")).read()
+
+
 def check_frontend():
     """Браузерная часть: JS без синтаксических ошибок (node --check) и нет классов без родителя, объявленных
     сразу в двух CSS одной страницы (так строки столов в лобби растянулись на весь экран из-за .tinfo)."""
@@ -495,6 +500,13 @@ def check_frontend():
         assert json.loads(r.stdout) == ["4000 (20 BB)", "registered", "5th · out at level 2", "4000 (20 BB) · 🎯 €5"], r.stdout
     else:
         print("  (node нет — синтаксис JS не проверен)")
+    # чат без повторов: связь у страницы одна (старая отключается), сообщение с тем же id не добавляется
+    ljs = open(os.path.join(static, "lobby.js")).read()
+    assert "if (ws) { ws.onopen = ws.onmessage = ws.onclose = null;" in tjs_src(static), "стол: старая связь не отключается"
+    assert "chatItems.some((m) => m.id === msg.id)" in tjs_src(static), "стол: нет защиты от повторов"
+    assert "if (lobbyWs !== ws) return;" in ljs and "chat.items.some((m) => m.id === msg.msg.id)" in ljs, "лобби: повторы чата"
+    # статистика — только по клику на ник (клик по своим картам — показать карту)
+    assert 'e.target.closest(".plate .name")' in tjs_src(static)
     # значок хода над местом: классы только с приставкой ab- (класс «bet» совпадал с .bet — плашкой фишек ставки,
     # и значок BET был огромным); у всех видов хода свой цвет
     tjs = open(os.path.join(static, "table.js")).read()
