@@ -716,6 +716,37 @@ def check_pko():
     print("PKO: баунти половина бай-ина, выбил — половина деньгами, половина на голову; центы сходятся")
 
 
+def check_rebuys_during_merge(seeds=40):
+    """Ребаи, пока стол закрывается (слияние): раньше rebalance падал (min() от пустого списка), если ребаи
+    заняли все места на остальных столах. Теперь: ни одного падения, фишки сходятся, баланс столов держится."""
+    unclosed = 0
+    for seed in range(seeds):
+        rnd = random.Random(900 + seed)
+        cfg = default_config(stack=1000, seats=rnd.choice([2, 3, 4, 5, 6, 7]), level_seconds=40, test=True,
+                             rebuy_level=rnd.choice([3, 5, 8]))
+        d = Director(900 + seed, "Merge", cfg, rnd=rnd, bot_delay=(0, 0))
+        d.add_bots(rnd.randint(4, 20))
+        d.start(0.0)
+        last = set()
+        def poke(dd, now):
+            nonlocal unclosed, last
+            unclosed += len({c for c in last if c in dd.tables and c not in dd.closing})   # rebalance передумал закрывать
+            # ребай чаще всего — как раз когда стол помечен «закрывается»
+            chance = 0.6 if dd.closing else 0.15
+            for e in dd.entries:
+                if e.status == "out" and not e.kicked and rnd.random() < chance:
+                    before = set(dd.closing)
+                    assert dd.rebuy(name=e.name) is None or dd.level + 1 > dd.cfg["rebuy_level"]
+                    unclosed += len(before - dd.closing)
+            for code in dd.closing:
+                assert code in dd.tables
+            last = set(dd.closing)
+        run(d, rnd, on_tick=poke)
+        assert d.status == "finished" and len(d.alive()) == 1
+        assert d.alive()[0].player.stack == d.chips_total()
+    print(f"{seeds} турниров ботов с ребаями во время слияния столов: без падений (закрытие отменено {unclosed} раз)")
+
+
 def main():
     old, old_deck = engine.STREET_PAUSE, engine.new_deck
     engine.STREET_PAUSE = 0
@@ -739,6 +770,7 @@ def main():
         check_banner()
         check_bot_raises()
         check_pko()
+        check_rebuys_during_merge()
     finally:
         engine.STREET_PAUSE, engine.new_deck = old, old_deck
     print("турниры ok")

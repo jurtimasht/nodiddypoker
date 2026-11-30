@@ -334,7 +334,14 @@ class Director:
         """Посадить (позднего или после ребая) за самый пустой стол со свободным местом."""
         free = [t for t in self.tables.values() if t.code not in self.closing and None in t.seats]
         if not free:
-            free = [self.new_table()]
+            # открытые столы полны: лучше оставить «закрывающийся» стол, чем открывать новый
+            closing = [t for t in self.tables.values() if t.code in self.closing and None in t.seats]
+            if closing:
+                t = max(closing, key=lambda x: len(x.players()))
+                self.closing.discard(t.code)
+                free = [t]
+            else:
+                free = [self.new_table()]
         t = min(free, key=lambda x: len(x.players()))
         e.player = self.make_player(e)
         t.put_in(e.player, self.rnd.choice([i for i, s in enumerate(t.seats) if s is None]))
@@ -576,6 +583,14 @@ class Director:
             if t.running:
                 continue
             others = [x for x in self.tables.values() if x.code not in self.closing]
+            if sum(len(self.free_seats(x)) for x in others) < len(t.players()):
+                # Пока стол ждал конца раздачи, ребаи заняли места на остальных столах — пересаживать некуда.
+                # Слияние больше не нужно: стол остаётся играть (если снова станет лишним — закроется позже).
+                # Иначе — ждём следующего такта, никого не пересаживая (не бросаем стол наполовину пустым).
+                if alive > seats * len(others):
+                    self.closing.discard(code)
+                    changed = True
+                continue
             for p in list(t.players()):
                 dst = min((x for x in others if self.free_seats(x)), key=lambda x: len(x.players()))
                 self.move(p, t, dst)
