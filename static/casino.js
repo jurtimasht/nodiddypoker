@@ -155,9 +155,11 @@ function discs(amount) {
   for (const [v, c] of DEN) while (left >= v && list.length < 10) { list.push(c); left -= v; }
   if (!list.length) list.push("ch1");
   const box = el("div", "discs");
-  const h = 12 + (list.length - 1) * 4;
+  const big = phone();                                // телефон: фишки крупнее (сцена там ужата вдвое)
+  const ch = big ? 18 : 12, step = big ? 6 : 4;
+  const h = ch + (list.length - 1) * step;
   box.style.height = h + "px";
-  list.forEach((c, n) => { const d = el("i", c); d.style.top = (h - 12 - n * 4) + "px"; box.append(d); });
+  list.forEach((c, n) => { const d = el("i", c); d.style.top = (h - ch - n * step) + "px"; box.append(d); });
   return box;
 }
 function betEl(amount) { const s = el("div", "stack"); const a = el("span", "amt"); a.append(D(amount)); s.append(discs(amount), a); return s; }
@@ -183,8 +185,10 @@ function ring(red) {
 }
 function timebar() { const tb = el("div", "tb"); const i = el("i"); i.dataset.timer = "bar"; tb.append(i); return tb; }
 function tickTimers() {
-  const left = leftNow();
   const total = (state && TIMES[state.phase]) || 15;
+  // сервер даёт запас на полёт карт (срок = долетели + 15 с): часы показывают время с момента, как карты легли
+  const raw = leftNow();
+  const left = raw == null ? null : Math.min(raw, total);
   document.querySelectorAll("[data-timer]").forEach((n) => {
     const p = left == null ? 0 : Math.min(1, left / total);
     if (n.dataset.timer === "ring") { n.style.setProperty("--p", p); n.firstChild.textContent = left == null ? "" : String(Math.ceil(left)); }
@@ -418,7 +422,7 @@ function myBetsTotal(except) {
 let sending = false;                // Place bet отправлен, ждём ответ стола (кнопка неактивна)
 const amountOf = (i) => (draft[i] != null ? draft[i] : (state.seats[i] && state.seats[i].bet) || 0);
 function addDraft(i, n) {
-  if (!state || !(state.can.bet || []).includes(i)) return;
+  if (!state || !betting() || !(state.can.bet || []).includes(i)) return;     // ставки уже закрылись — фишку не кладём
   draft[i] = Math.max(0, amountOf(i) + n);
   selSeat = i;
   renderStage(); renderDock();
@@ -437,13 +441,15 @@ function clearSeats(list) {
   const tray = document.querySelector(".chipbtn");
   const zero = {};
   for (const j of list) {
-    if (amountOf(j)) flyChip("ch3", spotOf(j), tray, null);         // фишки улетают обратно в лоток
+    const top = topChip(amountOf(j));
+    if (top) flyChip(bigChip(amountOf(j)), spotOf(j), tray, null);   // улетает настоящая фишка стопки (самая крупная)
     draft[j] = 0;
     if (state.seats[j].bet) zero[j] = 0;
   }
   if (Object.keys(zero).length) send({ type: "bets", bets: zero });
   renderStage(); renderDock();
 }
+const bigChip = (amount) => (DEN.find(([v]) => amount >= v) || DEN[DEN.length - 1])[1];
 // верхняя фишка стопки (самая мелкая из разложенных по номиналу) — её снимает перетаскивание обратно в лоток
 function topChip(amount) {
   let left = amount, last = null;
@@ -700,6 +706,7 @@ function render() {
   if (!state) return;
   scheduleNew(state);
   for (const j of state.mine || []) if (draft[j] != null && state.seats[j] && draft[j] === (state.seats[j].bet || 0)) delete draft[j];   // стол принял
+  if (!betting()) for (const k of Object.keys(draft)) delete draft[k];   // ставки закрылись — неотправленные фишки не тянутся в следующий раунд
   if (state.mine && state.mine.every((j) => draft[j] == null)) sending = false;
   if (state.round !== lastRound) { lastRound = state.round; for (const k of Object.keys(draft)) delete draft[k]; }
   // «Repeat my bet»: новый приём ставок — повторить прошлые ставки на всех моих местах (один раз за раунд)

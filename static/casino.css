@@ -226,9 +226,9 @@ button { font: inherit; color: inherit; }
   .dock .mid { flex-wrap: nowrap; gap: 6px; } .dock .info { min-width: 140px; } .dock .info .v { font-size: 20px; }
   .chipbtn { width: 46px; height: 46px; font-size: 12px; } .chipbtn::before { inset: 3px; border-width: 2px; }
   .field { min-width: 96px; height: 46px; font-size: 15px; } .btn { height: 46px; padding: 0 12px; font-size: 14px; }
-  .maxbtn { height: 46px; min-width: 46px; } .field { display: none; }
+  .maxbtn { height: 46px; min-width: 46px; }
   .btn.act { min-width: 100px; height: 56px; font-size: 17px; }
-  .rl, .wide-only { display: none; }
+  .rl { display: none; }
 }
 /* телефон боком: панель справа, крупные цели пальцем */
 @media (max-height: 500px) {
@@ -293,3 +293,24 @@ button { font: inherit; color: inherit; }
 /* стол — не текст: перетаскивание фишек не выделяет надписи (поле суммы — можно) */
 .app, .hist { -webkit-user-select: none; user-select: none; }
 .app input { -webkit-user-select: text; user-select: text; }
+/* 960: фишки помельче — в ряд помещаются Clear и поле суммы (проверка дизайнера) */
+@media (max-width: 1100px) and (min-height: 501px) {
+  .dock { gap: 10px; padding: 10px 12px 12px; }
+  .dock .info { min-width: 118px; } .dock .info .v { font-size: 18px; }
+  .dock .mid { flex-wrap: nowrap; gap: 4px; }
+  .chipbtn { width: 40px; height: 40px; font-size: 11px; } .chipbtn::before { inset: 3px; border-width: 2px; }
+  .maxbtn { height: 40px; min-width: 42px; font-size: 12px; }
+  .field { min-width: 0; width: 92px; height: 40px; padding: 0 8px; font-size: 14px; }
+  .dock .right { gap: 6px; } .btn { padding: 0 10px; }
+  .ring { width: 46px; height: 46px; } .ring span { width: 38px; height: 38px; font-size: 15px; }
+}
+/* ✕ на плашке и на стопке на компьютере — не меньше 32 px */
+@media (min-height: 501px) {
+  .plate .x { width: 32px; height: 32px; top: -14px; right: -14px; font-size: 14px; }
+  .spotx { width: 32px; height: 32px; top: -12px; right: -12px; font-size: 13px; }
+}
+/* телефон: фишки стопки на круге крупнее (сцена ужимается вдвое) */
+@media (max-height: 500px) {
+  .discs { width: 52px; }
+  .discs i { width: 52px; height: 18px; }
+}
