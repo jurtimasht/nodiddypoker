@@ -365,7 +365,7 @@ function renderSeatbar() {
   if (!list.length) return;
   $("mtcount").textContent = `${list.length}/${maxTables()}`;
   $("mtnote").textContent = tablesFull() ? "Table limit reached — leave one to join another" : "";
-  const seated = list.filter((x) => x.code);
+  const seated = list.filter((x) => x.code && !x.casino);           // «Sit out all» — только покер (в казино нет sit out)
   const allAway = seated.length && seated.every((x) => x.away);
   $("sitoutall").hidden = !seated.length;
   $("sitoutall").textContent = allAway ? "I'm back on all" : "Sit out all";
@@ -384,6 +384,7 @@ function renderSeatbar() {
     const name = el("span", "mt-name");
     if (x.mtt) name.append(el("span", "mt-mtt", "MTT"));
     if (x.aof) name.append(el("span", "mt-mtt aofb", "AoF"));
+    if (x.casino) name.append(el("span", "mt-mtt csnb", "BJ"));
     // «$25 NLH #1 · table 1»: название турнира пишет человек (не переводим), «· table 1» — переводим («· стол 1»)
     const tm = /^(.*) (· table \d+)$/.exec(x.name);
     const nm = el("b", "", tm ? tm[1] : x.name);
@@ -391,12 +392,17 @@ function renderSeatbar() {
     if (tm) name.append(nm, el("b", "mt-tn", tm[2])); else name.append(nm);
     // турнир: игра · уровень · блайнды · моё место (название турнира целиком, мета — второй строкой)
     const g = x.game === "nlhe" ? "NLH" : String(x.game || "").toUpperCase();   // у записи в турнир игры нет
-    name.append(el("span", "mt-meta", x.registered ? (x.starts_at ? `starts ${startsText(x)}` : "starts soon")
+    if (x.casino) name.append(el("span", "mt-meta", `${x.seats > 1 ? `${x.seats} seats · ` : ""}bets ${short(x.min)} – ${short(x.max)}`));
+    else name.append(el("span", "mt-meta", x.registered ? (x.starts_at ? `starts ${startsText(x)}` : "starts soon")
       : x.mtt && x.level ? `${g} · level ${x.level} · ${fmt(x.sb)}/${fmt(x.bb)}` + (x.rank ? ` · ${ordinalEn(x.rank)} of ${x.of}` : "")
       : `${g} · ${fmt(x.sb)}/${fmt(x.bb)}`));
-    const stack = el("span", "mt-stack", x.registered ? "" : fmt(x.stack));
+    const stack = el("span", "mt-stack", x.registered || x.stack == null ? "" : fmt(x.stack));
     const acts = el("span", "mt-acts");
-    if (x.code) {
+    if (x.casino) {                                       // стол блэкджека — своя страница
+      const open = el("a", "go mt-open", "Open");
+      open.href = `casino?c=${encodeURIComponent(x.code)}`;
+      acts.append(open);
+    } else if (x.code) {
       const open = el("a", "go mt-open", "Open");
       open.href = `table?t=${encodeURIComponent(x.code)}`;
       acts.append(open);                                 // Open сам открывает стол окном (кнопку Pop out убрали — Саша, 2026-11-28)

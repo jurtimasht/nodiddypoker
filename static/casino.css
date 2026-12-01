@@ -168,6 +168,34 @@ button { font: inherit; color: inherit; }
 .chk { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font: 600 13.5px var(--font-ui); color: #d9cff0; cursor: pointer; }
 .chk input { width: 20px; height: 20px; accent-color: #9d6bff; }
 .note { font: 600 14px var(--font-ui); color: var(--muted); }
+/* шапка: кнопка истории */
+.top .ib { height: 44px; min-width: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid #ffffff1c; background: #ffffff08; font-size: 18px; cursor: pointer; }
+.top .ib:hover, .top .ib[aria-expanded="true"] { border-color: #9d6bff; }
+/* история раундов: панель справа поверх стола */
+.hist { position: fixed; top: 60px; right: 0; bottom: 0; z-index: 40; width: min(400px, 100vw); display: grid; grid-template-rows: auto auto 1fr;
+  background: #120c1df7; border-left: 1px solid #33284d; box-shadow: -20px 0 40px #000a; }
+.hist[hidden] { display: none; }
+.hist-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 6px; }
+.hist-head h2 { flex: 1; margin: 0; font: 800 16px var(--font-display); text-transform: uppercase; letter-spacing: .06em; }
+.hist-x { width: 44px; height: 44px; border-radius: 12px; border: 1px solid #ffffff1c; background: #ffffff08; cursor: pointer; }
+.hist-me { padding: 4px 14px 10px; font: 600 13px var(--font-ui); color: var(--muted); border-bottom: 1px solid #ffffff12; }
+.hist-me b { color: #e6def8; } .hist-me b.up { color: var(--win); } .hist-me b.down { color: var(--lose); }
+.hist-list { overflow-y: auto; padding: 6px 10px 20px; }
+.hr { padding: 10px 6px; border-bottom: 1px solid #ffffff10; display: grid; gap: 4px; }
+.hr-top { display: flex; align-items: baseline; gap: 8px; font: 700 13.5px var(--font-display); }
+.hr-top .hr-t { margin-left: auto; font: 500 12px var(--font-ui); color: var(--muted); }
+.hr-line { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.hr-line .who { min-width: 74px; font-weight: 700; color: #e6def8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.hr-line .cs { flex: 1; font-variant-numeric: tabular-nums; color: #d9cff0; }
+.hr-line .net { font-weight: 800; white-space: nowrap; } .hr-line .net.up { color: var(--win); } .hr-line .net.down { color: var(--lose); }
+.hr-line.me .who { color: #c9b1ff; }
+.hr-void { color: var(--muted); font-size: 13px; }
+.hr-shoe { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.hr-shoe button, .vf a { min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid #4ee0c266; background: #4ee0c214; color: var(--teal);
+  font: 700 12px var(--font-display); cursor: pointer; text-decoration: none; display: inline-grid; place-items: center; }
+.vf { margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #0b0812; border: 1px solid #33284d; display: grid; gap: 4px; font-size: 12.5px; }
+.vf .ok { color: var(--win); } .vf .bad { color: var(--lose); } .vf .na { color: var(--muted); }
+.vf .sum { font-weight: 800; margin-bottom: 2px; }
 /* сообщения */
 .toastmsg { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 50; padding: 10px 16px; border-radius: 12px; background: #1d1530; border: 1px solid #ff5a7488;
   font: 600 14px var(--font-ui); box-shadow: 0 10px 30px #000c; max-width: calc(100vw - 32px); }
@@ -208,6 +236,7 @@ button { font: inherit; color: inherit; }
   .ring { width: 46px; height: 46px; } .ring span { width: 38px; height: 38px; font-size: 15px; }
   .q { font-size: 14px; } .big { font-size: 20px; }
   .hidephone { display: none !important; }
+  .hist { top: 48px; }
   /* Сцена на телефоне ужимается примерно вдвое: ники и суммы в единицах сцены крупнее — на экране не меньше 11 px.
      Мои карты крупнее чужих; надписи на сукне и лоток сброса спрятаны (указания дизайнера) */
   .arc, .tray { display: none; }
@@ -220,5 +249,6 @@ button { font: inherit; color: inherit; }
   .toast { font-size: 40px; } .toast small { font-size: 20px; }
   .spot { width: 80px; height: 80px; }
   .toast { display: none; }                       /* итог раунда — крупно в панели справа, на столе он закрыл бы карты */
-  .plate .x { width: 72px; height: 72px; top: -34px; right: -34px; font-size: 30px; }   /* на экране ≈ 36 px */
+  /* на экране ≈ 32 px; под плашкой (там свободно), а не в углу — не закрывает ник и сумму на круге */
+  .plate .x { width: 64px; height: 64px; top: calc(100% + 10px); right: auto; left: 50%; transform: translateX(-50%); font-size: 26px; }
 }

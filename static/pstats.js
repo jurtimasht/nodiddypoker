@@ -184,6 +184,16 @@
       sd.append(line);
     }
     body.append(sd);
+    // казино: итог в блэкджеке за всё время (решение Саши: итоги казино видят все)
+    if (d.casino && d.casino.rounds) {
+      const c = d.casino, n = (v) => Number(v).toLocaleString("en-US");    // фишки Đ — всегда числом (не в BB)
+      const line = el("div", "ps-casino");
+      const net = el("b", c.net > 0 ? "up" : c.net < 0 ? "down" : "", `${c.net > 0 ? "+" : c.net < 0 ? "−" : ""}Đ ${n(Math.abs(c.net))}`);
+      net.dataset.notr = "";
+      line.append(el("span", "", "🃏 Blackjack"), el("span", "ps-cn", `${n(c.rounds)} hands · bet Đ ${n(c.wagered)}`), net);
+      line.title = "Casino result, all time";
+      body.append(line);
+    }
 
     // моя заметка о нём (о себе заметок нет)
     if (!self) {

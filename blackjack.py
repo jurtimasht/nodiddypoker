@@ -707,7 +707,8 @@ class Table:
         if self.ref is not None:
             self.bank.void_round(self.ref)
             self.history.append({"ref": self.ref, "no": self.round_no, "t": time.time(), "void": reason,
-                                 "shoe": self.shoe.no if self.shoe else None})
+                                 "shoe": self.shoe.no if self.shoe else None,
+                                 "shoe_id": self.shoe.info()["id"] if self.shoe else ""})
         for i, s in enumerate(self.seats):
             if s is not None:
                 s.hands, s.insurance, s.charged = [], None, 0

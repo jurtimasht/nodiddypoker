@@ -214,7 +214,10 @@ let wal = null, walPid = null, walBusy = false;
 async function loadWallet() {
   if (walBusy) return;
   walBusy = true;
-  try { wal = await api("GET", "api/wallet/admin" + (walPid ? `?pid=${walPid}` : "")); renderWallet(); }
+  const q = new URLSearchParams();
+  if (walPid) q.set("pid", walPid);
+  if (!walCasino) q.set("casino", "0");
+  try { wal = await api("GET", "api/wallet/admin" + (q.toString() ? `?${q}` : "")); renderWallet(); }
   catch (e) { toast(e.message); }
   finally { walBusy = false; }
 }
@@ -223,14 +226,22 @@ async function walletAction(body) {
   catch (e) { toast(e.message); return false; }
 }
 const WHY = { start: "start", claim: "Collect", buyin: "buy-in", rebuy: "rebuy", topup: "AoF top-up", cashout: "left the table", offload: "auto offload",
-  restore: "back after restart", owner_grant: "owner: grant", owner_set: "owner: set", owner_reset: "owner: reset" };
+  restore: "back after restart", owner_grant: "owner: grant", owner_set: "owner: set", owner_reset: "owner: reset",
+  bj_bet: "blackjack: bet", bj_double: "blackjack: double", bj_split: "blackjack: split", bj_insurance: "blackjack: insurance",
+  bj_win: "blackjack: paid", bj_refund: "blackjack: refund (round cancelled)" };
+let walCasino = true;                  // журнал: показывать ли строки казино (иначе последние 100 — один блэкджек)
 function renderWallet() {
   if (!wal) return;
   const a = wal.audit;
   $("walstate").textContent = wal.on ? `· on · start ${fmt(wal.start)} · Collect ${fmt(wal.claim)} every ${wal.hours} h` : "· off (wallet: false in the server config)";
   $("walaudit").textContent = (a.journal_ok ? "✓ Journal matches every balance." : `⚠ Journal does not match the balance of players ${a.bad_pids.join(", ")}.`)
     + ` On balances ${fmt(a.balances)}, at tables ${fmt(a.at_tables)}, given out ${fmt(a.issued)}`
-    + (a.drift === 0 ? " — adds up." : ` — difference ${fmt(a.drift)}.`);
+    + (a.casino ? `, casino result for players ${a.casino > 0 ? "+" : ""}${fmt(a.casino)}` : "")
+    + (a.drift === 0 ? " — adds up." : ` — difference ${fmt(a.drift)}.`)
+    + (wal.bj_audit ? (wal.bj_audit.bad.length ? ` ⚠ Blackjack rounds that don't add up: ${wal.bj_audit.bad.join(", ")}.`
+      : ` ✓ All ${fmt(wal.bj_audit.rounds)} blackjack rounds recomputed from their cards add up.`) : "");
+  $("walcasino").hidden = !wal.casino;
+  $("walcasino").querySelector("input").checked = walCasino;
   const box = $("walplayers");
   const focus = document.activeElement && box.contains(document.activeElement);
   if (!focus) {
@@ -282,3 +293,4 @@ $("walreset").onclick = async () => {
   if (await walletAction({ action: "reset" })) toast("Balances reset.");
 };
 window.addEventListener("hashchange", () => { if (currentSection() === "balance") { walPid = null; loadWallet(); } });
+$("walcasino").querySelector("input").onchange = (e) => { walCasino = e.target.checked; loadWallet(); };

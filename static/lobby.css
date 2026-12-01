@@ -1479,3 +1479,4 @@ button:active:not(:disabled), .go:active { translate: 0 1px; }
 .csn-st.playing { color: #4ee0c2; }
 .csn-rules { margin: 14px 4px 2px; font-size: 13px; color: #9a90b3; }
 .nav .csnn { background: #4ee0c233; color: #bff7ea; }
+.mt-mtt.csnb { background: #4ee0c2; color: #062a22; }       /* My tables: стол блэкджека */

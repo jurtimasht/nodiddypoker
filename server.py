@@ -131,6 +131,7 @@ def casino_setup():
         t = blackjack.Table(code, bank, name=str(tc.get("name") or "Blackjack")[:40],
                             min_bet=int(tc.get("min", 100)), max_bet=int(tc.get("max", 100_000)))
         t.round_no, t.shoe_no = profiles.bj_last(code)
+        t.history.extend(profiles.bj_recent(code, blackjack.HISTORY))   # история раундов переживает перезапуск
         t.on_error = log_error          # сбой стола — в журнал; раунд при этом отменяется с возвратом
         CASINO[code] = t
 
@@ -221,6 +222,8 @@ def casino_handle(conn, data):
         return t.leave(pid, now, seat=seat), None
     if kind in ("bet", "insurance", "hit", "stand", "double", "split"):
         return t.act(pid, data, now), None
+    if kind == "history":
+        return None, casino_history(t, pid)
     if kind in ("seed_commit", "seed_reveal"):
         # секрет башмака: за игрока — его первое место (ключ места знает только сервер, вход — по профилю)
         sh, mine = t.shuffle, t.seats_of(pid)
@@ -232,6 +235,26 @@ def casino_handle(conn, data):
             fn(seat, t.seats[seat].token, data.get("value"))
         return None, None
     return "Unknown action.", None
+
+
+def casino_history(t, pid):
+    """История стола (последние 50 раундов, новые сверху) и свои цифры. Карты, ставки и итоги видят все за столом
+    (как в зале казино); у раунда — можно ли уже проверить его башмак (закрытый — да)."""
+    rounds = list(t.history)[::-1]
+    closed = profiles.bj_closed_shoes([r.get("shoe_id") for r in rounds]) | set(t.proofs)
+    items = []
+    for r in rounds:
+        item = {"no": r.get("no"), "t": r.get("t"), "shoe": r.get("shoe"), "shoe_id": r.get("shoe_id") or "",
+                "proof": (r.get("shoe_id") or "") in closed}
+        if "void" in r:
+            item["void"] = True
+        else:
+            item["dealer"] = r["dealer"]
+            item["seats"] = [{"seat": st["seat"], "name": st["name"], "me": st["pid"] == pid, "insurance": st["insurance"],
+                              "net": st["net"], "hands": [{k: h[k] for k in ("cards", "bet", "paid", "result", "split", "doubled")}
+                                                          for h in st["hands"]]} for st in r["seats"]]
+        items.append(item)
+    return {"type": "casino_history", "items": items, "mine": profiles.bj_my_stats(pid)}
 
 
 async def casino_ws_handler(request):
@@ -825,6 +848,12 @@ def my_tables(pid):
             if d is not None:                     # турнир: уровень и моё место (вторая строка My tables)
                 row.update(mtt_rank(d, pid), level=d.level + 1, paused=d.status == "paused")
             out.append(row)
+    for t in CASINO.values():                 # казино: одна строка на стол, сколько бы мест я ни занял
+        mine = t.seats_of(pid)
+        if mine:
+            window = any(c.casino is t and c.profile and c.profile["id"] == pid for c in connections)
+            out.append({"code": t.code, "name": t.name, "casino": True, "seats": len(mine), "min": t.min_bet, "max": t.max_bet,
+                        "my_turn": False, "deadline": None, "stack": None, "away": False, "window": window})
     for d in open_directors():
         if d.status != "registration":
             continue
@@ -1598,7 +1627,9 @@ async def api_player_stats(request):
     since = 0 if PERIODS[period] is None else time.time() - PERIODS[period]
     pub = profiles.public(prof)
     return web.json_response({"id": pid, "name": pub["name"], "avatar": pub["avatar"], "kind": kind, "period": period,
-                              "since": profiles.hands_since(), **profiles.player_stats_cached(pid, kind, period, since)},
+                              "since": profiles.hands_since(), **profiles.player_stats_cached(pid, kind, period, since),
+                              # казино: итоги видят все (решение Саши 2026-12-01), за всё время
+                              "casino": profiles.bj_my_stats(pid) if CASINO_ON else None},
                              headers={"Cache-Control": "private, no-store"})
 
 
@@ -1671,7 +1702,7 @@ async def api_wallet_claim(request):
     return web.json_response({"wallet": view})
 
 
-def wallet_admin_view(pid=None):
+def wallet_admin_view(pid=None, casino=True):
     """Для хозяина: включён ли баланс, балансы игроков, журнал (последние 100 или одного игрока), сходимость."""
     def held(t, p):                    # как в снимке стола: вложенное в раздачу — пока банк не раздан (settled)
         return p.stack + (p.total if t.running and not t.settled else 0)
@@ -1680,7 +1711,8 @@ def wallet_admin_view(pid=None):
     players = [{**r, "at_tables": seated.get(r["id"], 0)} for r in profiles.wallet_richest(1000)]
     return {"on": WALLET_ON, "start": profiles.WALLET["start"], "claim": profiles.WALLET["claim"],
             "hours": profiles.WALLET["period"] / 3600, "players": players,
-            "moves": profiles.wallet_moves(pid, 100), "audit": profiles.wallet_audit(at_tables=paid)}
+            "moves": profiles.wallet_moves(pid, 100, casino), "audit": profiles.wallet_audit(at_tables=paid),
+            "casino": CASINO_ON, "bj_audit": profiles.bj_audit() if CASINO_ON else None}
 
 
 async def api_wallet_admin(request):
@@ -1692,7 +1724,8 @@ async def api_wallet_admin(request):
             pid = int(request.query["pid"]) if request.query.get("pid") else None
         except ValueError:
             return err("No such player.", 404)
-        return web.json_response(wallet_admin_view(pid), headers={"Cache-Control": "private, no-store"})
+        return web.json_response(wallet_admin_view(pid, casino=request.query.get("casino") != "0"),
+                                 headers={"Cache-Control": "private, no-store"})
     data = await json_body(request)
     flush_wallet()                     # ожидающие доливы и кэш-ауты — в базу раньше, чем хозяин поменяет баланс (без await)
     action = data.get("action")

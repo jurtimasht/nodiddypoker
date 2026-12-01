@@ -40,8 +40,10 @@ function connect() {
       state = msg; recvAt = performance.now();
       if (msg.balance != null) balance = msg.balance;
       render();
+      if (histOpen && msg.phase === "done" && msg.round !== histRound) { histRound = msg.round; send({ type: "history" }); }   // новый раунд — в историю
     } else if (msg.type === "wallet" && msg.wallet) { balance = msg.wallet.balance; renderTop(); renderDock(); }
     else if (msg.type === "fair") onFair(msg);
+    else if (msg.type === "casino_history") renderHistory(msg);
     else if (msg.type === "error") toast(msg.text);
     else if (msg.type === "auth") location.href = "./";
     else if (msg.type === "too_many_tabs") toast(msg.text);
@@ -56,7 +58,7 @@ function connect() {
 addEventListener("pagehide", () => send({ type: "bye" }));
 // честный башмак: свой секрет — с первого своего места (так его ждёт сервер), тем же кодом, что в покере
 function onFair(msg) {
-  if (!window.Fair || !state) return;
+  if (typeof Fair === "undefined" || !state) return;      // fair.js объявляет const Fair — это не window.Fair
   const mine = state.mine || [];
   Fair.onNote(msg, { seat: mine.length ? mine[0] : null, send, warn: toast });
 }
@@ -469,9 +471,97 @@ function render() {
   renderStage();
   renderDock();
 }
+// ---------- история раундов и проверка башмака ----------
+const CS = (c) => (c === "back" ? "🂠" : (c[0] === "T" ? "10" : c[0]) + SUIT[c.slice(-1)]);
+const signed = (n) => `${n > 0 ? "+" : n < 0 ? "−" : ""}Đ ${fmt(Math.abs(n))}`;
+let histOpen = false, histRound = -1;
+function toggleHistory(open) {
+  histOpen = open;
+  $("hist").hidden = !open;
+  $("histbtn").setAttribute("aria-expanded", String(open));
+  if (open) send({ type: "history" });
+}
+$("histbtn").onclick = () => toggleHistory(!histOpen);
+$("histclose").onclick = () => toggleHistory(false);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && histOpen) toggleHistory(false); });
+function renderHistory(msg) {
+  const me = msg.mine || { rounds: 0 };
+  const line = $("histme");
+  line.replaceChildren();
+  if (me.rounds) {
+    const net = el("b", me.net > 0 ? "up" : me.net < 0 ? "down" : "", signed(me.net));
+    line.append("You, all time: ", el("b", "", fmt(me.rounds)), " hands · bet ", el("b", "", `Đ ${fmt(me.wagered)}`), " · result ", net);
+  } else line.append("You haven't played here yet.");
+  const list = $("histlist");
+  list.replaceChildren(...msg.items.map((r) => {
+    const row = el("div", "hr");
+    const top = el("div", "hr-top");
+    top.append(el("span", "", `Round ${r.no}`));
+    if (r.dealer) top.append(el("span", "", `· Dealer ${r.dealer.map(CS).join(" ")}`));
+    top.append(el("span", "hr-t", r.t ? new Date(r.t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : ""));
+    row.append(top);
+    if (r.void) row.append(el("div", "hr-void", "Cancelled — bets returned"));
+    for (const st of r.seats || []) {
+      const ln = el("div", "hr-line" + (st.me ? " me" : ""));
+      const who = el("span", "who", st.me ? "You" : st.name);
+      if (!st.me) who.dataset.notr = "";
+      const cs = el("span", "cs", st.hands.map((h) => h.cards.map(CS).join(" ") + (h.doubled ? " ×2" : "")).join("  |  ")
+        + (st.insurance ? "  · INS" : ""));
+      cs.dataset.notr = "";
+      ln.append(who, cs, el("span", "net " + (st.net > 0 ? "up" : st.net < 0 ? "down" : ""), st.net ? signed(st.net) : "±0"));
+      row.append(ln);
+    }
+    if (r.shoe_id && r.shoe) {
+      const sh = el("div", "hr-shoe");
+      sh.append(`Shoe ${r.shoe || ""}`);
+      if (r.proof) {
+        const b = el("button", "", "Verify shoe");
+        b.type = "button";
+        b.onclick = () => verifyShoe(r.shoe_id, row, b);
+        sh.append(b);
+      } else sh.append(el("span", "", "· can be checked when the shoe is finished"));
+      row.append(sh);
+    }
+    return row;
+  }));
+  if (!msg.items.length) list.append(el("div", "hr-void", "No rounds yet."));
+}
+const VF = { lock: "Locked before the seeds", server: "Server seed fits the lock", mine: "Your seed is in the shoe",
+  seeds: "Seeds match their hashes", people: "A player's seed is in", pick: "The seeds give this shoe", cards: "Every card dealt matches",
+  retries: "No reshuffles", format: "Proof format" };
+async function verifyShoe(id, row, btn) {
+  btn.disabled = true;
+  const old = row.querySelector(".vf");
+  if (old) old.remove();
+  const box = el("div", "vf");
+  row.append(box);
+  try {
+    const res = await fetch(`api/casino/proof/${id}`, { headers: { "X-Profile": load(KEY_PROFILE) } });
+    if (!res.ok) throw new Error(res.status === 404 ? "The shoe is still in play." : "Could not load the proof.");
+    const proof = await res.json();
+    const out = typeof Fair !== "undefined" && Fair.ok() ? await Fair.verify(proof, Fair.record(id)) : null;
+    if (!out) { box.append(el("div", "na", "This browser can't check it (needs https). Download the proof and run verify_hand.py.")); }
+    else {
+      const bad = out.some((x) => x.ok === false);
+      box.append(el("div", "sum " + (bad ? "bad" : "ok"), bad ? "✗ Something does not match" : "✓ Everything that can be checked matches"));
+      for (const x of out) {
+        const n = x.n != null && x.key === "cards" ? ` (${x.n})` : x.n != null && x.key === "people" ? ` (${x.n})` : "";
+        const line = el("div", x.ok === true ? "ok" : x.ok === false ? "bad" : "na");      // значок отдельно — подпись переводится
+        line.append(el("span", "", x.ok === true ? "✓ " : x.ok === false ? "✗ " : "— "), el("span", "", VF[x.key] || x.key), n);
+        box.append(line);
+      }
+    }
+    const a = el("a", "", "Download proof");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(proof, null, 1)], { type: "application/json" }));
+    a.download = `blackjack-shoe-${proof.shoe}-${id.slice(0, 8)}.json`;
+    box.append(a);
+  } catch (e) { box.append(el("div", "bad", e.message)); }
+  btn.disabled = false;
+}
+
 // клавиши: H S D P — ход, когда он мой
 addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || histOpen || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
   const kind = { h: "hit", s: "stand", d: "double", p: "split" }[e.key.toLowerCase()];
   const b = kind && document.querySelector(`.btn.act[data-kind="${kind}"]`);
   if (b) { e.preventDefault(); b.click(); }
