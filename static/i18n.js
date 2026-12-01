@@ -197,7 +197,7 @@
     "Shuffling… · new shoe": "Тасуем… · новый башмак", "The table is stopped": "Стол остановлен", "shoe left": "в башмаке", "discards": "сброс",
     "BLACKJACK PAYS 3 TO 2": "БЛЭКДЖЕК ПЛАТИТ 3 К 2", "DEALER STANDS ON SOFT 17 · INSURANCE PAYS 2 TO 1": "КРУПЬЕ СТОИТ НА МЯГКИХ 17 · СТРАХОВКА 2 К 1",
     "Sit here": "Сесть сюда", "Take this seat": "Сесть на это место", "your turn ·": "твой ход ·", "leaving": "уходит",
-    "Deciding…": "Думает…", "Insured": "Застраховал", "No insurance": "Без страховки", "choosing a bet…": "выбирает ставку…",
+    "Deciding…": "Думает…", "Insured": "Застраховал", "No insurance": "Без страховки", "betting…": "ставит…",
     "Your seat": "Твоё место", "Leave this seat": "Встать с этого места", "Push": "Ничья",
     "WIN": "ВЫИГРЫШ", "LOSE": "ПРОИГРЫШ", "PUSH": "НИЧЬЯ", "BLACKJACK": "БЛЭКДЖЕК", "BUST": "ПЕРЕБОР",
     "Click a free seat to play.": "Нажми на свободное место, чтобы играть.", "The table is full — you are watching.": "Стол заполнен — ты смотришь.",
@@ -527,6 +527,7 @@
     // казино
     [/^bets ([\d,.k]+) – ([\d,.k]+)$/, (m) => `ставки ${m[1]} – ${m[2]}`],
     [/^seat (\d+)$/, (m) => `место ${m[1]}`],
+    [/^You · (\d+)$/, (m) => `Ты · ${m[1]}`],
     [/^Your (bet|turn) · seat (\d+)(?: · hand (\d+))?$/, (m) => `${m[1] === "bet" ? "Твоя ставка" : "Твой ход"} · место ${m[2]}${m[3] ? ` · рука ${m[3]}` : ""}`],
     [/^Your turn · seat (\d+) · hand (\d+)$/, (m) => `Твой ход · место ${m[1]} · рука ${m[2]}`],
     [/^Insurance\? · seat (\d+)$/, (m) => `Страховка? · место ${m[1]}`],

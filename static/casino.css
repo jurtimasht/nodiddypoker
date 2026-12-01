@@ -40,6 +40,7 @@ button { font: inherit; color: inherit; }
 .dealer .msg { display: flex; align-items: center; justify-content: center; height: 98px; font: 700 15px var(--font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
 .shoe { position: absolute; left: 990px; top: 16px; width: 96px; height: 64px; border-radius: 10px; background: linear-gradient(#2b1d45, #120b1f); border: 1px solid #9d6bff55;
   box-shadow: 0 8px 18px #000a; display: grid; place-items: center; font: 700 11px var(--font-ui); color: var(--muted); text-align: center; line-height: 1.25; }
+.shoe > span { padding-left: 14px; }               /* текст не под значком башмака («в башмаке» обрезалось) */
 .shoe b { display: block; font: 800 15px var(--font-display); color: #e6def8; }
 .shoe::before { content: ""; position: absolute; left: -14px; top: 14px; width: 30px; height: 40px; border-radius: 4px; background: repeating-linear-gradient(135deg, #6b2fd0 0 6px, #3b1a7a 6px 12px); border: 2px solid #e6def8; transform: rotate(-8deg); }
 .tray { position: absolute; left: 120px; top: 22px; width: 70px; height: 52px; border-radius: 8px; border: 1px dashed #ffffff26; display: grid; place-items: center; font: 600 11px var(--font-ui); color: #6f6690; }
@@ -64,7 +65,18 @@ button { font: inherit; color: inherit; }
 .tot.soft { color: #c9b1ff; } .tot.bust { color: var(--lose); border-color: #ff5a7488; } .tot.bj { color: #2a1a00; background: linear-gradient(#ffe9a6, #f2b53a); border: 0; }
 /* места */
 .seat { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; }
-.seat .hands { position: absolute; bottom: 100%; margin-bottom: 6px; display: flex; gap: 10px; align-items: flex-end; }
+.seat .hands { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 6px; display: flex; gap: 10px; align-items: flex-end; }
+/* после сплита: руки сеткой по 2 в ряд (3–4 — ряд выше), у крайних мест — к центру стола; карты внутри руки плотнее */
+.seat .hands.split { display: grid; gap: 6px 4px; align-items: end; justify-items: center; }
+.seat .hands.toleft { left: auto; right: calc(50% - 44px); transform: none; }
+.seat .hands.toright { left: calc(50% - 44px); transform: none; }
+.hands.split .card + .card { margin-left: calc(var(--cw, 62px) * -.62); }
+.amt.net.win { background: var(--win); color: #06240f; } .amt.net.lose { background: var(--lose); color: #fff; } .amt.net.push { background: #4a3f66; }
+.res.short { padding: 2px 7px; }
+/* итог руки после сплита — цветом её суммы */
+.tot.r-win { background: var(--win); color: #06240f; border: 0; } .tot.r-lose { background: var(--lose); color: #fff; border: 0; }
+.tot.r-push { background: #4a3f66; color: #fff; border: 0; } .tot.r-blackjack { background: linear-gradient(#ffe9a6, #f2b53a); color: #2a1a00; border: 0; }
+.tot.r-bust { background: #5a1726; color: #ffb3c0; border-color: #ff5a7488; }
 .hand { display: grid; justify-items: center; gap: 4px; position: relative; }
 .hand.cur { filter: drop-shadow(0 0 10px #ffd27a99); }
 .hand.done { opacity: .78; }
@@ -105,8 +117,7 @@ button { font: inherit; color: inherit; }
 .res { position: absolute; top: -12px; left: 50%; transform: translate(-50%, -100%); padding: 3px 10px; border-radius: 999px; white-space: nowrap; font: 900 12.5px var(--font-display);
   letter-spacing: .04em; z-index: 3; box-shadow: 0 4px 12px #000a; }
 .res b { font-weight: 800; margin-left: 4px; display: inline-flex; }
-.hands.split { gap: 6px; }
-.hands.split .res { font-size: 11px; padding: 2px 7px; }   /* у рук после сплита ярлыки итога не налезают друг на друга */
+
 .res.win { background: var(--win); color: #06240f; } .res.lose { background: var(--lose); color: #fff; } .res.push { background: #4a3f66; color: #fff; }
 .res.blackjack { background: linear-gradient(#ffe9a6, #f2b53a); color: #2a1a00; box-shadow: 0 0 18px #ffcf5c99; } .res.bust { background: #5a1726; color: #ffb3c0; border: 1px solid #ff5a7488; }
 .tag { padding: 1px 8px; border-radius: 999px; font: 800 11px var(--font-display); letter-spacing: .06em; background: #ffffff14; color: #e6def8; }
@@ -201,14 +212,13 @@ button { font: inherit; color: inherit; }
      Мои карты крупнее чужих; надписи на сукне и лоток сброса спрятаны (указания дизайнера) */
   .arc, .tray { display: none; }
   .plate { min-width: 120px; max-width: 148px; padding: 4px 8px 5px; margin-top: 6px; }
-  .plate .nm { font-size: 22px; } .plate .st { font-size: 18px; }
+  .plate .nm { font-size: 22px; } .plate .st { font-size: 22px; }
   .amt { font-size: 21px; } .tot { font-size: 24px; height: 36px; min-width: 46px; }
   .res { font-size: 20px; } .tag { font-size: 18px; }
   .dealer .lbl { font-size: 20px; } .dealer .msg { font-size: 24px; height: 130px; }
-  .shoe { width: 130px; height: 80px; font-size: 18px; } .shoe b { font-size: 22px; }
+  .shoe { width: 130px; height: 80px; font-size: 18px; } .shoe b { font-size: 22px; } .shoe > span { padding-left: 18px; }
   .toast { font-size: 40px; } .toast small { font-size: 20px; }
   .spot { width: 80px; height: 80px; }
   .toast { display: none; }                       /* итог раунда — крупно в панели справа, на столе он закрыл бы карты */
-  .hands.split .res { font-size: 15px; padding: 2px 6px; }
-  .plate .x { width: 40px; height: 40px; top: -18px; right: -18px; font-size: 18px; }
+  .plate .x { width: 72px; height: 72px; top: -34px; right: -34px; font-size: 30px; }   /* на экране ≈ 36 px */
 }
