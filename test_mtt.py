@@ -911,9 +911,11 @@ def check_bust_waits_for_showdown(seeds=6):
                     assert t.seats[seat] is None and d.can_rebuy_now()
                     e = d.find(pid=g["pid"])
                     assert e.status == "out" and not e.bot
+                    assert e.bounty == 0, "выбитый: баунти ушёл выбившему (на месте «Rebuy?» — €0)"
                     r = rnd.random()
                     if r < 0.15:
                         assert d.rebuy(pid=g["pid"]) is None
+                        assert e.bounty == d.bounty_start(), "после ребая — снова стартовый баунти"
                         rebuys += 1
                         back_home += e.player is t.seats[seat]
                         break

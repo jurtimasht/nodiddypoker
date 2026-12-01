@@ -2775,6 +2775,8 @@ def casino_store():
         for pid in pids:
             if P.by_id(pid) is not None:
                 t.sit(pid, f"P{pid}")      # секретов башмака не присылают — за них их делает сервер
+        if P.by_id(pids[0]) is not None:
+            t.sit(pids[0], f"P{pids[0]}")  # первый играет два места сразу (одна строка bj_bets на место)
         return t
 
     def play(t, rounds, stop_in_middle=False):
@@ -2782,13 +2784,16 @@ def casino_store():
         for _ in range(rounds * 50):
             now[0] += rnd.choice([0.5, 2.0, 16.0])
             if t.phase in ("idle", "betting"):
-                for s in t.players():
+                for i, s in enumerate(t.seats):
+                    if s is None:
+                        continue
                     if P.by_id(s.pid) is not None and bank.available(s.pid) < 100_000:
                         P.wallet_owner("grant", "test", s.pid, 300_000)       # проигрались — хозяин выдал ещё
-                    t.act(s.pid, {"type": "bet", "amount": rnd.choice([100, 1000, 25_000, 100_000])}, now[0])
+                    t.act(s.pid, {"type": "bet", "amount": rnd.choice([100, 1000, 25_000, 100_000]), "seat": i}, now[0])
             elif t.phase == "insurance":
-                for s in t.players():
-                    t.act(s.pid, {"type": "insurance", "value": rnd.random() < 0.4}, now[0])
+                for i, s in enumerate(t.seats):
+                    if s is not None:
+                        t.act(s.pid, {"type": "insurance", "value": rnd.random() < 0.4, "seat": i}, now[0])
             elif t.phase == "turns":
                 if stop_in_middle:
                     return t
@@ -2806,6 +2811,9 @@ def casino_store():
     assert a["journal_ok"] and a["drift"] == base and a["casino"] != 0, a
     audit = P.bj_audit()
     assert audit["rounds"] >= 300 and not audit["bad"] and not audit["open"], audit
+    two = P.db.execute("SELECT COUNT(*) FROM (SELECT ref FROM bj_bets WHERE pid = ? GROUP BY ref HAVING COUNT(*) = 2)",
+                       (pids[0],)).fetchone()[0]
+    assert two > 50, "два места одного игрока в одном раунде"
     reasons = {r["reason"] for r in P.db.execute("SELECT DISTINCT reason FROM chip_moves WHERE ref LIKE 'bjt:%'")}
     assert {"bj_bet", "bj_win", "bj_double", "bj_split", "bj_insurance"} <= reasons, reasons
     # своя статистика = сумма журнала казино
@@ -2814,10 +2822,9 @@ def casino_store():
         assert P.bj_my_stats(pid)["net"] == mine
     # закрытый башмак: доказательство сходится; открытый — зерна сервера не отдаём
     closed = P.db.execute("SELECT id FROM bj_shoes WHERE status = 'closed'").fetchall()
-    assert closed and t.shoe is not None
+    assert closed
     res = verify_hand.verify(P.bj_shoe_proof(closed[0]["id"]))
     assert not any(ok is False for _, ok, _ in res), res
-    assert P.bj_shoe_proof(t.shoe.shuffle.id.hex()) is None
     # нехватка: ничего не записано (ни строки раунда, ни движения)
     n_moves = P.db.execute("SELECT COUNT(*) FROM chip_moves").fetchone()[0]
     try:
@@ -2843,6 +2850,7 @@ def casino_store():
     balances = {pid: P.wallet_get(pid)["balance"] - P.db.execute(
         "SELECT COALESCE(SUM(delta), 0) FROM chip_moves WHERE ref = ? AND pid = ?", (ref, pid)).fetchone()[0] for pid in pids}
     shoe_id = t.shoe.shuffle.id.hex()
+    assert P.bj_shoe_proof(shoe_id) is None, "башмак ещё идёт — зерно сервера не отдаём"
     del t
     assert P.bj_audit()["open"] == [ref]
     assert P.bj_recover() == (1, 1)
@@ -2869,6 +2877,24 @@ def casino_store():
     for pid in pids:
         if P.by_id(pid) is not None:
             P.delete_profile(pid)
+    # база с bj_bets первой версии (ключ ref + pid): при открытии переделывается на ref + seat, строки остаются
+    import sqlite3
+    old_path = P.DB_PATH
+    P.DB_PATH = old_path.with_name("bj-migrate.db")
+    try:
+        con = sqlite3.connect(P.DB_PATH)
+        con.executescript("""CREATE TABLE bj_bets (ref TEXT NOT NULL, pid INTEGER NOT NULL, seat INTEGER NOT NULL, bet INTEGER NOT NULL,
+            extra INTEGER NOT NULL, payout INTEGER NOT NULL, net INTEGER NOT NULL, t REAL NOT NULL, PRIMARY KEY (ref, pid));
+            INSERT INTO bj_bets VALUES ('bj1:1', 5, 2, 100, 0, 200, 100, 1.0);""")
+        con.commit()
+        con.close()
+        con = P.open_db()
+        pk = [r["name"] for r in sorted(con.execute("PRAGMA table_info(bj_bets)"), key=lambda r: r["pk"]) if r["pk"]]
+        assert pk == ["ref", "seat"] and con.execute("SELECT COUNT(*) FROM bj_bets").fetchone()[0] == 1
+        con.execute("INSERT INTO bj_bets VALUES ('bj1:1', 5, 3, 100, 0, 0, -100, 1.0)")      # второе место того же игрока
+        con.close()
+    finally:
+        P.DB_PATH = old_path
     print("казино в базе: ставки и выплаты сразу, сверка по картам, сбой = возврат один раз, нехватка = ничего, "
           "номера после перезапуска, зерно сервера скрыто до конца башмака: OK")
 

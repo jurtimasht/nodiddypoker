@@ -95,8 +95,10 @@ class Bank:
         return self.bal.get(pid, 0)
 
     def _apply(self, moves, ref):
-        for pid, delta, _ in moves:
-            if self.bal.get(pid, 0) + delta < 0:
+        after = {}
+        for pid, delta, _ in moves:                     # как в базе: движения одного игрока — по очереди, итог ≥ 0
+            after[pid] = after.get(pid, self.bal.get(pid, 0)) + delta
+            if after[pid] < 0:
                 raise bj.Short(pid)
         for pid, delta, reason in moves:
             self.bal[pid] = self.bal.get(pid, 0) + delta
@@ -341,10 +343,71 @@ def check_timers_and_seats():
     assert t.seat_of(1) is None and bank.bal[1] == 101_000
     # сесть: занято, нет такого места, дважды
     t, bank = table(1)
-    assert t.sit(1, "P1") == (None, "You are already at this table.")
     assert t.sit(2, "P2", seat=0)[1] == "This seat is taken." and t.sit(2, "P2", seat=7)[1] == "No such seat."
     assert t.sit(2, "P2", seat=True)[1] == "No such seat." and t.sit(2, "P2", seat=6) == (6, None)
     print("стол: таймер хода = Stand, ушёл посреди раунда — доиграл и встал, за пропуск ставок не выкидывает, офлайн: OK")
+
+
+def check_multi_seat():
+    """Один игрок — до MAX_SEATS мест: у каждого места своя ставка, рука, страховка и ход; все ставки — из одного
+    баланса (в минус нельзя); пропуск ставки на одном месте его не отнимает."""
+    t, bank = table(2, balance=250_000)
+    assert t.sit(1, "P1", seat=2) == (2, None) and t.sit(1, "P1", seat=4) == (4, None)
+    assert t.sit(1, "P1")[1] == f"You can take at most {bj.MAX_SEATS} seats."
+    assert t.seats_of(1) == [0, 2, 4] and t.view(1)["mine"] == [0, 2, 4] and not t.view(1)["can"]["sit"]
+    assert t.act(1, {"type": "bet", "amount": 100}, 0) == "Choose your seat.", "мест несколько — какое?"
+    assert t.act(1, {"type": "bet", "amount": 100, "seat": 1}, 0) == "Choose your seat.", "чужое место"
+    assert t.act(1, {"type": "bet", "amount": 100_000, "seat": 0}, 0) is None
+    assert t.act(1, {"type": "bet", "amount": 100_000, "seat": 2}, 0) is None
+    assert t.act(1, {"type": "bet", "amount": 100_000, "seat": 4}, 0) == "Not enough balance.", "250k на три ставки по 100k"
+    assert t.act(1, {"type": "bet", "amount": 50_000, "seat": 4}, 0) is None
+    # раздача: P1 на 0, P2 на 1, P1 на 2 и 4. Туз у крупье — страховка на каждом месте отдельно
+    rigged(t, ["Ts", "9s", "8s", "7s", "As",      # первые карты: места 0, 1, 2, 4, крупье
+               "8d", "Td", "8h", "4d", "5c",      # вторые карты; закрытая у крупье 5
+               "Kc", "Qc", "3h", "Jc", "2c", "9h", "9d"])
+    deal(t, {2: 1000})
+    assert t.phase == "insurance" and bank.bal[1] == 0, "списаны все три ставки P1 одной записью"
+    assert t.view(1)["can"]["insurance"] == [], "денег на страховку нет"
+    assert t.act(1, {"type": "insurance", "value": False, "seat": 0}, 0) is None
+    assert t.act(1, {"type": "insurance", "value": False}, 0) == "Choose your seat."
+    for seat in (2, 4):
+        assert t.act(1, {"type": "insurance", "value": False, "seat": seat}, 0) is None
+    assert t.act(2, {"type": "insurance", "value": False}, 0) is None
+    assert t.phase == "turns" and t.turn == (0, 0)
+    assert act(t, 2, "hit") == "It is not your turn."
+    assert act(t, 1, "stand") is None and t.turn == (1, 0)
+    assert act(t, 1, "stand") == "It is not your turn.", "место 1 — не моё"
+    assert act(t, 2, "stand") is None and t.turn == (2, 0)
+    assert t.view(1)["can"]["stand"] and not t.view(1)["can"]["double"], "баланс 0 — double нельзя"
+    bank.bal[1] += 100_000
+    assert act(t, 1, "split") is None and len(t.seats[2].hands) == 2       # 8 8 на месте 2
+    assert bank.bal[1] == 0
+    assert act(t, 1, "double") == "Not enough balance."
+    while t.turn and t.turn[0] == 2:
+        assert act(t, 1, "stand") is None
+    assert t.turn == (4, 0)
+    t.tick(bj.TURN_TIME + 1)                        # место 4 — по таймеру Stand
+    finish(t)
+    res = t.history[-1]
+    assert [st["seat"] for st in res["seats"]] == [0, 1, 2, 4] and bank.net("bj1:1") == sum(st["net"] for st in res["seats"])
+    assert all(v >= 0 for v in bank.bal.values())
+    # пропуск ставки на одном месте место не отнимает; встать с одного места; со всех
+    rigged(t, ["Ts", "7d", "9s", "Th"] * 3)
+    bank.bal[1] += 1000
+    assert t.act(1, {"type": "bet", "amount": 100, "seat": 2}, 200) is None
+    t.tick(200 + bj.BET_TIME + 1)
+    finish(t, 300)
+    assert t.seats_of(1) == [0, 2, 4]
+    assert t.leave(1, 400, seat=1) == "You are not at this seat." and t.leave(1, 400, seat=2) is None
+    assert t.seats_of(1) == [0, 4] and t.leave(1, 400) is None and t.seats_of(1) == []
+    # обмен секретами башмака: один секрет от игрока, сколько бы мест он ни занял
+    t, bank = table(1)
+    t.sit(1, "P1", seat=3)
+    t.act(1, {"type": "bet", "amount": 100, "seat": 0}, 0)
+    t.act(1, {"type": "bet", "amount": 100, "seat": 3}, 0)
+    t.tick(0)
+    assert t.phase == "shuffle" and list(t.shuffle.people) == [0]
+    print(f"стол: один игрок — до {bj.MAX_SEATS} мест, у каждого своя ставка, страховка и ход, общий баланс без минуса: OK")
 
 
 def check_void():
@@ -454,6 +517,7 @@ def check_fuzz(rounds=20_000, seed=7):
     t = bj.Table("bj1", bank, rand=rand)
     shoes, seen, voided, checked_proofs = {}, set(), 0, 0
     now, net_sum, collected = 0.0, 0, 0
+    multi_seen, multi_rounds = False, 0
     junk = [{"type": "bet", "amount": -100}, {"type": "bet", "amount": 150}, {"type": "hit", "n": -1}, {"type": "split", "n": "x"},
             {"type": "insurance", "value": 1}, {"type": "stand"}, {"type": "double", "n": True}, {"type": "zz"}, {"type": "bet", "amount": 10**15}]
     steps = 0
@@ -464,26 +528,28 @@ def check_fuzz(rounds=20_000, seed=7):
         # садятся и встают
         if rnd.random() < 0.02:
             pid = rnd.choice(pids)
-            if t.seat_of(pid) is None:
+            mine = t.seats_of(pid)
+            if not mine or (len(mine) < bj.MAX_SEATS and rnd.random() < 0.6):     # ещё одно место
                 t.sit(pid, f"B{pid}", seat=rnd.choice([None, rnd.randrange(7)]))
             else:
-                t.leave(pid, now)
+                t.leave(pid, now, seat=rnd.choice([None] + mine))
+            multi_seen |= len(t.seats_of(pid)) > 1
         if rnd.random() < 0.01:
             pid = rnd.choice(pids)
             t.set_online(pid, rnd.random() < 0.5, now, grace=rnd.choice([15, 90]))
         if rnd.random() < 0.003:
             bank.bal[rnd.choice(pids)] += 50_000          # Collect
             collected += 50_000
-        seated = [s.pid for s in t.players()]
-        for pid in seated:
+        seated = [(i, s.pid) for i, s in enumerate(t.seats) if s is not None]      # каждое место — отдельно
+        for seat, pid in seated:
             r = rnd.random()
             if r < 0.03:
                 t.act(pid, rnd.choice(junk), now)
             elif t.phase in ("idle", "betting", "done") and r < 0.5:
                 amount = rnd.choice([100, 200, 1000, 5000, 25_000, 100_000, rnd.randrange(1, 1001) * 100])
-                t.act(pid, {"type": "bet", "amount": amount}, now)
+                t.act(pid, {"type": "bet", "amount": amount, "seat": seat}, now)
             elif t.phase == "insurance" and r < 0.6:
-                t.act(pid, {"type": "insurance", "value": rnd.random() < 0.3}, now)
+                t.act(pid, {"type": "insurance", "value": rnd.random() < 0.3, "seat": seat}, now)
             elif t.phase == "turns" and t.turn and t.seats[t.turn[0]] and t.seats[t.turn[0]].pid == pid and r < 0.8:
                 kind = rnd.choice(["hit", "stand", "double", "split", "hit", "stand"])
                 n = t.n if rnd.random() < 0.95 else t.n - 1
@@ -513,6 +579,8 @@ def check_fuzz(rounds=20_000, seed=7):
                 assert bank.rounds[res["ref"]] == "void" and bank.net(res["ref"]) == 0
                 continue
             net_sum += check_round(t, bank, res, shoes)
+            pids_in = [st["pid"] for st in res["seats"]]
+            multi_rounds += len(pids_in) != len(set(pids_in))         # раунд, где у кого-то несколько рук-мест
         assert all(v >= 0 for v in bank.bal.values())
         if t.proofs and checked_proofs < 3 and len(t.proofs) > checked_proofs:
             proof = list(t.proofs.values())[checked_proofs]
@@ -522,9 +590,11 @@ def check_fuzz(rounds=20_000, seed=7):
     open_now = bank.net(t.ref) if t.ref else 0          # раунд, который ещё идёт: ставки списаны, выплат нет
     assert sum(bank.bal.values()) == sum(start.values()) + collected + net_sum + open_now
     assert all(st != "open" for ref, st in bank.rounds.items() if ref != t.ref)
+    assert multi_seen and multi_rounds > rounds // 20, (multi_seen, multi_rounds)
     kinds = {r for _, _, r, _ in bank.moves}
     assert {"bj_bet", "bj_win", "bj_double", "bj_split", "bj_insurance", "bj_refund"} <= kinds, kinds
-    print(f"фазз: {rounds} раундов ботами ({voided} сбоев, {t.shoe_no} башмаков), деньги сходятся, баланс ≥ 0, "
+    print(f"фазз: {rounds} раундов ботами ({voided} сбоев, {t.shoe_no} башмаков, {multi_rounds} — с несколькими местами "
+          f"у одного игрока), деньги сходятся, баланс ≥ 0, "
           f"доказательства башмаков сходятся: OK")
 
 
@@ -538,6 +608,7 @@ def main():
     check_split_double_table()
     check_money_guards()
     check_timers_and_seats()
+    check_multi_seat()
     check_void()
     check_shuffle()
     check_fuzz()

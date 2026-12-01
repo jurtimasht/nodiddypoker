@@ -127,6 +127,7 @@ import time
 import fair
 
 SEATS = 7
+MAX_SEATS = 3           # сколько мест может занять один игрок (решение Саши: можно больше одного; 3 — чтобы раунд не тянулся)
 BET_TIME = 15           # секунд на ставки после конца раунда (решение Саши); поставили все — раздаём сразу
 TURN_TIME = 15          # секунд на решение; вышло — Stand
 INSURANCE_TIME = 8      # секунд на страховку (всем сразу); нет ответа — без страховки
@@ -259,18 +260,21 @@ class Table:
 
     # ---------- места ----------
     def seat_of(self, pid):
-        for i, s in enumerate(self.seats):
-            if s is not None and s.pid == pid:
-                return i
-        return None
+        """Первое место игрока (или None)."""
+        mine = self.seats_of(pid)
+        return mine[0] if mine else None
+
+    def seats_of(self, pid):
+        """Все места игрока: один человек может играть до MAX_SEATS рук сразу, каждое место — своя ставка и ход."""
+        return [i for i, s in enumerate(self.seats) if s is not None and s.pid == pid]
 
     def players(self):
         return [s for s in self.seats if s is not None]
 
     def sit(self, pid, name, seat=None, avatar=None):
-        """Сесть. Посреди раунда можно: играешь со следующего. Возвращает (место, ошибка)."""
-        if self.seat_of(pid) is not None:
-            return None, "You are already at this table."
+        """Сесть (ещё на одно место — тоже). Посреди раунда можно: играешь со следующего. Возвращает (место, ошибка)."""
+        if len(self.seats_of(pid)) >= MAX_SEATS:
+            return None, f"You can take at most {MAX_SEATS} seats."
         if seat is None:
             seat = next((i for i, s in enumerate(self.seats) if s is None), None)
             if seat is None:
@@ -283,32 +287,36 @@ class Table:
         self.version += 1
         return seat, None
 
-    def leave(self, pid, now):
-        """Встать. Если идёт его рука — встанет после раунда (руки — Stand, деньги на столе доиграют)."""
-        i = self.seat_of(pid)
-        if i is None:
+    def leave(self, pid, now, seat=None):
+        """Встать с места seat (None — со всех своих). Если идёт его рука — встанет после раунда (руки — Stand,
+        деньги на столе доиграют)."""
+        mine = self.seats_of(pid)
+        if seat is not None:
+            if seat not in mine:
+                return "You are not at this seat."
+            mine = [seat]
+        if not mine:
             return "You are not at this table."
-        s = self.seats[i]
-        s.bet = 0
-        if s.playing:
-            self._leaving(i, now)
-        else:
-            self.seats[i] = None
+        for i in mine:
+            s = self.seats[i]
+            s.bet = 0
+            if s.playing:
+                self._leaving(i, now)
+            else:
+                self.seats[i] = None
         self.version += 1
         return None
 
     def set_online(self, pid, online, now, grace=None):
-        """Сервер говорит, есть ли у игрока хоть одна вкладка сайта. Нет дольше grace секунд — встаёт."""
-        i = self.seat_of(pid)
-        if i is None:
-            return
-        s = self.seats[i]
-        if online:
-            s.online, s.offline_since = True, None
-        elif s.online:
-            s.online, s.offline_since = False, now
-        if grace is not None:
-            s.grace = grace
+        """Сервер говорит, есть ли у игрока хоть одна вкладка сайта. Нет дольше grace секунд — встаёт (со всех мест)."""
+        for i in self.seats_of(pid):
+            s = self.seats[i]
+            if online:
+                s.online, s.offline_since = True, None
+            elif s.online:
+                s.online, s.offline_since = False, now
+            if grace is not None:
+                s.grace = grace
 
     # ---------- действия игрока ----------
     def act(self, pid, msg, now):
@@ -317,16 +325,23 @@ class Table:
         if not isinstance(msg, dict):
             return "Bad request."
         kind = msg.get("type")
-        i = self.seat_of(pid)
-        if i is None:
+        mine = self.seats_of(pid)
+        if not mine:
             return "Take a seat first."
-        s = self.seats[i]
+        if kind in ("hit", "stand", "double", "split"):
+            # ход — за то место, чья сейчас очередь (если оно моё)
+            if self.phase != "turns" or not self.turn or self.turn[0] not in mine:
+                return "It is not your turn."
+            return self._move(self.turn[0], kind, msg.get("n"), now)
+        # ставка и страховка — на конкретное место; одно место — можно не указывать
+        seat = msg.get("seat", mine[0] if len(mine) == 1 else None)
+        if seat not in mine or isinstance(seat, bool):
+            return "Choose your seat."
+        s = self.seats[seat]
         if kind == "bet":
             return self._bet(s, msg.get("amount"), now)
         if kind == "insurance":
             return self._insurance(s, msg.get("value"), now)
-        if kind in ("hit", "stand", "double", "split"):
-            return self._move(i, kind, msg.get("n"), now)
         return "Unknown action."
 
     def _bet(self, s, amount, now):
@@ -344,7 +359,8 @@ class Table:
             return f"Bet {self.min_bet:,} … {self.max_bet:,}."
         if amount % self.step:
             return f"The bet must be a multiple of {self.step}."
-        if self.bank.available(s.pid) < amount:
+        others = sum(x.bet for x in self.players() if x.pid == s.pid and x is not s)   # ставки на других моих местах
+        if self.bank.available(s.pid) < amount + others:
             return "Not enough balance."
         s.bet = amount
         if self.phase == "idle":
@@ -505,7 +521,12 @@ class Table:
 
     def _start_shuffle(self, now, excluded=()):
         """Новый башмак: обмен секретами с теми, кто сидит (кто офлайн — за него секрет делает сервер)."""
-        people = {i: {"token": s.token, "name": s.name, "online": s.online} for i, s in enumerate(self.seats) if s is not None}
+        # секрет — один от игрока (с первого его места), сколько бы мест он ни занял
+        people, seen = {}, set()
+        for i, s in enumerate(self.seats):
+            if s is not None and s.pid not in seen:
+                seen.add(s.pid)
+                people[i] = {"token": s.token, "name": s.name, "online": s.online}
         self.shuffle = fair.ShoeShuffle(self.code, self.shoe_no + 1, people, now, rand=self.rand, excluded=excluded)
         self.phase, self.deadline = "shuffle", None
         self.version += 1
@@ -513,10 +534,13 @@ class Table:
     def _deal(self, now):
         """Конец ставок: списать все ставки ОДНОЙ записью в банке, потом раздать."""
         bettors = [s for s in self.players() if s.bet and not s.leaving]
-        for s in bettors[:]:
-            if self.bank.available(s.pid) < s.bet:      # успел потратить (кэш-стол) — без него
+        total = {}
+        for s in bettors[:]:                            # все места одного игрока — из одного баланса
+            if self.bank.available(s.pid) < total.get(s.pid, 0) + s.bet:     # успел потратить (кэш-стол) — без этой ставки
                 s.bet = 0
                 bettors.remove(s)
+            else:
+                total[s.pid] = total.get(s.pid, 0) + s.bet
         self.round_no += 1
         self.ref = f"{self.code}:{self.round_no}"
         while bettors:
@@ -691,6 +715,7 @@ class Table:
             "code": self.code, "name": self.name, "phase": self.phase, "round": self.round_no, "n": self.n,
             "left": max(0.0, round(self.deadline - now, 1)) if self.deadline is not None else None,
             "min": self.min_bet, "max": self.max_bet, "step": self.step, "seats": seats, "me": me,
+            "mine": self.seats_of(pid) if pid is not None else [], "max_seats": MAX_SEATS,
             "dealer": {"cards": dealer, "value": hand_value(shown)[0] if shown else 0},
             "turn": list(self.turn) if self.turn else None,
             "shoe": self.shoe.info() if self.shoe else None,
@@ -699,16 +724,23 @@ class Table:
         return data
 
     def can(self, pid):
-        """Какие кнопки показать игроку (решает всё равно act)."""
-        i = self.seat_of(pid) if pid is not None else None
-        out = {"bet": False, "insurance": False, "hit": False, "stand": False, "double": False, "split": False}
-        if i is None:
+        """Какие кнопки показать игроку (решает всё равно act). bet и insurance — списки моих мест, где можно;
+        hit / stand / double / split — для места, чья сейчас очередь (если оно моё)."""
+        mine = self.seats_of(pid) if pid is not None else []
+        out = {"bet": [], "insurance": [], "hit": False, "stand": False, "double": False, "split": False,
+               "sit": pid is not None and len(mine) < MAX_SEATS and None in self.seats}
+        if not mine:
             return out
-        s = self.seats[i]
-        out["bet"] = self.phase in ("idle", "betting", "done") and not s.leaving
-        if self.phase == "insurance" and s.playing and s.insurance is None:
-            out["insurance"] = self.bank.available(s.pid) >= s.hands[0].bet // 2
-        if self.phase == "turns" and self.turn and self.turn[0] == i:
+        for i in mine:
+            s = self.seats[i]
+            if self.phase in ("idle", "betting", "done") and not s.leaving:
+                out["bet"].append(i)
+            if self.phase == "insurance" and s.playing and s.insurance is None \
+                    and self.bank.available(s.pid) >= s.hands[0].bet // 2:
+                out["insurance"].append(i)
+        if self.phase == "turns" and self.turn and self.turn[0] in mine:
+            i = self.turn[0]
+            s = self.seats[i]
             h = s.hands[self.turn[1]]
             money = self.bank.available(s.pid) >= h.bet
             out.update(hit=can_hit(h.cards, h.split_aces), stand=True,

@@ -193,7 +193,7 @@ CREATE TABLE IF NOT EXISTS bj_bets (              -- кто сколько по�
     payout      INTEGER NOT NULL,          -- сколько вернулось на баланс
     net         INTEGER NOT NULL,          -- payout − bet − extra
     t           REAL NOT NULL,
-    PRIMARY KEY (ref, pid)
+    PRIMARY KEY (ref, seat)                -- один игрок может играть несколько мест (решение Саши 2026-12-01)
 );
 CREATE INDEX IF NOT EXISTS bj_bets_pid ON bj_bets (pid, t);
 """
@@ -227,6 +227,15 @@ def open_db():
     for col in ("diddy", "badbeats", "sickest"):
         if col not in cols:
             con.execute(f"ALTER TABLE stats ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+    # bj_bets первой версии: ключ (ref, pid) — два места одного игрока не поместились бы. Переделать на (ref, seat)
+    pk = [r["name"] for r in sorted(con.execute("PRAGMA table_info(bj_bets)"), key=lambda r: r["pk"]) if r["pk"]]
+    if pk == ["ref", "pid"]:
+        con.executescript("""ALTER TABLE bj_bets RENAME TO bj_bets_old;
+            CREATE TABLE bj_bets (ref TEXT NOT NULL, pid INTEGER NOT NULL, seat INTEGER NOT NULL, bet INTEGER NOT NULL,
+                extra INTEGER NOT NULL, payout INTEGER NOT NULL, net INTEGER NOT NULL, t REAL NOT NULL, PRIMARY KEY (ref, seat));
+            INSERT INTO bj_bets SELECT ref, pid, seat, bet, extra, payout, net, t FROM bj_bets_old;
+            DROP TABLE bj_bets_old;
+            CREATE INDEX IF NOT EXISTS bj_bets_pid ON bj_bets (pid, t);""")
     con.execute("INSERT OR IGNORE INTO settings VALUES ('stats_since', ?)", (str(time.time()),))
     con.execute("INSERT OR IGNORE INTO settings VALUES ('diddy_since', ?)", (str(time.time()),))   # раньше bad beat'ы не записывались
     con.commit()
@@ -1335,7 +1344,7 @@ def bj_audit():
             for st in res["seats"]:
                 paid = sum(blackjack.payout(h["cards"], h["bet"], res["dealer"], h["split"]) for h in st["hands"])
                 paid += blackjack.insurance_payout(st["insurance"], res["dealer"])
-                want[st["pid"]] = paid - sum(h["bet"] for h in st["hands"]) - st["insurance"]
+                want[st["pid"]] = want.get(st["pid"], 0) + paid - sum(h["bet"] for h in st["hands"]) - st["insurance"]   # места одного игрока — вместе
         pids = set(want) | {pid for ref, pid in sums if ref == r["ref"]}
         if any(by_id(pid) is not None and sums.get((r["ref"], pid), 0) != want.get(pid, 0) for pid in pids):
             bad.append(r["ref"])
