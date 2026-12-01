@@ -181,6 +181,11 @@
     "🏆 Tournament stats": "🏆 Турниры", "💵 Cash stats": "💵 Кэш", "· You": "· Ты", "Goes to showdown": "Доходит до вскрытия",
     "Wins at showdown": "Выигрывает вскрытие", "Your note": "Твоя заметка", "🔒 only you see it": "🔒 только тебе", "No hands yet": "Ещё нет раздач",
     "e.g. bluffs a lot on the river": "например: часто блефует на ривере", "Note saved — only you see it.": "Заметка сохранена — её видишь только ты.",
+    // окно «Rebuy?» по центру стола турнира и плашка «ребай из лобби» (2026-12-01)
+    "Leave · rebuy later from the lobby": "Уйти · ребай можно позже из лобби", "Rebuy is still open in the lobby": "Ребай ещё открыт в лобби",
+    "Rebuy window at the table, seconds": "Окно ребая за столом, секунд",
+    "Only when you have 0 chips. You get the starting stack again. After the window — from the lobby.":
+      "Только когда фишек 0. Даётся стартовый стек заново. После окна — из лобби.",
     "Rebuy?": "Ребай?", "Rebuy and sit here again": "Сделать ребай и сесть сюда же", "Chips / BB": "Фишки / BB",
     "now: big blinds": "сейчас: большие блайнды", "now: chips": "сейчас: фишки",
     "All time": "Всё время", "30 days": "30 дней", "7 days": "7 дней",
@@ -486,6 +491,10 @@
     return `${n} ${k > 10 && k < 20 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many}`;
   };
   const PATTERNS = [
+    [/^You're out · (\d+)(?:st|nd|rd|th)$/, (m) => `Ты вылетел · ${m[1]}-й`],
+    [/^· ([\d,]+) chips$/, (m) => `· ${m[1]} фишек`],
+    [/^Rebuy ([€$][\d.,]+)$/, (m) => `Ребай ${m[1]}`],
+    [/^Rebuy ([€$][\d.,]+) in lobby$/, (m) => `Ребай ${m[1]} в лобби`],
     [/^You can play at most (\d+) tables at once\. Leave one first\.$/, (m) => `Можно играть максимум за ${m[1]} столами сразу. Сначала встань из-за одного.`],
     [/^stack back to ([\d,]+)$/, (m) => `стек снова ${m[1]}`],
     [/^Auto offload on · keeps ([\d,]+)$/, (m) => `Автовывод включён · держит ${m[1]}`],

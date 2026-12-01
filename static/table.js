@@ -58,6 +58,7 @@ function switchTable(code) {
   pre = null;
   deadline = null; deadlineKey = ""; lastActionKey = ""; wasMyTurn = false;
   rebuyEnds = {}; rebuyStarts = {};
+  lastMine = null; koAnim = null; mttRbEnd = null;
   histItems = []; histKnown = -1;
   if (typeof closeReplay === "function") closeReplay();
   clearTimeout(retryTimer);
@@ -92,6 +93,10 @@ function connect() {
         if (p && p.rebuying != null) rebuyEnds[i] = performance.now() + p.rebuying * 1000;
         if (p && p.rebuy_in != null) rebuyStarts[i] = performance.now() + p.rebuy_in * 1000;
       });
+      // турнир: моё место «Rebuy?» — окно по центру стола ждёт столько секунд (часы браузера, как rebuyEnds)
+      const myGhost = (msg.ghosts || []).find((g) => g.me);
+      mttRbEnd = myGhost && myGhost.left != null ? performance.now() + myGhost.left * 1000 : null;
+      koWatch(msg);
       render();
     }
     else if (msg.type === "token") { save(KEY_TOKEN, msg.token); }
@@ -296,9 +301,11 @@ const SPOTS_HU_P = [[50, 88], [50, 13]];
 const SPOTS5_PIC = [[50, 88], [9, 56], [27, 11.5], [73, 11.5], [91, 56]];
 const SPOTS5_P = [[50, 88], [14, 56], [27, 15], [73, 15], [86, 56]];
 const seatCount = () => (state && state.seats ? state.seats.length : 7);
+let lastMine = null;             // где я сидел за этим столом: после вылета стол не поворачивается (я внизу)
 function spot(seat) {
   const n = seatCount();
-  const mine = state.you ? state.you.seat : 0;
+  const g = (state.ghosts || []).find((x) => x.me);
+  const mine = state.you ? state.you.seat : g ? g.seat : lastMine != null ? lastMine : 0;
   const list = n === 2 ? (portrait ? SPOTS_HU_P : SPOTS_HU) : n === 5 ? (portrait ? SPOTS5_P : SPOTS5_PIC)
     : (portrait ? SPOTS_P : pic ? SPOTS_PIC : SPOTS);
   return list[(seat - mine + n) % n];
@@ -452,6 +459,9 @@ function render() {
   renderOffloadToggle(s);
   if (s.aof) aofSeen(s);
 
+  const myGhostSeat = ((s.ghosts || []).find((g) => g.me) || {}).seat;
+  if (me) lastMine = me.seat;
+  else if (myGhostSeat != null) lastMine = myGhostSeat;
   const now = performance.now();
   if (animHand !== s.hand_no) { anims = new Map(); animHand = s.hand_no; }
   if (seenCards.hand !== s.hand_no) { seenCards = { hand: s.hand_no, seats: {} }; mucks = {}; }
@@ -578,6 +588,11 @@ function render() {
       const nm = el("div", "name", ghost.name);
       nm.dataset.notr = "";
       plate.append(nm, el("div", "stack", "Rebuy?"));
+      if (s.mtt && s.mtt.pko) {                         // PKO: баунти выбитого так и висит €0, пока не сделает ребай
+        const bt = el("span", "bounty", `🎯 ${usd(0)}`);
+        box.classList.add("pko");
+        plate.append(bt);
+      }
       if (ghost.me) {
         plate.title = "Rebuy and sit here again";
         plate.onclick = () => $("mttrebuy").click();
@@ -702,10 +717,14 @@ function render() {
     if (anims.has(`stackup:${i}:${p.stack}:delay`)) play(stack, `stackup:${i}:${p.stack}`, "bump", 420, anims.get(`stackup:${i}:${p.stack}:delay`));
     plate.append(el("div", "name" + (p.name.length > 12 ? " long" : ""), p.name), stack);   // ник 13–16 букв — мельче, а не «Konstantino…»
     const bounty = s.mtt && s.mtt.pko && s.mtt.bounties ? s.mtt.bounties[i] : null;
-    if (bounty) {                                        // PKO: баунти на голове игрока — строкой под стеком
-      const bt = el("span", "bounty", `🎯 ${usd(bounty)}`);
+    if (bounty != null && (bounty || koSeats().has(i))) {   // PKO: баунти — ярлык, свисающий под плашкой (вариант b)
+      const bt = el("span", "bounty", `🎯 ${usd(koBounty(i, bounty))}`);
+      bt.dataset.koSeat = i;
+      bt.dataset.base = bounty;
       bt.title = `Bounty: knock ${p.name} out to win half of it, the other half is added to your own bounty`;
       plate.append(bt);
+      box.classList.add("pko");
+      if (koOut(i)) box.classList.add("ko-out");
     }
     if (p.offload) {                                     // Auto offload: золотой значок у плашки — видят все
       const mark = el("span", "off-mark");
@@ -1781,9 +1800,15 @@ function renderMttMore() {
 })();
 
 let mttOutClosed = null;         // какое окно закрыли (чтобы не показывать снова)
+let mttRbEnd = null;             // когда кончится окно «Rebuy?» по центру стола (performance.now), null — места нет
 function renderMttOut(m) {
   const key = m.status === "finished" ? "won" : m.my_status === "out" ? `out-${m.my_place}` : null;
   const box = $("mttout");
+  // Вылетел, ребаи открыты (решение Саши 2026-12-01): вместо большого окна — маленькое «Rebuy?» по центру стола
+  // (B2), пока ждёт моё место; потом — плашка внизу «Rebuy … in lobby», пока ребаи открыты
+  const rebuyOpen = key && key !== "won" && m.can_rebuy;
+  renderRebuyBox(m, rebuyOpen);
+  if (rebuyOpen) { box.hidden = true; return; }
   box.hidden = !key || mttOutClosed === key;
   if (box.hidden) return;
   const title = $("mttouttitle"), text = $("mttouttext");
@@ -1799,6 +1824,143 @@ function renderMttOut(m) {
   }
   $("mttrebuy").hidden = key === "won" || !m.can_rebuy;
 }
+// ---------- турнир: окно «Rebuy?» по центру стола и плашка «ребай из лобби» ----------
+function renderRebuyBox(m, open) {
+  const box = $("rbbox"), gone = $("rbgone");
+  const left = mttRbEnd != null ? (mttRbEnd - performance.now()) / 1000 : 0;
+  const showBox = Boolean(open && left > 0);
+  box.hidden = !showBox;
+  gone.hidden = !open || showBox;
+  if (!open) return;
+  const price = usd(m.buy_in || 0);
+  const g = ((state && state.ghosts) || []).find((x) => x.me) || {};
+  if (showBox) {
+    $("rbsub").textContent = `You're out · ${ordinal(m.my_place)}`;
+    $("rbprice").replaceChildren(el("b", "", price), el("span", "", ` · ${(g.stack || m.stack || 0).toLocaleString("en-US")} chips`));
+    $("rbprice").firstChild.dataset.notr = "";
+    $("rbgo").textContent = `Rebuy ${price}`;
+    rbTick();
+  } else {
+    $("rbgonetitle").textContent = `You're out · ${ordinal(m.my_place)}`;
+    $("rbgonetext").replaceChildren(el("span", "", "Rebuy is still open in the lobby"),
+      ...(m.rebuy_level ? [el("span", "", `until the end of level ${m.rebuy_level}`)] : []));
+    $("rblob").textContent = `Rebuy ${price} in lobby`;
+    $("rblob").href = `./#mtt/${m.id}`;
+  }
+}
+// Кольцо и полоска отсчёта — всегда красные (слова Саши); перерисовка 10 раз в секунду, только пока окно видно
+function rbTick() {
+  if ($("rbbox").hidden || mttRbEnd == null) return;
+  const total = (state && state.mtt && state.mtt.rebuy_seconds) || 6;
+  const left = Math.max(0, (mttRbEnd - performance.now()) / 1000);
+  $("rbsecs").textContent = String(Math.ceil(left));
+  $("rbring").style.setProperty("--p", Math.min(1, left / total));
+  $("rbbar").style.width = `${Math.min(100, (left / total) * 100)}%`;
+  if (left <= 0) { if (state && state.mtt) renderMttOut(state.mtt); return; }     // время вышло — плашка «из лобби»
+  clearTimeout(rbTick.timer);
+  rbTick.timer = setTimeout(rbTick, 100);
+}
+$("rbgo").onclick = () => $("mttrebuy").click();              // ребай — на это же место (сервер держит его ещё)
+$("rbleave").onclick = () => document.querySelector("#mttout .lobbylink").click();   // = Leave: место больше не ждёт
+$("rblob").addEventListener("click", (e) => {
+  if (IN_WINDOW && !DESKTOP_WINDOW && window.opener && !window.opener.closed) {   // окно стола: лобби уже открыто рядом
+    e.preventDefault();
+    try { window.opener.location.hash = `mtt/${state.mtt.id}`; window.opener.focus(); } catch (err) { location.href = e.currentTarget.href; }
+  }
+});
+
+// ---------- PKO: анимация выбивания (вариант b, решение Саши 2026-12-01) ----------
+// Сервер в конце раздачи присылает mtt.ko = {hand, list: [{from, to, won, lost, after}]}. Когда фишки банка доехали
+// до победителя (~1 с), у выбитого — красное кольцо и штамп KO, его баунти стекает до €0 и так и висит; баунти
+// победителя растёт до нового, рядом «🎯 +€N». ≤ 2 с, карты вскрытия не закрывает. Деньги переходят на сервере позже
+// (по тем же числам) — до этого стол показывает уже новые числа.
+const KO_DELAY = 1000, KO_MS = 1800;
+let koAnim = null;               // {hand, list, start}
+const koReduce = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const koClamp = (x) => Math.max(0, Math.min(1, x));
+const koSeg = (t, a, b) => koClamp((t - a) / (b - a));
+const koEase = (x) => 1 - Math.pow(1 - koClamp(x), 3);
+function koWatch(msg) {
+  const ko = msg.mtt && msg.mtt.ko;
+  if (!ko || !ko.list || !ko.list.length) {
+    if (koAnim && (!ko || ko.hand !== koAnim.hand || !ko.list.length)) koAnim = null;   // директор разобрал раздачу
+    return;
+  }
+  if (koAnim && koAnim.hand === ko.hand) return;
+  koAnim = { hand: ko.hand, list: ko.list, start: performance.now() + (koReduce() ? 0 : KO_DELAY) };
+  requestAnimationFrame(koFrame);
+}
+const koSeats = () => new Set(koAnim ? koAnim.list.flatMap((k) => [k.from, k.to]) : []);
+const koOut = (seat) => Boolean(koAnim && koAnim.list.some((k) => k.from === seat) && performance.now() >= koAnim.start);
+function koBounty(seat, base) {
+  if (!koAnim) return base;
+  const t = koReduce() ? KO_MS : performance.now() - koAnim.start;
+  if (koAnim.list.some((k) => k.from === seat)) return t >= 1300 ? 0 : Math.round(base * (1 - koEase(koSeg(t, 100, 1300))));   // стекает до 0
+  const mine = koAnim.list.filter((k) => k.to === seat);
+  if (!mine.length) return base;
+  const after = mine[mine.length - 1].after;
+  return t >= 1300 ? after : Math.round(base + (after - base) * koEase(koSeg(t, 300, 1300)));
+}
+function koPlace(node, layer) {                  // центр и размер элемента в координатах слоя (стол масштабирован)
+  const L = layer.getBoundingClientRect(), k = L.width / (layer.offsetWidth || 1), b = node.getBoundingClientRect();
+  return { x: (b.left + b.width / 2 - L.left) / k, y: (b.top + b.height / 2 - L.top) / k, w: b.width / k, h: b.height / k };
+}
+function koFrame() {
+  const layer = $("kofx");
+  layer.replaceChildren();
+  if (!koAnim || !state) return;
+  const t = performance.now() - koAnim.start;
+  document.querySelectorAll("#seats .bounty[data-ko-seat]").forEach((b) => {
+    const seat = Number(b.dataset.koSeat);
+    b.textContent = `🎯 ${usd(koBounty(seat, Number(b.dataset.base)))}`;
+    const up = koAnim.list.some((k) => k.to === seat);
+    const pulse = !up || t < 300 ? 0 : t < 1300 ? 1 : 1 - koSeg(t, 1300, 1800);
+    b.classList.toggle("ko-glow", pulse > 0.05);
+    b.style.transform = up && t >= 300 && t < 800 ? `translateX(-50%) scale(${1 + 0.22 * Math.sin(Math.PI * koSeg(t, 300, 800))})` : "";
+    if (koOut(seat)) b.closest(".seat").classList.add("ko-out");
+  });
+  if (koReduce() || t > KO_MS) return;
+  if (t >= 0) {
+    const plate = (seat) => { const b = document.querySelector(`#seats .bounty[data-ko-seat="${seat}"]`); return b && b.closest(".plate"); };
+    for (const seat of new Set(koAnim.list.map((k) => k.from))) {
+      const pf = plate(seat);
+      if (!pf) continue;
+      const fp = koPlace(pf, layer);
+      if (t < 700) {
+        const k = koEase(koSeg(t, 0, 700));
+        const ring = el("div", "ko-ring");
+        ring.style.left = fp.x + "px"; ring.style.top = fp.y + "px";
+        ring.style.transform = `translate(-50%,-50%) scale(${0.5 + 1.4 * k})`; ring.style.opacity = String(0.95 * (1 - k));
+        layer.append(ring);
+      }
+      if (t >= 80) {
+        const k = koSeg(t, 80, 300), out = koSeg(t, 1500, 1800);
+        const st = el("div", "ko-stamp", "KO");
+        // нижний угол плашки — не на картах; у мест справа — левый угол (иначе штамп уходит за край экрана)
+        const right = spot(Number(seat))[0] > 60;
+        st.style.left = (right ? fp.x - fp.w / 2 - 4 : fp.x + fp.w / 2 + 4) + "px"; st.style.top = (fp.y + fp.h / 2 - 8) + "px";
+        st.style.transform = `translate(-50%,-50%) rotate(-12deg) scale(${1.8 - 0.8 * koEase(k)})`; st.style.opacity = String(k * (1 - out));
+        layer.append(st);
+      }
+    }
+    const won = {};
+    for (const k of koAnim.list) won[k.to] = (won[k.to] || 0) + k.won;
+    for (const [seat, cash] of Object.entries(won)) {
+      const pt = plate(seat);
+      if (!pt || t < 300 || !cash) continue;
+      const tp = koPlace(pt, layer), k = koSeg(t, 300, 480), out = koSeg(t, 1500, 1800);
+      const badge = el("div", "ko-badge", `🎯 +${usd(cash)}`);
+      const right = spot(Number(seat))[0] > 60;                // справа от плашки; у мест справа — слева
+      badge.style.left = (right ? tp.x - tp.w / 2 - 8 : tp.x + tp.w / 2 + 8) + "px"; badge.style.top = (tp.y + tp.h / 2 - 12) + "px";
+      badge.style.opacity = String(k * (1 - out));
+      badge.style.transform = `translate(${right ? "-100%" : "0"},-50%) scale(${0.6 + 0.4 * koEase(k)})`;
+      badge.style.transformOrigin = right ? "right center" : "left center";
+      layer.append(badge);
+    }
+  }
+  requestAnimationFrame(koFrame);
+}
+
 function ordinal(n) {
   if (!n) return "?";
   return n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");

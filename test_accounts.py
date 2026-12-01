@@ -1215,7 +1215,7 @@ async def mtt_rebuy_seat():
         r = await c.post("/api/register", json={"name": "GhostCat", "password": "secret12", "invite": "Royal Flush"})
         tok = (await r.json())["token"]
         pid = server.profiles.by_name("GhostCat")["id"]
-        d = Director(801, "Ghosts", default_config(stack=800, seats=4, level_seconds=600, test=True, rebuy_level=3),
+        d = Director(801, "Ghosts", default_config(stack=800, seats=4, level_seconds=600, test=True, rebuy_level=3, rebuy_seconds=60),
                      rnd=random.Random(801), bot_delay=(60, 60))
         d.register(pid, "GhostCat")
         d.add_bots(3)
@@ -1241,7 +1241,11 @@ async def mtt_rebuy_seat():
             if m["type"] == "state":
                 got = m
                 break
-        assert got and got["ghosts"] == [{"seat": seat, "name": "GhostCat", "avatar": "", "me": True}], got and got.get("ghosts")
+        g = got and got["ghosts"] and dict(got["ghosts"][0])
+        assert g and 0 < g.pop("left") <= d.rebuy_seconds(), got and got.get("ghosts")
+        assert len(got["ghosts"]) == 1 and g == {"seat": seat, "name": "GhostCat", "avatar": "", "me": True,
+                                                 "price": d.cfg["buy_in"], "stack": d.cfg["stack"]}, g
+        assert got["mtt"]["rebuy_seconds"] == d.rebuy_seconds() and got["mtt"]["stack"] == d.cfg["stack"]
         assert d.online(pid) is True
         await ws.send_json({"type": "mtt_leave"})
         for _ in range(8):

@@ -217,21 +217,21 @@ function blankForm() {
   const tpl = mttTemplates().regular;
   return { name: "", game: "nlhe", starts_at: null, max_players: 8, stack: tpl.stack, level_seconds: tpl.level_seconds,
            levels: tpl.levels.map((l) => ({ ...l })), seats: 7, late_on: true, late_reg_level: tpl.late_reg_level,
-           rebuy_on: true, rebuy_level: tpl.rebuy_level, points: [...POINTS], test: false, turn_seconds: 15, buy_in: 2500, pko: false, currency: "EUR" };
+           rebuy_on: true, rebuy_level: tpl.rebuy_level, rebuy_seconds: 6, points: [...POINTS], test: false, turn_seconds: 15, buy_in: 2500, pko: false, currency: "EUR" };
 }
 function formFrom(row, copy) {
   const c = row.config;
   return { name: copy ? row.name + " (copy)" : row.name, game: c.game, starts_at: copy ? null : row.starts_at,
            max_players: c.max_players, stack: c.stack, level_seconds: c.level_seconds, levels: c.levels.map((l) => ({ ...l })),
            seats: c.seats, late_on: c.late_reg_level > 0, late_reg_level: c.late_reg_level || 4, rebuy_on: c.rebuy_level > 0,
-           rebuy_level: c.rebuy_level || 4, points: [...(c.points || POINTS)], test: c.test, turn_seconds: c.turn_seconds,
+           rebuy_level: c.rebuy_level || 4, rebuy_seconds: c.rebuy_seconds || 6, points: [...(c.points || POINTS)], test: c.test, turn_seconds: c.turn_seconds,
            buy_in: c.buy_in || 0, pko: Boolean(c.pko),
            currency: c.currency || (copy ? "EUR" : "USD") };     // старые турниры без поля — в долларах; копия — новый, в евро
 }
 function formConfig(f) {
   return { game: f.game, stack: f.stack, level_seconds: f.level_seconds, levels: f.levels, seats: f.seats, max_players: f.max_players,
            turn_seconds: f.turn_seconds, late_reg_level: f.late_on ? f.late_reg_level : 0, rebuy_level: f.rebuy_on ? f.rebuy_level : 0,
-           points: f.points, test: f.test, buy_in: f.buy_in, pko: f.pko && f.buy_in > 0, currency: f.currency };
+           rebuy_seconds: f.rebuy_seconds, points: f.points, test: f.test, buy_in: f.buy_in, pko: f.pko && f.buy_in > 0, currency: f.currency };
 }
 function ensureForm() {
   if (mttui.form) return;
@@ -430,7 +430,10 @@ function renderForm() {
   if (f.rebuy_on) {
     const r = el("div", "inl");
     r.append("until the end of level", levelSelect(f.rebuy_level, (v) => { f.rebuy_level = v; }));
-    reb.append(r, el("p", "muted small", "Only when you have 0 chips. You get the starting stack again."));
+    // сколько секунд за столом ждёт окно «Rebuy?» (потом ребай — из лобби); решение Саши: 6 по умолчанию
+    const secs = el("div", "inl");
+    secs.append("Rebuy window at the table, seconds", numInput(f.rebuy_seconds, (v) => { f.rebuy_seconds = v; }, { min: 3, max: 60, step: 1 }));
+    reb.append(r, secs, el("p", "muted small", "Only when you have 0 chips. You get the starting stack again. After the window — from the lobby."));
   }
   const two = el("div", "row2");
   two.append(late, reb);

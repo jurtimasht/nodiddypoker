@@ -632,7 +632,12 @@ def check_pko():
     cfg, err = validate_config({"pko": True, "buy_in": 0})
     assert cfg is None and err, "PKO без бай-ина нельзя"
     cfg, err = validate_config({"pko": True, "buy_in": 2500})
-    assert err is None and cfg["pko"] is True
+    assert err is None and cfg["pko"] is True and cfg["rebuy_seconds"] == 6, "окно «Rebuy?» — 6 с по умолчанию"
+    for bad in (2, 61, 5.5, True, "6", None):
+        assert validate_config({"rebuy_seconds": bad})[0] is None, bad
+    assert validate_config({"rebuy_seconds": 15})[0]["rebuy_seconds"] == 15
+    old = Director(20, "Old", {k: v for k, v in default_config().items() if k != "rebuy_seconds"})
+    assert old.rebuy_seconds() == 6, "турнир, созданный до этой настройки"
 
     # одна раздача руками: a вылетел, банк забрал w
     d = Director(21, "KO", default_config(stack=1000, seats=7, test=True, buy_in=2500, pko=True),
@@ -818,7 +823,7 @@ def check_bust_waits_for_showdown(seeds=6):
     Вылетевший человек, который может сделать ребай, оставляет место «Rebuy?»: ребай — на то же место; Leave,
     конец ребаев или 30 с без сайта — место свободно; место ничего не блокирует. Фишки и баунти сходятся."""
     SHOW = 4.0
-    ghosts_seen = back_home = offline_drop = 0
+    ghosts_seen = back_home = offline_drop = ko_shown = ko_checked = 0
     for seed in range(seeds):
         rnd = random.Random(1500 + seed)
         cfg = default_config(stack=1000, seats=rnd.choice([3, 4, 6]), level_seconds=60, test=True, rebuy_level=3,
@@ -834,6 +839,7 @@ def check_bust_waits_for_showdown(seeds=6):
             if e.pid:
                 e.player.bot = True                 # за людей ходит директор (как за ботов); вылет — как у людей
         now, steps, rebuys = 0.0, 0, 0
+        ko_wait = {}
         ran = {c: t.running for c, t in d.tables.items()}
         while d.status in ("running", "paused"):
             steps += 1
@@ -853,6 +859,19 @@ def check_bust_waits_for_showdown(seeds=6):
                     busted = [p for p in t.players() if p.stack == 0]
                     for p in busted:
                         assert d.entry_of(p).status == "playing", "вылетевший пропал до конца показа"
+                    # PKO: что покажет анимация (кто кого выбил и сколько) — запомнить и сверить после выплаты
+                    if d.cfg["pko"] and (code, t.hand_no) not in ko_wait:
+                        pv = d.ko_preview(t)
+                        assert len(pv) == sum(1 for p in busted if d.entry_of(p).bounty > 0) or len(pv) > len(busted)
+                        won, after = {}, {}
+                        for k in pv:
+                            assert k["lost"] == d.entry_of(t.seats[k["from"]]).bounty and k["won"] >= 0
+                            w = d.entry_of(t.seats[k["to"]])
+                            won[id(w)] = won.get(id(w), 0) + k["won"]
+                            after[id(w)] = k["after"]
+                        here = [d.entry_of(p) for p in t.players()]       # только этот стол: другие платят своё
+                        ko_wait[(code, t.hand_no)] = ({id(e): (e, e.bounty_won) for e in here}, won, after, t)
+                        ko_shown += len(pv)
                     hand = t.hand_no
                     t.tick()
                     assert t.hand_no == hand, "новая раздача во время показа"
@@ -872,6 +891,19 @@ def check_bust_waits_for_showdown(seeds=6):
                     t.next_hand_at = 0
             ran = {c: t.running for c, t in d.tables.items()}
             check(d, False)
+            # PKO: после того как директор разобрал раздачу, деньги и баунти — ровно те, что показала анимация
+            for key, (was, won, after, tt) in list(ko_wait.items()):
+                if tt.cleared_no == key[1] or key[0] not in d.tables:
+                    if d.status == "finished":          # победитель забрал и баунти со своей головы — сверять нечего
+                        del ko_wait[key]
+                        continue
+                    for e, before in was.values():
+                        assert e.bounty_won - before == won.get(id(e), 0), (e.name, e.bounty_won, before, won)
+                        if id(e) in after:
+                            assert e.bounty == after[id(e)], (e.name, e.bounty, after[id(e)])
+                    assert not d.ko_preview(tt), "после выплаты показывать нечего"
+                    del ko_wait[key]
+                    ko_checked += 1
             # места «Rebuy?»: у людей, только пока ребаи открыты
             for t in d.tables.values():
                 for seat, g in t.ghosts.items():
@@ -900,8 +932,9 @@ def check_bust_waits_for_showdown(seeds=6):
         assert d.status == "finished" and len(d.alive()) == 1
         assert d.alive()[0].player.stack == d.chips_total()
         assert not any(t.ghosts for t in d.tables.values())
-    assert ghosts_seen and back_home and offline_drop, (ghosts_seen, back_home, offline_drop)
-    print(f"вылет и пересадка — после показа вскрытия; «Rebuy?» держит место (ребай на своё место {back_home} раз): OK")
+    assert ghosts_seen and back_home and offline_drop and ko_shown and ko_checked, (ghosts_seen, back_home, offline_drop, ko_shown)
+    print(f"вылет и пересадка — после показа вскрытия; «Rebuy?» держит место {Director.rebuy_seconds(d)} с "
+          f"(ребай на своё место {back_home} раз); PKO: показ выбиваний = выплата ({ko_shown}): OK")
 
 
 def main():

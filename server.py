@@ -554,10 +554,15 @@ async def broadcast(table=None):
             if d is not None:
                 data["mtt"] = tournament.table_banner(d, conn.table, conn.profile["id"] if conn.profile else None,
                                                       time.time())
-                # вылетевшие, чьё место ждёт ребая: серое место «Rebuy?»
-                data["ghosts"] = [{"seat": seat, "name": g["name"], "avatar": g["avatar"],
-                                   "me": bool(conn.profile and conn.profile["id"] == g["pid"])}
-                                  for seat, g in sorted(conn.table.ghosts.items())]
+                # вылетевшие, чьё место ждёт ребая: серое место «Rebuy?»; мне — ещё секунды, цена и стек (окно «Rebuy?»)
+                now = time.time()
+                data["ghosts"] = []
+                for seat, g in sorted(conn.table.ghosts.items()):
+                    me = bool(conn.profile and conn.profile["id"] == g["pid"])
+                    item = {"seat": seat, "name": g["name"], "avatar": g["avatar"], "me": me}
+                    if me:
+                        item.update(left=round(d.ghost_left(g, now), 1), price=d.cfg.get("buy_in", 0), stack=d.cfg["stack"])
+                    data["ghosts"].append(item)
             await send(conn, data)
     # сводка «мои столы» — тем, кто сидит за этим столом (во все их вкладки: лобби и другие столы),
     # и тем, кто только что встал сам по себе (закрыл окно, ушёл с сайта, «Leave» в конце раздачи) — иначе

@@ -238,7 +238,7 @@ body { overflow: hidden; }
   line-height: 18px;
   white-space: nowrap;
   font-size: 12px; color: var(--muted); }
-/* PKO: баунти на голове — отдельной строкой под стеком, внутри плашки (ничего не закрывает) */
+/* PKO: баунти на голове (вид — ниже, «ярлык под плашкой», вариант b 2026-12-01) */
 .plate .bounty {
   display: block;
   margin: 2px -6px 0;
@@ -2541,3 +2541,68 @@ body.portrait .off-note button { min-height: 44px; }
 /* телефон: ник — место для тапа (статистика), чуть шире самого текста */
 body.portrait .seat.hasstats .plate .name { position: relative; }
 body.portrait .seat.hasstats .plate .name::after { content: ""; position: absolute; inset: -6px -8px; }
+
+/* ===== Турнир: окно «Rebuy?» по центру стола (макет B2, решение Саши 2026-12-01) ===== */
+.rbbox { position: absolute; left: 50%; top: 47%; z-index: 20; transform: translate(-50%, -50%); width: 300px; box-sizing: border-box;
+  padding: 14px 16px 18px; display: grid; gap: 10px; overflow: hidden; font-family: var(--font-display); color: #fff;
+  background: linear-gradient(#2a1c44, #160f24); border: 1px solid #ffd27a77; border-radius: 16px;
+  box-shadow: 0 14px 40px #000c, 0 0 0 4px #ffd27a14; animation: rbIn .25s ease-out both; }
+@keyframes rbIn { from { opacity: 0; transform: translate(-50%, calc(-50% + 10px)); } }
+@media (prefers-reduced-motion: reduce) { .rbbox { animation: none; } }
+.rbbox[hidden] { display: none; }
+.rb-head { display: flex; align-items: center; gap: 12px; }
+.rb-tt { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.rb-sub { font: 700 11px var(--font-ui); text-transform: uppercase; letter-spacing: .08em; color: #ff8aa0; }
+.rb-title { font: 800 24px/1.1 var(--font-display); letter-spacing: .01em; }
+.rb-price { font: 600 14px/1.3 var(--font-ui); color: #d9cff0; white-space: nowrap; }
+.rb-price b { color: #ffd27a; font-weight: 800; }
+/* кольцо и полоска отсчёта — всегда красные (Саша: «make the line underneath run with red always, and the timer») */
+.rb-ring { --p: 1; width: 52px; height: 52px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  background: conic-gradient(#ff5a74 calc(var(--p) * 360deg), #ffffff1a 0); }
+.rb-ring span { width: 43px; height: 43px; border-radius: 50%; background: #1d1430; display: grid; place-items: center;
+  font: 800 20px var(--font-display); color: #ff8aa0; font-variant-numeric: tabular-nums; }
+.rb-go { width: 100%; min-height: 50px; border: 0; border-radius: 12px; cursor: pointer; color: #2a1a00; font: 800 18px var(--font-display);
+  background: linear-gradient(#ffe9a6, #f2b53a); box-shadow: 0 6px 18px #f2b53a55; }
+.rb-go:hover { filter: brightness(1.06); }
+.rb-leave { min-height: 44px; border: 0; background: none; color: #b9aed3; font: 600 13.5px var(--font-ui); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; }
+.rb-leave:hover { color: #fff; }
+.rb-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #ffffff14; }
+.rb-bar i { display: block; height: 100%; width: 100%; background: #ff5a74; }
+body.portrait .rbbox { top: 50%; width: min(300px, 82vw); }
+/* время вышло, ребаи открыты: плашка внизу справа — ребай из лобби */
+.rbgone { position: absolute; right: 0; bottom: 0; width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border-radius: 14px; background: #160f24ee; border: 1px solid #33284d; font-family: var(--font-ui); z-index: 5; }
+.rbgone[hidden] { display: none; }
+.rbgone > div { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.rbgone b { font: 800 15px var(--font-display); color: #fff; }
+.rbgone span { font-size: 12.5px; color: #b9aed3; }
+.rbgone .rb-lob { flex: none; padding: 10px 14px; min-height: 44px; box-sizing: border-box; display: grid; place-items: center; border-radius: 12px;
+  border: 1px solid #ffd27a88; color: #ffd27a; font: 800 14.5px var(--font-display); text-decoration: none; white-space: nowrap; }
+.rbgone .rb-lob:hover { background: #ffd27a14; }
+body.portrait .rbgone { position: fixed; left: 10px; right: 10px; bottom: 100px; width: auto; z-index: 40; }
+
+/* ===== PKO: баунти — ярлык, свисающий с нижнего края плашки (вариант b): плашка той же высоты, что без PKO ===== */
+.plate > .bounty { position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%); margin: 0; z-index: 4;
+  padding: 0 8px; border: 1px solid #ffd27a66; border-radius: 999px; background: #1a1226; line-height: 17px; font-size: 11.5px;
+  transition: none; }
+body.portrait .plate > .bounty { font-size: 10.5px; line-height: 15px; bottom: -14px; padding: 0 6px; }
+.seat.pko .tag { margin-top: 16px; }                       /* метка руки («Two pair») — ниже ярлыка */
+body.portrait .seat.pko .tag { margin-top: 14px; }
+.plate > .bounty.ko-glow { color: #fff; background: #5a4520; box-shadow: 0 0 18px #ffcf5c; }
+.seat.ko-out .plate .stack { opacity: .45; }
+.seat.ghost .plate > .bounty { opacity: .7; }
+/* PKO: анимация выбивания (вариант b) */
+.kofx { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
+.ko-ring { position: absolute; width: 150px; height: 150px; border-radius: 50%; border: 4px solid #ff5a74;
+  box-shadow: 0 0 24px #ff3b5c, inset 0 0 24px #ff3b5c88; }
+.ko-stamp { position: absolute; padding: 2px 9px; border: 3px solid #ff5a74; border-radius: 8px; color: #ff5a74; background: #1a0c14dd;
+  font: 900 20px/1.1 var(--font-display); letter-spacing: .06em; }
+.ko-badge { position: absolute; padding: 4px 10px; border-radius: 999px; white-space: nowrap; font: 800 15px var(--font-display); color: #2a1a00;
+  background: linear-gradient(#ffe9a6, #f2b53a); box-shadow: 0 0 18px #ffcf5c88; }
+/* и пометка («sitting out», «away»), и баунти — оба на нижнем крае: баунти ниже пометки, метка руки ещё ниже */
+.seat.pko.noted .plate > .bounty { bottom: -30px; }
+.seat.pko.noted .tag { margin-top: 30px; }
+body.portrait .seat.pko.noted .plate > .bounty { bottom: -27px; }
+body.portrait .seat.pko.noted .tag { margin-top: 27px; }
+#rbgonetext { display: grid; }                              /* «ещё открыт в лобби» и «до конца уровня N» — двумя строками */

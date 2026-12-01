@@ -82,6 +82,7 @@ def default_config(**over):
         "turn_seconds": 15,
         "late_reg_level": 0,        # поздняя регистрация до этого уровня включительно (0 — нет)
         "rebuy_level": 0,           # ребаи вылетевшим до этого уровня включительно (0 — нет)
+        "rebuy_seconds": 6,         # сколько секунд за столом ждёт окно «Rebuy?» и место вылетевшего (решение Саши)
         "points": list(DEFAULT_POINTS),
         "buy_in": 0,                # цена входа в центах ($25 = 2500); ребай стоит столько же
         "pko": False,               # Progressive Knockout: половина бай-ина — баунти на голове игрока
@@ -127,6 +128,7 @@ def validate_config(raw):
         cfg["levels"] = clean
         cfg["late_reg_level"] = num("late_reg_level", 0, len(clean))
         cfg["rebuy_level"] = num("rebuy_level", 0, len(clean))
+        cfg["rebuy_seconds"] = num("rebuy_seconds", 3, 60)
         pts = raw.get("points", cfg["points"])
         if not isinstance(pts, list) or len(pts) > 10 or any(isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 1000 for x in pts):
             raise ValueError("Points: up to 10 whole numbers from 0 to 1,000.")
@@ -534,6 +536,18 @@ class Director:
         seats.sort(key=lambda s: (s - t.dealer - 1) % len(t.seats))
         return [t.seats[s] for s in seats]
 
+    def bounty_split(self, t, p, amount):
+        """Как делится баунти amount вылетевшего p: [(выбивший, деньгами, к его баунти)]. Пусто — никто не выбил.
+        Одна функция и для выплаты (pay_bounty), и для показа на столе (ko_preview) — числа всегда те же."""
+        winners = self.knockers(t, p)
+        share, extra = divmod(amount, len(winners)) if winners else (0, 0)
+        out = []
+        for i, w in enumerate(winners):
+            part = share + (1 if i < extra else 0)
+            cash = part // 2
+            out.append((w, cash, part - cash))
+        return out
+
     def pay_bounty(self, t, p):
         """PKO: баунти p делится между выбившими; каждый получает половину своей доли деньгами,
         вторая половина прибавляется к баунти на его голове. Центы не теряются."""
@@ -541,21 +555,36 @@ class Director:
         amount, e.bounty = e.bounty, 0
         if amount <= 0:
             return
-        winners = self.knockers(t, p)
-        if not winners:                         # не нашли, кто выбил (не должно быть) — в призовой фонд
+        split = self.bounty_split(t, p, amount)
+        if not split:                           # не нашли, кто выбил (не должно быть) — в призовой фонд
             self.removed_bounty += amount
             return
-        share, extra = divmod(amount, len(winners))
-        for i, w in enumerate(winners):
-            part = share + (1 if i < extra else 0)
-            cash = part // 2
+        for w, cash, keep in split:
             we = self.entry_of(w)
             we.bounty_won += cash
-            we.bounty += part - cash
+            we.bounty += keep
             we.knockouts += 1
             cur = currency(self.cfg)
             t.say(f"{w.name} knocks out {p.name} and wins a bounty of {usd(cash, cur)}")
             self.event("ko", f"{w.name} knocks out {p.name}: {usd(cash, cur)} now, bounty {usd(we.bounty, cur)}")
+
+    def ko_preview(self, t):
+        """PKO, для анимации на столе: раздача кончилась, идёт показ вскрытия, директор ещё не убрал вылетевших.
+        Кто кого выбил и сколько: [{from, to (места), won (деньгами), lost (баунти выбитого), after (баунти
+        выбившего после)}]. Сами деньги переходят позже, в clean_table, — по той же bounty_split."""
+        if not self.cfg.get("pko") or t.running or t.cleared_no == t.hand_no or not t.result:
+            return []
+        after, out = {}, []
+        for p in t.players():
+            if p.stack != 0:
+                continue
+            e = self.entry_of(p)
+            if e.kicked or e.bounty <= 0:
+                continue
+            for w, cash, keep in self.bounty_split(t, p, e.bounty):
+                after[w.seat] = after.get(w.seat, self.entry_of(w).bounty) + keep
+                out.append({"from": p.seat, "to": w.seat, "won": cash, "lost": e.bounty, "after": after[w.seat]})
+        return out
 
     def bounty_pool(self):
         """PKO: сколько всего денег в баунти (входы × половина бай-ина)."""
@@ -590,8 +619,16 @@ class Director:
         return seat
 
     # ---------- место «Rebuy?»: вылетевший видит вскрытие и решает, делать ли ребай ----------
-    GHOST_MAX = 300                 # дольше 5 минут место не держим
+    # Место и окно «Rebuy?» ждут rebuy_seconds из настройки турнира (по умолчанию 6 с, решение Саши 2026-12-01);
+    # потом ребай — только из лобби (сядет на любое свободное место)
     GHOST_OFFLINE = 30              # ушёл с сайта — 30 секунд, и место свободно
+
+    def rebuy_seconds(self):
+        return self.cfg.get("rebuy_seconds", 6)       # турниры, созданные до этой настройки, — 6 с
+
+    def ghost_left(self, g, now):
+        """Сколько секунд ещё ждёт место «Rebuy?»."""
+        return max(0.0, g["since"] + self.rebuy_seconds() - now)
 
     def can_rebuy_now(self):
         return self.status in ("running", "paused") and bool(self.cfg["rebuy_level"]) and self.level + 1 <= self.cfg["rebuy_level"]
@@ -620,7 +657,7 @@ class Director:
             for seat, g in list(t.ghosts.items()):
                 if self.online(g["pid"]):
                     g["seen"] = now
-                if not self.can_rebuy_now() or now - g["since"] >= self.GHOST_MAX or now - g["seen"] >= self.GHOST_OFFLINE \
+                if not self.can_rebuy_now() or now - g["since"] >= self.rebuy_seconds() or now - g["seen"] >= self.GHOST_OFFLINE \
                         or t.seats[seat] is not None:
                     del t.ghosts[seat]
                     changed = True
@@ -1050,6 +1087,9 @@ def table_banner(d, t, viewer_pid, now):
             # PKO: баунти на головах игроков этого стола (по местам) и мои
             "pko": bool(d.cfg.get("pko")), "bounty_start": d.bounty_start(), "bounty_pool": d.bounty_pool(),
             "bounties": {p.seat: d.entry_of(p).bounty for p in t.players()} if d.cfg.get("pko") else {},
+            # PKO: кто кого выбил в только что кончившейся раздаче (анимация на столе); hand — какой раздачей
+            "ko": {"hand": t.hand_no, "list": d.ko_preview(t)} if d.cfg.get("pko") else None,
+            "stack": d.cfg["stack"], "rebuy_seconds": d.rebuy_seconds(), "rebuy_level": d.cfg["rebuy_level"],     # окно «Rebuy?»: стартовый стек и срок
             "my_bounty": me.bounty if me and d.cfg.get("pko") else None,
             "my_bounty_won": me.bounty_won if me and d.cfg.get("pko") else None}
 

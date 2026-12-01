@@ -93,6 +93,18 @@
       <button type="button" class="pcorner pthrow" id="pthrow" aria-label="Throw something" aria-pressed="false">🍅</button>
       <!-- Летящие предметы: отдельный слой, чтобы перерисовка мест не обрывала полёт -->
       <div class="throws" id="throws" aria-hidden="true"></div>
+      <!-- PKO: анимация выбивания (кольцо, штамп KO, «🎯 +€N») — свой слой, перерисовка мест её не обрывает -->
+      <div class="kofx" id="kofx" aria-hidden="true"></div>
+      <!-- Турнир: вылетел, ребаи открыты — окно «Rebuy?» по центру стола, ждёт rebuy_seconds (по умолчанию 6 с) -->
+      <div class="rbbox" id="rbbox" role="dialog" aria-labelledby="rbtitle" hidden>
+        <div class="rb-head">
+          <div class="rb-tt"><div class="rb-sub" id="rbsub"></div><div class="rb-title" id="rbtitle">Rebuy?</div><div class="rb-price" id="rbprice"></div></div>
+          <div class="rb-ring" id="rbring"><span id="rbsecs"></span></div>
+        </div>
+        <button type="button" class="rb-go" id="rbgo"></button>
+        <button type="button" class="rb-leave" id="rbleave">Leave · rebuy later from the lobby</button>
+        <div class="rb-bar"><i id="rbbar"></i></div>
+      </div>
     </div>
 
     <!-- Под столом: слева свои кнопки, по центру подсказка, справа ходы -->
@@ -100,6 +112,11 @@
       <div class="dock-left" id="mine"></div>
       <div class="status" id="status"></div>
       <div class="dock-right">
+        <!-- Турнир: окно «Rebuy?» закрылось, а ребаи ещё открыты — ребай из лобби (сядешь на любое свободное место) -->
+        <div class="rbgone" id="rbgone" hidden>
+          <div><b id="rbgonetitle"></b><span id="rbgonetext"></span></div>
+          <a class="rb-lob" id="rblob" href="./#mtt"></a>
+        </div>
         <!-- Пока ходит соперник: заранее выбрать свой ход (серые кнопки) -->
         <div class="pre" id="pre" hidden>
           <button type="button" data-kind="xf">Check / Fold</button>
