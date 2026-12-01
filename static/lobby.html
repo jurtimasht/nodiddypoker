@@ -36,6 +36,8 @@
         <a class="sub sub-vip" href="#cash/vip" data-sub="vip"><span class="stt">VIP</span><span class="sn" hidden></span></a>
       </div>
       <a href="#aof" data-view="aof" class="nav-aof"><span class="nic" data-ic="aof" aria-hidden="true"></span><span class="nl"><span class="nl-long">All-in or Fold</span><span class="nl-short">AoF</span></span> <span class="n aofn" id="aofcount" title="players at All-in or Fold tables" hidden></span></a>
+      <!-- Казино (блэкджек): пункт есть, только когда казино включено (данные лобби: casino != null) -->
+      <a href="#casino" data-view="casino" class="nav-casino" id="navcasino" hidden><span class="nic" data-ic="casino" aria-hidden="true"></span><span class="nl"><span class="nl-long">Casino</span><span class="nl-short">Casino</span></span> <span class="n csnn" id="casinocount" title="players at the blackjack tables" hidden></span></a>
     </nav>
     <span class="spacer"></span>
     <div id="langspot" class="langspot"></div>
@@ -207,6 +209,16 @@
       <div class="list-head"><h2 class="cp-h" id="aofphead">All-in or Fold</h2></div>
       <a class="go m-only m-quick quickseat aofquick" href="#">Quick seat</a>
       <div class="tables" id="aoftables"></div>
+    </section>
+  </main>
+
+  <!-- ===== Казино: столы блэкджека (макет дизайнера 2026-12-01), раскладка как у AoF ===== -->
+  <main class="page cash casinop" id="view-casino" hidden>
+    <section class="card rd-cash" id="rd-casino"></section>
+    <section class="card a-list casino-list">
+      <div class="list-head"><h2 class="cp-h csn-h" id="csnphead">Casino</h2></div>
+      <div class="tables" id="csntables"></div>
+      <p class="csn-rules m-only">6 decks · Blackjack pays 3:2 · Dealer stands on soft 17 · Insurance pays 2:1</p>
     </section>
   </main>
 
