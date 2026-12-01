@@ -2606,3 +2606,10 @@ body.portrait .seat.pko .tag { margin-top: 14px; }
 body.portrait .seat.pko.noted .plate > .bounty { bottom: -27px; }
 body.portrait .seat.pko.noted .tag { margin-top: 27px; }
 #rbgonetext { display: grid; }                              /* «ещё открыт в лобби» и «до конца уровня N» — двумя строками */
+/* телефон: шансы олл-ина стоят под плашкой — при PKO ниже ярлыка баунти, не поверх него */
+body.portrait .seat.pko .plate .eqwrap { top: calc(100% + 18px); }
+/* телефон: плашка «ребай из лобби» компактнее — меньше закрывает нижние места */
+body.portrait .rbgone { padding: 8px 10px; gap: 8px; border-radius: 12px; }
+body.portrait .rbgone b { font-size: 13.5px; }
+body.portrait .rbgone span { font-size: 11.5px; }
+body.portrait .rbgone .rb-lob { padding: 6px 10px; font-size: 13px; }
