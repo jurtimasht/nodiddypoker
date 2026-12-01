@@ -127,6 +127,8 @@ import time
 import fair
 
 SEATS = 7
+BET_CAP = 10 ** 12      # предохранитель от нелепых чисел; настоящий предел — баланс игрока (Саша: «dont limit the bets»)
+CARD_ANIM = 0.3         # столько секунд браузер показывает полёт одной карты: таймеры хода стартуют после раздачи
 MAX_SEATS = 3           # сколько мест может занять один игрок (решение Саши: можно больше одного; 3 — чтобы раунд не тянулся)
 BET_TIME = 15           # секунд на ставки после конца раунда (решение Саши); поставили все — раздаём сразу
 TURN_TIME = 15          # секунд на решение; вышло — Stand
@@ -235,10 +237,11 @@ class Seat:
 class Table:
     """Общий стол блэкджека. Фазы: idle → betting → (shuffle) → insurance? → turns → dealer → done → betting …"""
 
-    def __init__(self, code, bank, name="Blackjack", min_bet=100, max_bet=100_000, step=100, seats=SEATS,
+    def __init__(self, code, bank, name="Blackjack", min_bet=100, max_bet=None, step=100, seats=SEATS,
                  rand=secrets.token_bytes):
         self.code, self.bank, self.name = code, bank, name
-        self.min_bet, self.max_bet, self.step = min_bet, max_bet, step
+        self.min_bet, self.step = min_bet, step
+        self.max_bet = max_bet or None          # None — без верхнего предела (только баланс)
         self.seats = [None] * seats
         self.rand = rand
         self.phase = "idle"
@@ -257,6 +260,7 @@ class Table:
         self.history = collections.deque(maxlen=HISTORY)
         self.proofs = collections.OrderedDict()    # id башмака -> доказательство (только закрытые)
         self.version = 0                # меняется при каждом изменении — сервер по нему понимает, что пора разослать
+        self.anim_until = 0.0           # до какого времени браузеры показывают полёт карт: таймеры начинаются после
         self.paused = False             # сбой, который не удалось даже отменить: стол стоит до перезапуска
         self.on_error = None            # сервер: куда писать сбои (log_error)
 
@@ -366,8 +370,8 @@ class Table:
             s.bet = 0
             self.version += 1
             return None
-        if not self.min_bet <= amount <= self.max_bet:
-            return f"Bet {self.min_bet:,} … {self.max_bet:,}."
+        if amount < self.min_bet or amount > (self.max_bet or BET_CAP):
+            return f"Bet {self.min_bet:,} … {self.max_bet:,}." if self.max_bet else f"The bet starts at {self.min_bet:,}."
         if amount % self.step:
             return f"The bet must be a multiple of {self.step}."
         others = sum(x.bet for x in self.players() if x.pid == s.pid and x is not s)   # ставки на других моих местах
@@ -439,6 +443,9 @@ class Table:
             other.cards.append(self._draw())
         self.n += 1
         self.version += 1
+        new = {"hit": 1, "double": 1, "split": 2}.get(kind, 0)
+        if new:
+            self.anim_until = max(self.anim_until, now) + CARD_ANIM * new      # новая карта долетит — потом таймер
         self._advance(now)
         return None
 
@@ -602,8 +609,9 @@ class Table:
             if is_blackjack(s.hands[0].cards):
                 s.hands[0].done = True
         self.version += 1
+        self.anim_until = now + CARD_ANIM * len(self.round_cards)     # раздача по кругу, карта за картой
         if self.dealer[0][0] == "A":
-            self.phase, self.deadline = "insurance", now + INSURANCE_TIME
+            self.phase, self.deadline = "insurance", self.anim_until + INSURANCE_TIME
             for s in bettors:
                 if s.leaving or not s.online:
                     s.insurance = 0
@@ -632,12 +640,12 @@ class Table:
                 if s.leaving or not can_hit(h.cards, h.split_aces):
                     h.done = True                       # 21, разделённые тузы или ушёл — Stand сам
                     continue
-                self.phase, self.turn, self.deadline = "turns", (i, k), now + TURN_TIME
+                self.phase, self.turn, self.deadline = "turns", (i, k), max(now, self.anim_until) + TURN_TIME
                 self.version += 1
                 return
         self.phase, self.turn = "dealer", None
         self.hole_shown = True
-        self.deadline = now + DEALER_STEP
+        self.deadline = max(now, self.anim_until) + DEALER_STEP
         self.version += 1
 
     def _dealer_draws(self):
@@ -672,7 +680,7 @@ class Table:
         self.bank.close_round(self.ref, moves, result)
         self.history.append(result)
         self.ref = None                 # раунд закрыт: отменять больше нечего
-        self.phase, self.deadline, self.turn = "done", now + RESULT_TIME, None
+        self.phase, self.deadline, self.turn = "done", max(now, self.anim_until) + RESULT_TIME, None
         self.version += 1
 
     def _after_round(self, now):

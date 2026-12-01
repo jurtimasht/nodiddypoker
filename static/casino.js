@@ -14,7 +14,8 @@ const short = (n) => (n >= 1000 && n % 1000 === 0 ? `${n / 1000}k` : fmt(n));
 const CODE = (new URLSearchParams(location.search).get("c") || "bj1").replace(/[^a-z0-9]/g, "").slice(0, 12);
 const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
 const TIMES = { betting: 15, turns: 15, insurance: 8, done: 4 };      // как в blackjack.py (для колец и полосок)
-const CHIPS = [[100, "ch1"], [500, "ch2"], [1000, "ch3"], [5000, "ch4"], [25000, "ch5"], [100000, "ch6"]];
+const CHIPS = [[100, "ch1"], [500, "ch2"], [1000, "ch3"], [5000, "ch4"], [25000, "ch5"], [100000, "ch6"], [500000, "ch7"], [1000000, "ch8"]];
+const chipLabel = (n) => (n >= 1000000 ? `${n / 1000000}M` : n >= 1000 ? `${n / 1000}k` : String(n));
 // места на экране: сервер считает 0…6 по очереди хода, первое ходит справа (как «первая база» в казино)
 const POS = [[1035, 322], [920, 425], [772, 494], [600, 516], [428, 494], [280, 425], [165, 322]];
 const ICON = '<svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect x="4" y="4.5" width="15" height="21" rx="2.8" transform="rotate(-10 11.5 15)" fill="#241938" stroke="#4ee0c2" stroke-width="1.7"/><text x="11.3" y="18.6" text-anchor="middle" transform="rotate(-10 11.5 15)" font-family="Inter Tight" font-weight="900" font-size="9.5" fill="#4ee0c2">21</text><circle cx="22" cy="21.5" r="8.2" fill="#4ee0c2"/><circle cx="22" cy="21.5" r="5.9" fill="none" stroke="#160f26" stroke-width="2" stroke-dasharray="2.4 2.7"/></svg>';
@@ -23,7 +24,38 @@ let ws = null, retry = 1000, retryTimer = null;
 let state = null, recvAt = 0, balance = null;
 let selSeat = null;                 // на какое из моих мест сейчас ставлю
 const draft = {};                   // место -> набранная, но ещё не отправленная ставка
-const seen = new Set();             // какие карты уже показаны (новые прилетают с анимацией, старые — нет)
+// ---------- анимация раздачи (Саша: «animation on card dealing, so everything doesnt appear at once») ----------
+// Сервер присылает карты сразу; браузер ставит новые в очередь: карта за картой вылетают из башмака по кругу, как в
+// казино (место 1 … крупье, второй круг, закрытая карта крупье — рубашкой). Итоги показываются, когда всё долетело.
+// Первое состояние после входа или переподключения — без анимации (карты уже на столе).
+const DEAL_MS = 300;                // одна карта (сервер даёт на неё blackjack.CARD_ANIM = 0.3 с запаса)
+const SHOE_AT = [840, 50];          // откуда летят карты (башмак на сцене)
+const anim = new Map();             // ключ карты -> когда начинает лететь (performance.now)
+let animEnd = 0, firstState = true, calmTimer = null;
+function schedule(key) {
+  if (anim.has(key)) return;
+  if (firstState) { anim.set(key, -1e9); return; }
+  const start = Math.max(performance.now(), animEnd);
+  anim.set(key, start);
+  animEnd = start + DEAL_MS;
+}
+const landed = (key) => (anim.has(key) ? anim.get(key) + DEAL_MS : 0) <= performance.now();
+const calm = () => performance.now() >= animEnd;
+function scheduleNew(st) {
+  // порядок раздачи: по проходам — первая карта всем местам по порядку хода, потом крупье; вторая — так же
+  const seats = st.seats.map((x, i) => i).filter((i) => st.seats[i] && st.seats[i].hands.length);
+  const dc = st.dealer.cards;
+  const longest = Math.max(dc.length, 0, ...seats.flatMap((i) => st.seats[i].hands.map((h) => h.cards.length)));
+  for (let p = 0; p < longest; p++) {
+    for (const i of seats) st.seats[i].hands.forEach((h, k) => { if (p < h.cards.length) schedule(`${st.round}:${i}:${k}:${p}:${h.cards[p]}`); });
+    if (p < dc.length) schedule(`${st.round}:d:${p}:${dc[p]}`);
+  }
+  if (anim.size > 600) for (const k of [...anim.keys()].slice(0, 300)) anim.delete(k);      // старые раунды
+  firstState = false;
+  // когда всё долетит — перерисовать (показать суммы и итоги)
+  clearTimeout(calmTimer);
+  if (!calm()) calmTimer = setTimeout(() => { renderStage(); renderDock(); }, animEnd - performance.now() + 30);
+}
 let lastRound = -1, repeatSent = -1;
 
 // ---------- связь ----------
@@ -33,7 +65,7 @@ function connect() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const base = location.pathname.replace(/\/casino$/, "");
   ws = new WebSocket(`${proto}//${location.host}${base}/ws/casino?c=${CODE}`);
-  ws.onopen = () => { retry = 1000; $("offline").hidden = true; send({ type: "hello", profile: load(KEY_PROFILE) }); };
+  ws.onopen = () => { retry = 1000; firstState = true; $("offline").hidden = true; send({ type: "hello", profile: load(KEY_PROFILE) }); };
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     if (msg.type === "casino") {
@@ -74,17 +106,31 @@ function toast(text) {
 }
 
 // ---------- карты, фишки, суммы ----------
-function card(code, cw, key) {
+function card(code, cw, key, from) {
   const c = el("div", "card " + (code === "back" ? "back" : code.slice(-1)));
   c.style.setProperty("--cw", cw + "px");
+  const start = key && anim.get(key);
+  if (start != null && performance.now() < start + DEAL_MS) {
+    // закрытая карта крупье открывается — переворот на месте; остальные — полёт из башмака
+    const hole = /:d:1:/.test(key) && code !== "back" && anim.has(key.replace(/:[^:]+$/, ":back"));
+    c.classList.add(hole ? "flipin" : "fly");
+    c.style.setProperty("--dl", `${Math.round(start - performance.now())}ms`);
+    if (from) { c.style.setProperty("--fx", `${from[0]}px`); c.style.setProperty("--fy", `${from[1]}px`); }
+  }
   if (code !== "back") {
     const r = code[0] === "T" ? "10" : code[0];
     c.append(el("span", "r", r), el("span", "u", SUIT[code.slice(-1)]), el("span", "R", r));
   }
-  if (key) { if (seen.has(key)) c.style.animation = "none"; else seen.add(key); }
   return c;
 }
-function cardsEl(list, cw, key) { const w = el("div", "cards" + (list.length >= 4 ? " many" : "")); list.forEach((x, i) => w.append(card(x, cw, key && `${key}:${i}:${x}`))); return w; }
+// at — примерно где на сцене лежит эта рука: карта летит из башмака к ней
+function cardsEl(list, cw, key, at) {
+  const w = el("div", "cards" + (list.length >= 4 ? " many" : ""));
+  const from = at ? [SHOE_AT[0] - at[0], SHOE_AT[1] - at[1]] : null;
+  list.forEach((x, i) => w.append(card(x, cw, key && `${key}:${i}:${x}`, from)));
+  return w;
+}
+const handLanded = (key, cards) => cards.every((x, i) => landed(`${key}:${i}:${x}`));
 function value(list) {
   let t = 0, a = 0;
   for (const x of list) {
@@ -101,11 +147,17 @@ function totEl(list, bj, final) {
   const v = value(list);
   return el("span", "tot" + (v.t > 21 ? " bust" : v.soft ? " soft" : ""), v.soft && !final ? `${v.t - 10}/${v.t}` : String(v.t));
 }
+// стопка на круге — настоящими фишками по номиналу (крупные снизу), как поставил: 2,600 = 1k + 1k + 500 + 100
+const DEN = [[1000000, "ch8"], [500000, "ch7"], [100000, "ch6"], [25000, "ch5"], [5000, "ch4"], [1000, "ch3"], [500, "ch2"], [100, "ch1"]];
 function discs(amount) {
+  const list = [];
+  let left = amount;
+  for (const [v, c] of DEN) while (left >= v && list.length < 10) { list.push(c); left -= v; }
+  if (!list.length) list.push("ch1");
   const box = el("div", "discs");
-  const cls = amount >= 100000 ? "ch6" : amount >= 25000 ? "ch5" : amount >= 5000 ? "ch4" : amount >= 1000 ? "ch3" : amount >= 500 ? "ch2" : "ch1";
-  const n = Math.min(4, 1 + Math.floor(Math.log10(Math.max(1, amount / 100))));
-  for (let i = 0; i < n; i++) { const d = el("i", cls); d.style.top = (10 - i * 4) + "px"; box.append(d); }
+  const h = 12 + (list.length - 1) * 4;
+  box.style.height = h + "px";
+  list.forEach((c, n) => { const d = el("i", c); d.style.top = (h - 12 - n * 4) + "px"; box.append(d); });
   return box;
 }
 function betEl(amount) { const s = el("div", "stack"); const a = el("span", "amt"); a.append(D(amount)); s.append(discs(amount), a); return s; }
@@ -149,7 +201,7 @@ function renderTop() {
   t.innerHTML = ICON;
   const nm = el("span", "", state.name || "Blackjack");
   nm.dataset.notr = "";
-  t.append(nm, el("small", "", `bets ${short(state.min)} – ${short(state.max)}`));
+  t.append(nm, el("small", "", state.max ? `bets ${short(state.min)} – ${short(state.max)}` : `bets from ${short(state.min)}`));
   document.title = `${state.name || "Blackjack"} — NoDiddyPoker`;
   const b = $("bal");
   b.replaceChildren(Dw.coinEl(32), D(balance || 0));
@@ -206,10 +258,12 @@ function renderStage() {
   const d = el("div", "dealer");
   const dc = state.dealer.cards;
   if (dc.length) {
-    d.append(cardsEl(dc, phone() ? 86 : 70, `${state.round}:d`));
+    d.append(cardsEl(dc, phone() ? 86 : 70, `${state.round}:d`, [600, 90]));
     const lbl = el("div", "lbl", "Dealer");
     const shown = dc.filter((c) => c !== "back");
-    lbl.append(totEl(shown, shown.length === 2 && dc.length === 2 && value(shown).t === 21, !dc.includes("back")));
+    const tot = totEl(shown, shown.length === 2 && dc.length === 2 && value(shown).t === 21, !dc.includes("back"));
+    if (!handLanded(`${state.round}:d`, dc)) tot.style.visibility = "hidden";      // сумма — когда карты долетели
+    lbl.append(tot);
     d.append(lbl);
   } else {
     const msg = state.phase === "shuffle" ? "Shuffling… · new shoe" : state.phase === "paused" ? "The table is stopped"
@@ -226,12 +280,15 @@ function renderStage() {
       + (s && (!s.online || s.leaving) ? " off" : ""));
     seat.style.left = (phone() ? 600 + (POS[i][0] - 600) * 1.07 : POS[i][0]) + "px";   // телефон: места чуть шире — плашки крупнее
     seat.style.top = POS[i][1] + "px";
-    const amount = s ? (s.hands.length ? s.hands.reduce((x, h) => x + h.bet, 0) : s.bet) : 0;
-    const spot = el("div", "spot" + (!amount ? " empty" : "") + (s && !s.hands.length && s.bet ? " pending" : ""));
+    seat.dataset.i = i;
+    // моя ставка, которую я набираю фишками, лежит в моём круге сразу (ещё не отправлена — пунктир)
+    const drafting = isMe && betting() && draft[i] != null && draft[i] !== s.bet;
+    const amount = s ? (s.hands.length ? s.hands.reduce((x, h) => x + h.bet, 0) : drafting ? draft[i] : s.bet) : 0;
+    const spot = el("div", "spot" + (!amount ? " empty" : "") + (s && !s.hands.length && (s.bet || drafting) ? " pending" : ""));
     spot.dataset.n = i + 1;
     // после сплита итог места — на круге ставки вместо суммы ставки (зелёный / красный), а не ярлыком над руками
     // телефон — так у всех мест: летающие ярлыки итога там налезали на соседние руки (проверка дизайнера)
-    const splitDone = s && (s.hands.length > 1 || phone()) && s.hands.length > 0 && s.hands.every((h) => h.result);
+    const splitDone = calm() && s && (s.hands.length > 1 || phone()) && s.hands.length > 0 && s.hands.every((h) => h.result);
     if (splitDone) {
       const net = s.hands.reduce((sum, h) => sum + h.paid - h.bet, 0);
       const st = el("div", "stack");
@@ -293,9 +350,12 @@ function renderStage() {
         const hand = el("div", "hand" + (cur ? " cur" : "") + (state.phase === "turns" && h.done ? " done" : ""));
         if (split) { hand.style.gridRow = n > 2 && k < 2 ? 2 : 1; hand.style.gridColumn = (x > 640 ? 1 - (k % 2) : k % 2) + 1; }
         const tot = totEl(h.cards, h.blackjack, h.done || state.phase === "done");
-        if ((split || phone()) && h.result) tot.classList.add("r-" + h.result);
-        hand.append(cardsEl(h.cards, cw, `${state.round}:${i}:${k}`), tot);
-        if (h.result && !split && !phone()) hand.append(resEl(h, short));
+        const show = calm();                       // итог руки — когда все карты (и крупье) долетели
+        if ((split || phone()) && h.result && show) tot.classList.add("r-" + h.result);
+        if (!handLanded(`${state.round}:${i}:${k}`, h.cards)) tot.style.visibility = "hidden";
+        const at = [phone() ? 600 + (x - 600) * 1.07 : x, POS[i][1] - 110 - (split && n > 2 && k >= 2 ? 110 : 0)];
+        hand.append(cardsEl(h.cards, cw, `${state.round}:${i}:${k}`, at), tot);
+        if (h.result && !split && !phone() && show) hand.append(resEl(h, short));
         hs.append(hand);
       });
       seat.append(hs);
@@ -305,7 +365,7 @@ function renderStage() {
   // итог раунда у меня
   // (у меня 3–4 руки после сплита — второй ряд рук стоит как раз под плашкой: тогда итог только в панели)
   const tall = (state.mine || []).some((i) => state.seats[i] && state.seats[i].hands.length > 2);
-  if (state.phase === "done" && !tall) {
+  if (state.phase === "done" && !tall && calm()) {
     const r = myNet();
     if (r) {
       const t = el("div", "toast" + (r.net > 0 ? "" : r.net < 0 ? " lose" : " even"));
@@ -314,6 +374,22 @@ function renderStage() {
       stage.append(t);
     }
   }
+}
+
+// ---------- полёт фишки: из панели в мой круг на столе (и обратно по Clear) ----------
+const spotOf = (i) => document.querySelector(`.seat[data-i="${i}"] .spot`);
+function flyChip(cls, from, to, done) {
+  if (!from || !to || matchMedia("(prefers-reduced-motion: reduce)").matches) { if (done) done(); return; }
+  const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+  const chip = el("div", "flychip " + cls);
+  const size = 34;
+  chip.style.left = `${a.left + a.width / 2 - size / 2}px`;
+  chip.style.top = `${a.top + a.height / 2 - size / 2}px`;
+  document.body.append(chip);
+  requestAnimationFrame(() => {
+    chip.style.transform = `translate(${b.left + b.width / 2 - a.left - a.width / 2}px, ${b.top + b.height / 2 - a.top - a.height / 2}px) scale(.8)`;
+  });
+  setTimeout(() => { chip.remove(); if (done) done(); }, 340);
 }
 
 // ---------- панель ----------
@@ -362,22 +438,51 @@ function renderDock() {
     left = info("New shoe", "Shuffling…", "your seed goes into the shoe");
   } else if (betting()) {
     const i = pickSeat(), s = state.seats[i];
-    const amount = draft[i] != null ? draft[i] : s.bet || s.last_bet || 0;
+    // ставку набираю фишками: каждая улетает в мой круг на столе (Саша: «my bet on the table»), поле — для точной суммы
+    const amount = draft[i] != null ? draft[i] : s.bet || 0;
+    const room = Math.max(0, (balance || 0) - myBetsTotal(i));        // сколько ещё можно поставить на это место
+    const cap = state.max ? Math.min(state.max, room) : room;           // верхнего предела нет — только баланс
     const after = (balance || 0) - myBetsTotal(i) - amount;
     left = info(mine.length > 1 ? `Your bet · seat ${i + 1}` : "Your bet", D(amount), ["Balance after:", D(Math.max(0, after))]);
+    const setDraft = (v) => { draft[i] = v; renderStage(); renderDock(); };
     for (const [n, c] of CHIPS) {
-      const b = el("button", "chipbtn " + c, n >= 1000 ? `${n / 1000}k` : String(n));
+      const b = el("button", "chipbtn " + c, chipLabel(n));
       b.type = "button";
-      b.disabled = amount + n > state.max || amount + n > (balance || 0) - myBetsTotal(i);
-      b.onclick = () => { draft[i] = amount + n; renderDock(); };
+      b.disabled = amount + n > cap;
+      // сумма — в момент, когда фишка долетела (две быстрые фишки подряд не теряются)
+      b.onclick = () => flyChip(c, b, spotOf(i), () => setDraft(Math.min(cap, (draft[i] != null ? draft[i] : s.bet || 0) + n)));
       mid.append(b);
     }
-    const f = el("div", "field hidephone"); f.append(Dw.dmEl(), fmt(amount)); mid.append(f);
-    const clear = el("button", "btn hidephone wide-only", "Clear");
-    clear.onclick = () => { draft[i] = 0; if (s.bet) send({ type: "bet", seat: i, amount: 0 }); renderDock(); };
+    const mx = el("button", "btn maxbtn", "Max");
+    mx.type = "button";
+    mx.title = "Everything you can bet on this seat";
+    mx.disabled = Math.floor(cap / 100) * 100 < state.min || Math.floor(cap / 100) * 100 === amount;
+    mx.onclick = () => flyChip("ch8", mx, spotOf(i), () => setDraft(Math.floor(cap / 100) * 100));
+    mid.append(mx);
+    const f = el("label", "field hidephone");
+    const inp = el("input");
+    inp.inputMode = "numeric";
+    inp.value = fmt(amount);
+    inp.setAttribute("aria-label", "Bet amount");
+    inp.onchange = () => {
+      const v = Math.floor(Number(inp.value.replace(/[^0-9]/g, "")) / 100) * 100;       // шаг 100
+      setDraft(Math.min(v, Math.floor(cap / 100) * 100));
+    };
+    f.append(Dw.dmEl(), inp);
+    mid.append(f);
+    const clear = el("button", "btn wide-only", "Clear");
+    clear.disabled = !amount;
+    clear.onclick = () => {
+      const target = document.querySelector(".chipbtn");
+      flyChip("ch3", spotOf(i), target, null);                         // фишки улетают обратно
+      draft[i] = 0;
+      if (s.bet) send({ type: "bet", seat: i, amount: 0 });
+      renderStage(); renderDock();
+    };
     const rep = mine.map((j) => state.seats[j].last_bet || 0).reduce((x, y) => x + y, 0);
     if (rep && mine.some((j) => !state.seats[j].bet && state.seats[j].last_bet)) {
-      const rb = el("button", "btn hidephone", `Repeat ${fmt(rep)}`);
+      const rb = el("button", "btn", "Repeat");
+      rb.title = `Repeat ${fmt(rep)}`;
       rb.onclick = sendRepeat;
       right.append(rb);
     }
@@ -394,7 +499,7 @@ function renderDock() {
     // ещё одно место — кликом по «Sit here» на столе (до 3 мест)
     if (ph === "betting") right.append(ring(false));
     else right.append(el("span", "rl hidephone", "The round starts when everyone has bet"));
-    right.append(standUp());
+    // встать во время ставок — ✕ на плашке своего места (в панели с фишками до 1M не помещалось); после раунда — Stand up
   } else if (ph === "insurance") {
     const can = state.can.insurance || [];
     if (can.length) {
@@ -446,6 +551,9 @@ function renderDock() {
   } else if (ph === "dealer") {
     left = info("Round " + state.round, null, null);
     mid.append(el("span", "note", "Dealer plays…"));
+  } else if (ph === "done" && !calm()) {                  // карты крупье ещё летят — итог чуть позже
+    left = info("Round " + state.round, null, null);
+    mid.append(el("span", "note", "Dealer plays…"));
   } else if (ph === "done") {
     const r = myNet();
     const v = r ? el("span", "big" + (r.net > 0 ? " win" : r.net < 0 ? " lose" : "")) : null;
@@ -468,6 +576,7 @@ function renderDock() {
 // ---------- всё вместе ----------
 function render() {
   if (!state) return;
+  scheduleNew(state);
   if (state.round !== lastRound) { lastRound = state.round; for (const k of Object.keys(draft)) delete draft[k]; }
   // «Repeat my bet»: новый приём ставок — повторить прошлые ставки на всех моих местах (один раз за раунд)
   if (betting() && load(KEY_REPEAT) === "1" && repeatSent !== state.round) { repeatSent = state.round; sendRepeat(); }

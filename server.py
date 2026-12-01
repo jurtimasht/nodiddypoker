@@ -129,7 +129,7 @@ def casino_setup():
         if not re.fullmatch(r"[a-z0-9]{1,12}", code) or code in CASINO:
             continue
         t = blackjack.Table(code, bank, name=str(tc.get("name") or "Blackjack")[:40],
-                            min_bet=int(tc.get("min", 100)), max_bet=int(tc.get("max", 100_000)))
+                            min_bet=int(tc.get("min", 100)), max_bet=int(tc.get("max") or 0) or None)   # нет max / 0 — без предела
         t.round_no, t.shoe_no = profiles.bj_last(code)
         t.history.extend(profiles.bj_recent(code, blackjack.HISTORY))   # история раундов переживает перезапуск
         t.on_error = log_error          # сбой стола — в журнал; раунд при этом отменяется с возвратом

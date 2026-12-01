@@ -392,7 +392,7 @@ function renderSeatbar() {
     if (tm) name.append(nm, el("b", "mt-tn", tm[2])); else name.append(nm);
     // турнир: игра · уровень · блайнды · моё место (название турнира целиком, мета — второй строкой)
     const g = x.game === "nlhe" ? "NLH" : String(x.game || "").toUpperCase();   // у записи в турнир игры нет
-    if (x.casino) name.append(el("span", "mt-meta", `${x.seats > 1 ? `${x.seats} seats · ` : ""}bets ${short(x.min)} – ${short(x.max)}`));
+    if (x.casino) name.append(el("span", "mt-meta", `${x.seats > 1 ? `${x.seats} seats · ` : ""}${betRange(x)}`));
     else name.append(el("span", "mt-meta", x.registered ? (x.starts_at ? `starts ${startsText(x)}` : "starts soon")
       : x.mtt && x.level ? `${g} · level ${x.level} · ${fmt(x.sb)}/${fmt(x.bb)}` + (x.rank ? ` · ${ordinalEn(x.rank)} of ${x.of}` : "")
       : `${g} · ${fmt(x.sb)}/${fmt(x.bb)}`));
@@ -630,17 +630,19 @@ const casinoIcon = (size) => {
   w.innerHTML = `<svg class="gicon gi-casino" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${NICONS.casino(NCOL.casino)}</svg>`;
   return w;
 };
+// ставки стола казино: без верхнего предела (max нет) — «от 100» (решение Саши: «dont limit the bets»)
+const betRange = (t) => (t.max ? `bets ${short(t.min)} – ${short(t.max)}` : `bets from ${short(t.min)}`);
 const CASINO_RULES = "6 decks · Blackjack pays 3:2 · Dealer stands on soft 17 · Insurance pays 2:1";
 function casinoRow(t) {
   const n = t.seated.length;
   const row = el("div", "gt-row csn" + (t.here ? " mine" : "") + (n ? " busy" : " empty"));
-  row.title = `${t.name} · bets ${fmt(t.min)} – ${fmt(t.max)}`;
+  row.title = `${t.name} · ${betRange(t)}`;
   const ic = el("span", "gt-ic");
   ic.append(casinoIcon(34));
   const bl = el("span", "gt-bl csn-bl");
   const nm = el("b", "csn-nm", t.name);
   nm.dataset.notr = "";
-  bl.append(nm, el("span", "csn-bets", `${short(t.min)} – ${short(t.max)}`));
+  bl.append(nm, el("span", "csn-bets", t.max ? `${short(t.min)} – ${short(t.max)}` : `from ${short(t.min)}`));
   const seats = el("span", "gt-seats");
   seats.append(seatDots(t, 24), el("span", "gt-cnt", `${n}/${t.seats}`),
     el("span", "csn-st" + (t.playing ? " playing" : ""), t.playing ? `● Round ${t.round}` : n ? "Between rounds" : "Waiting for players"));

@@ -354,6 +354,27 @@ def check_timers_and_seats():
     print("стол: таймер хода = Stand, ушёл посреди раунда — доиграл и встал, за пропуск ставок не выкидывает, офлайн: OK")
 
 
+def check_no_limit():
+    """Без верхнего предела ставки (Саша: «dont limit the bets»): предел — только баланс. Минимум 100 и шаг 100 остаются
+    (3:2 и страховка целые). Double / split / страховка на огромной ставке — тоже только баланс. Стол с max — как раньше."""
+    t, bank = table(cards=["5s", "9d", "6d", "7h", "Ks", "Th"], balance=50_000_000)
+    assert t.max_bet is None and t.view(1)["max"] is None
+    assert t.act(1, {"type": "bet", "amount": 50_000_100}, 0) == "Not enough balance."
+    assert t.act(1, {"type": "bet", "amount": 20_000_050}, 0) == "The bet must be a multiple of 100."
+    assert t.act(1, {"type": "bet", "amount": 50}, 0) == "The bet starts at 100."
+    assert t.act(1, {"type": "bet", "amount": bj.BET_CAP + 100}, 0) == "The bet starts at 100.", "предохранитель"
+    deal(t, {1: 20_000_000})
+    assert bank.bal[1] == 30_000_000 and t.view(1)["can"]["double"]
+    assert act(t, 1, "double") is None and t.seats[0].hands[0].bet == 40_000_000 and bank.bal[1] == 10_000_000
+    finish(t)
+    assert bank.bal[1] == 50_000_000 + 40_000_000, bank.bal          # 11 + K = 21 против 17 у крупье: 1:1
+    t, bank = table(balance=10_000_000)
+    t.max_bet = 100_000                                              # стол с пределом из настройки
+    assert t.act(1, {"type": "bet", "amount": 100_100}, 0) == "Bet 100 … 100,000."
+    assert t.act(1, {"type": "bet", "amount": 100_000}, 0) is None
+    print("стол: без верхнего предела — только баланс, double на огромной ставке, минимум и шаг 100, стол с max: OK")
+
+
 def check_multi_seat():
     """Один игрок — до MAX_SEATS мест: у каждого места своя ставка, рука, страховка и ход; все ставки — из одного
     баланса (в минус нельзя); пропуск ставки на одном месте его не отнимает."""
@@ -615,7 +636,8 @@ def check_fuzz(rounds=20_000, seed=7):
             if r < 0.03:
                 t.act(pid, rnd.choice(junk), now)
             elif t.phase in ("idle", "betting", "done") and r < 0.5:
-                amount = rnd.choice([100, 200, 1000, 5000, 25_000, 100_000, rnd.randrange(1, 1001) * 100])
+                amount = rnd.choice([100, 200, 1000, 5000, 25_000, 100_000, rnd.randrange(1, 1001) * 100,
+                                     500_000, 1_000_000, (bank.bal.get(pid, 0) // 100) * 100])     # и «Max» — весь баланс
                 t.act(pid, {"type": "bet", "amount": amount, "seat": seat}, now)
             elif t.phase == "insurance" and r < 0.6:
                 t.act(pid, {"type": "insurance", "value": rnd.random() < 0.3, "seat": seat}, now)
@@ -668,6 +690,28 @@ def check_fuzz(rounds=20_000, seed=7):
 
 
 def main():
+    anim, bj.CARD_ANIM = bj.CARD_ANIM, 0          # точные тесты таймеров — без запаса на анимацию раздачи
+    try:
+        run_all()
+    finally:
+        bj.CARD_ANIM = anim
+    check_anim_grace()
+    print("блэкджек ok")
+
+
+def check_anim_grace():
+    """Запас на анимацию: таймер хода и страховки стартует после того, как карты «долетели» (0.3 с на карту)."""
+    t, bank = table(2, cards=["Ts", "9s", "7d", "8s", "8d", "Th", "2c"])
+    deal(t, {1: 1000, 2: 1000}, 100)
+    assert t.phase == "turns" and abs(t.deadline - (100 + 6 * bj.CARD_ANIM + bj.TURN_TIME)) < 1e-6, t.deadline
+    assert act(t, 1, "hit", 105) is None
+    t2, _ = table(2, cards=["Ts", "9s", "As", "8s", "8d", "Th"])
+    deal(t2, {1: 1000, 2: 1000}, 200)
+    assert t2.phase == "insurance" and abs(t2.deadline - (200 + 6 * bj.CARD_ANIM + bj.INSURANCE_TIME)) < 1e-6
+    print("стол: таймеры хода и страховки — после полёта карт (сервер ничего не ждёт, только сдвигает срок): OK")
+
+
+def run_all():
     check_values()
     check_dealer()
     check_split_double()
@@ -677,12 +721,12 @@ def main():
     check_split_double_table()
     check_money_guards()
     check_timers_and_seats()
+    check_no_limit()
     check_multi_seat()
     check_faults()
     check_void()
     check_shuffle()
     check_fuzz()
-    print("блэкджек ok")
 
 
 if __name__ == "__main__":

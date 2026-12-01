@@ -47,9 +47,14 @@ button { font: inherit; color: inherit; }
 /* карты — как на покерном столе: 4 цвета мастей */
 .cards { display: flex; }
 .card { position: relative; width: var(--cw, 62px); height: calc(var(--cw, 62px) * 1.4); border-radius: calc(var(--cw, 62px) * .11); flex: none;
-  box-shadow: 0 4px 12px #000a, inset 0 0 0 1px #ffffff22; color: #fff; overflow: hidden; animation: cardIn .28s ease-out both; }
-@keyframes cardIn { from { opacity: 0; transform: translateY(-14px) scale(.92); } }
-@media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+  box-shadow: 0 4px 12px #000a, inset 0 0 0 1px #ffffff22; color: #fff; overflow: hidden; }
+/* раздача: карта вылетает из башмака (--fx/--fy — от карты до башмака, в единицах сцены), по очереди (--dl) */
+.card.fly { animation: dealFly .3s cubic-bezier(.2, .75, .3, 1) both; animation-delay: var(--dl, 0ms); }
+@keyframes dealFly { from { transform: translate(var(--fx, 0), var(--fy, -200px)) rotate(-14deg) scale(.72); opacity: 0; } 12% { opacity: 1; } }
+/* закрытая карта крупье открывается — переворот на месте */
+.card.flipin { animation: holeFlip .42s ease-out both; animation-delay: var(--dl, 0ms); }
+@keyframes holeFlip { 0% { transform: perspective(400px) rotateY(90deg); } 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .card.fly, .card.flipin { animation: none; } }
 .card + .card { margin-left: calc(var(--cw, 62px) * -.42); }
 .cards.many .card + .card { margin-left: calc(var(--cw, 62px) * -.62); }   /* 4 карты и больше — плотнее, не налезают на соседа */
 .card.s { background: linear-gradient(#34343c, #1e1e24); } .card.h { background: linear-gradient(#e8344d, #b5162c); }
@@ -93,12 +98,20 @@ button { font: inherit; color: inherit; }
 .seat.open:hover .plate { opacity: .9; border-color: var(--teal); }
 .seat.me { cursor: pointer; }
 .stack { display: grid; justify-items: center; gap: 3px; }
-.discs { position: relative; width: 34px; height: 22px; }
+.discs { position: relative; width: 34px; height: 12px; }
 .discs i { position: absolute; left: 0; width: 34px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: inset 0 -2px 0 #0005, 0 1px 2px #000a; }
 .discs i::after { content: ""; position: absolute; inset: 2px 5px; border-radius: 50%; border: 1.5px dashed #ffffffaa; }
 .amt { font: 800 13px var(--font-display); white-space: nowrap; padding: 1px 7px; border-radius: 999px; background: #0e0a17dd; }
 .ch1 { --c: linear-gradient(#a57bff, #6f3aed); } .ch2 { --c: linear-gradient(#e64bbd, #a3167f); } .ch3 { --c: linear-gradient(#ff5a6a, #c01a2b); }
 .ch4 { --c: linear-gradient(#ffe38a, #d99a0c); } .ch5 { --c: linear-gradient(#5ff0d2, #14a487); } .ch6 { --c: linear-gradient(#4a4a55, #1b1b22); }
+.ch7 { --c: linear-gradient(#ffa463, #d9560f); } .ch8 { --c: linear-gradient(#f4f1fb, #a79cc4); }
+.chipbtn.ch8 { color: #2a1f40; text-shadow: none; }
+/* фишка летит из панели в мой круг */
+.flychip { position: fixed; z-index: 60; width: 34px; height: 34px; border-radius: 50%; background: var(--c); pointer-events: none;
+  box-shadow: inset 0 -3px 0 #0004, 0 6px 14px #000a; transition: transform .33s cubic-bezier(.3, .7, .3, 1); }
+.flychip::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 2px dashed #ffffffcc; }
+.maxbtn { height: 50px; min-width: 58px; border-radius: 999px; border: 1px solid #ffd27a88; background: #ffd27a14; color: var(--gold); font: 900 14px var(--font-display); }
+.field input { width: 100%; min-width: 0; border: 0; background: none; color: var(--ink); font: inherit; outline: none; }
 .plate { margin-top: 8px; min-width: 112px; max-width: 150px; padding: 4px 10px 5px; border-radius: 10px; background: linear-gradient(#1d1530, #110c1c); border: 1px solid #33284d;
   text-align: center; box-shadow: 0 6px 16px #000a; position: relative; }
 .plate .nm { font: 700 14px var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -130,7 +143,7 @@ button { font: inherit; color: inherit; }
 .toast.even { color: #e6def8; border-color: #ffffff33; box-shadow: 0 12px 30px #000c; }
 .toast small { display: block; font: 600 13px var(--font-ui); color: var(--muted); }
 /* панель внизу (компьютер) / справа (телефон боком) */
-.dock { display: flex; align-items: center; gap: 18px; padding: 12px 20px 16px; min-height: 104px; border-top: 1px solid #ffffff10; background: linear-gradient(#0e0a17cc, #09060f); }
+.dock { min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 18px; padding: 12px 20px 16px; min-height: 104px; border-top: 1px solid #ffffff10; background: linear-gradient(#0e0a17cc, #09060f); }
 .dock .info { display: grid; gap: 2px; min-width: 190px; }
 .dock .info .k { font: 700 11px var(--font-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .dock .info .v { font: 800 24px var(--font-display); }
@@ -213,6 +226,7 @@ button { font: inherit; color: inherit; }
   .dock .mid { flex-wrap: nowrap; gap: 6px; } .dock .info { min-width: 140px; } .dock .info .v { font-size: 20px; }
   .chipbtn { width: 46px; height: 46px; font-size: 12px; } .chipbtn::before { inset: 3px; border-width: 2px; }
   .field { min-width: 96px; height: 46px; font-size: 15px; } .btn { height: 46px; padding: 0 12px; font-size: 14px; }
+  .maxbtn { height: 46px; min-width: 46px; } .field { display: none; }
   .btn.act { min-width: 100px; height: 56px; font-size: 17px; }
   .rl, .wide-only { display: none; }
 }
@@ -237,6 +251,8 @@ button { font: inherit; color: inherit; }
   .ring { width: 46px; height: 46px; } .ring span { width: 38px; height: 38px; font-size: 15px; }
   .q { font-size: 14px; } .big { font-size: 20px; }
   .hidephone { display: none !important; }
+  .dock .right .btn { flex: 1 1 calc(50% - 6px); min-width: 0; padding: 0 8px; }   /* по две кнопки в ряд */
+  .dock .right .ring { flex: none; }
   .hist { top: 48px; bottom: 0; right: 236px; width: min(420px, calc(100vw - 236px)); }   /* панель справа остаётся видна */
   .plate .yt { display: none; }
   /* крайние места: руки после сплита строим выше (вверху стола пусто) — не налезают на соседей */
@@ -257,4 +273,11 @@ button { font: inherit; color: inherit; }
   .toast { display: none; }                       /* итог раунда — крупно в панели справа, на столе он закрыл бы карты */
   /* на экране ≈ 32 px; под плашкой (там свободно), а не в углу — не закрывает ник и сумму на круге */
   .plate .x { width: 64px; height: 64px; top: calc(100% + 10px); right: auto; left: 50%; transform: translateX(-50%); font-size: 26px; }
+}
+
+/* 8 фишек + Max + поле — в один ряд (до 1M; без верхнего предела ставки); в конце файла — поверх общих правил панели */
+@media (min-width: 1101px) and (min-height: 501px) {
+  .dock .mid { flex-wrap: nowrap; gap: 8px; }
+  .chipbtn { width: 52px; height: 52px; font-size: 13px; }
+  .field { min-width: 120px; width: 130px; }
 }
