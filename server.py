@@ -28,7 +28,6 @@ from pathlib import Path
 
 from aiohttp import WSMsgType, web
 
-import blackjack
 import profiles
 import tournament
 import engine
@@ -100,223 +99,6 @@ lobby_chat_times = {}           # pid -> времена последних со�
 THROWABLES = ("clap", "poop")   # чем можно кинуть в соперника (рисунки — в throwables.js, те же названия)
 THROW_PAUSE = 1.5               # кидать не чаще раза в 1,5 с (со всех вкладок)
 last_throws = {}                # pid -> когда кинул последний раз
-
-
-# ---------- казино: блэкджек (план architect_casino-blackjack_2026-12-01) ----------
-# Выключатель "casino": {"enabled": false, "tables": [{"id": "bj1", "name": "Blackjack", "min": 100, "max": 100000}]}.
-# Работает только вместе с балансом Đ (wallet): ставки — с баланса. Выключено — ни страницы, ни сокета, ни списка.
-# Деньги пишет profiles.BjBank сразу и ДО изменения стола; сбой посреди раунда — при запуске раунд отменён, ставки
-# вернулись (bj_recover, решение Саши). Места после перезапуска не восстанавливаем.
-CASINO_CFG = cfg.get("casino") if isinstance(cfg.get("casino"), dict) else {}
-CASINO_ON = CASINO_CFG.get("enabled") is True and WALLET_ON
-CASINO = {}                     # код стола -> blackjack.Table
-CASINO_GRACE_BYE = 60           # закрыл сайт сам — место за столом казино ждёт 60 с (решение Саши 2026-12-01)
-CASINO_GRACE_DROP = 180         # связь оборвалась — 3 минуты; посреди своего раунда доигрывает по таймеру
-casino_bye = {}                 # pid -> последняя закрытая вкладка сказала «ухожу» (True) или связь оборвалась
-casino_sent = {}                # код стола -> (версия стола, шаг перемешки), что уже разослали
-casino_bal = {}                 # pid -> последний разосланный баланс (казино его меняет — шлём лобби и вкладкам)
-
-
-def casino_setup():
-    """Столы казино из настройки (id стабильные: по ним ref раундов в журнале). Номера раундов и башмаков —
-    продолжаем после перезапуска, чтобы ref не повторялся."""
-    CASINO.clear()
-    if not CASINO_ON:
-        return
-    bank = profiles.BjBank()
-    for tc in CASINO_CFG.get("tables") or [{"id": "bj1", "name": "Blackjack"}]:
-        code = str(tc.get("id") or "")
-        if not re.fullmatch(r"[a-z0-9]{1,12}", code) or code in CASINO:
-            continue
-        t = blackjack.Table(code, bank, name=str(tc.get("name") or "Blackjack")[:40],
-                            min_bet=int(tc.get("min", 100)), max_bet=int(tc.get("max", 100_000)))
-        t.round_no, t.shoe_no = profiles.bj_last(code)
-        CASINO[code] = t
-
-
-def casino_of(pid):
-    """За каким столом казино сидит игрок (одно или несколько мест), или None."""
-    for t in CASINO.values():
-        if t.seats_of(pid):
-            return t
-    return None
-
-
-def casino_view(conn):
-    t = conn.casino
-    pid = conn.profile["id"] if conn.profile else None
-    data = {"type": "casino", **t.view(pid)}
-    data["balance"] = t.bank.available(pid) if pid is not None else None
-    return data
-
-
-async def casino_broadcast(t):
-    for conn in list(connections):
-        if conn.casino is t and conn.profile is not None:
-            await send(conn, casino_view(conn))
-
-
-async def casino_after(t):
-    """После любого изменения стола: шаг перемешки (если новый), стол всем, кто его смотрит, и новый баланс
-    игрокам (лобби тоже показывает баланс)."""
-    sh = t.shuffle
-    key = (t.version, (sh.id, sh.phase) if sh else None)
-    if casino_sent.get(t.code) == key:
-        return
-    old = casino_sent.get(t.code)
-    casino_sent[t.code] = key
-    if sh is not None and (old is None or old[1] != key[1]):
-        for conn in list(connections):
-            if conn.casino is t and conn.profile is not None:
-                await send(conn, sh.note())
-    await casino_broadcast(t)
-    for pid in {s.pid for s in t.players()}:
-        bal = t.bank.available(pid)
-        if casino_bal.get(pid) != bal:
-            casino_bal[pid] = bal
-            wallet_notes.append((pid, {}))
-    await send_wallet_notes()
-
-
-def casino_online(t, now):
-    """Есть ли у игрока хоть одна вкладка сайта (лобби, стол, казино). Нет — через 60 с / 3 мин встаёт."""
-    here = {c.profile["id"] for c in connections if c.profile is not None}
-    for pid in {s.pid for s in t.players()}:
-        grace = CASINO_GRACE_BYE if casino_bye.get(pid, True) else CASINO_GRACE_DROP
-        t.set_online(pid, pid in here, now, grace)
-
-
-def casino_handle(conn, data):
-    """Сообщение со страницы казино. Возвращает (ошибка, личный ответ)."""
-    kind = data.get("type")
-    t = conn.casino
-    now = time.time()
-    if kind == "hello":
-        conn.profile = profiles.by_secret(str(data.get("profile") or ""))
-        if conn.profile is None:
-            return None, {"type": "auth"}
-        mine = sum(1 for c in connections if c is not conn and c.profile and c.profile["id"] == conn.profile["id"])
-        if mine >= MAX_PER_PROFILE:
-            conn.profile = None
-            return None, {"type": "too_many_tabs", "text": "Too many open tabs. Close some and reload this one."}
-        t.set_online(conn.profile["id"], True, now)
-        return None, casino_view(conn)
-    pid, name = conn.profile["id"], conn.profile["name"]
-    if kind == "sit":
-        seat = data.get("seat")
-        if seat is not None and (not isinstance(seat, int) or isinstance(seat, bool)):
-            return "No such seat.", None
-        other = casino_of(pid)
-        if other is not None and other is not t:
-            return "You are already at another blackjack table.", None
-        if not t.seats_of(pid) and slots(pid) >= MAX_TABLES:      # стол казино — один слот, сколько бы мест ни занял
-            return TOO_MANY_TABLES, None
-        _, error = t.sit(pid, name, seat=seat, avatar=profiles.avatar_url(conn.profile["avatar"]))
-        return error, None
-    if kind == "leave":
-        seat = data.get("seat")
-        if seat is not None and (not isinstance(seat, int) or isinstance(seat, bool)):
-            return "No such seat.", None
-        return t.leave(pid, now, seat=seat), None
-    if kind in ("bet", "insurance", "hit", "stand", "double", "split"):
-        return t.act(pid, data, now), None
-    if kind in ("seed_commit", "seed_reveal"):
-        # секрет башмака: за игрока — его первое место (ключ места знает только сервер, вход — по профилю)
-        sh, mine = t.shuffle, t.seats_of(pid)
-        if sh is None or not mine or data.get("id") != sh.id.hex():
-            return None, None
-        seat = next((i for i in mine if i in sh.people), None)
-        if seat is not None:
-            fn = sh.commit if kind == "seed_commit" else sh.reveal
-            fn(seat, t.seats[seat].token, data.get("value"))
-        return None, None
-    return "Unknown action.", None
-
-
-async def casino_ws_handler(request):
-    if not CASINO_ON:
-        raise web.HTTPNotFound()
-    t = CASINO.get(request.query.get("c", ""))
-    if t is None:
-        raise web.HTTPNotFound()
-    ip = admit(request)
-    ws = web.WebSocketResponse(heartbeat=25, max_msg_size=4096)
-    await ws.prepare(request)
-    conn = Conn(ws)
-    conn.ip = ip
-    conn.casino = t                 # покерный код такую вкладку не видит: table = None, lobby = False
-    connections.add(conn)
-
-    async def need_login():
-        await asyncio.sleep(LOGIN_WAIT)
-        if conn.profile is None:
-            await ws.close()
-    guard = asyncio.create_task(need_login())
-    try:
-        async for msg in ws:
-            if msg.type != WSMsgType.TEXT:
-                continue
-            try:
-                data = json.loads(msg.data)
-            except ValueError:
-                continue
-            if not isinstance(data, dict):
-                continue
-            if data.get("type") == "bye":
-                conn.bye = True
-                continue
-            now = time.monotonic()
-            if len(conn.msg_times) == MSG_PER_SECOND and now - conn.msg_times[0] < 1.0:
-                continue
-            conn.msg_times.append(now)
-            if conn.profile is None and data.get("type") != "hello":
-                continue
-            try:
-                error, private = casino_handle(conn, data)
-            except Exception as exc:
-                log_error(f"casino error ({data.get('type')})", exc)
-                error, private = "Something went wrong on the server.", None
-            if private:
-                await send(conn, private)
-            if conn.profile is None:
-                await ws.close()
-                break
-            if error:
-                await send(conn, {"type": "error", "text": error})
-            await casino_after(t)
-            if data.get("type") in ("sit", "leave") and conn.profile is not None:
-                await push_my_tables({conn.profile["id"]})      # занятые слоты в лобби
-    finally:
-        guard.cancel()
-        connections.discard(conn)
-        if conn.profile is not None:
-            casino_bye[conn.profile["id"]] = conn.bye
-    return ws
-
-
-async def casino_page(_request):
-    if not CASINO_ON:
-        raise web.HTTPNotFound()
-    return page("casino.html")
-
-
-async def api_casino_proof(request):
-    """Доказательство закрытого башмака (для проверки: verify_hand.py). Открытый башмак — нет (зерно сервера тайное)."""
-    if me_from(request) is None:
-        raise web.HTTPUnauthorized()
-    proof = profiles.bj_shoe_proof(request.match_info["sid"])
-    if proof is None:
-        raise web.HTTPNotFound()
-    return web.json_response(proof, headers={"Cache-Control": "private, no-store"})
-
-
-def casino_lobby():
-    """Столы казино для лобби (None — казино выключено)."""
-    if not CASINO_ON:
-        return None
-    return [{"id": t.code, "name": t.name, "min": t.min_bet, "max": t.max_bet, "seats": len(t.seats),
-             "seated": [{"name": s.name, "avatar": s.avatar} for s in t.players()], "round": t.busy()}
-            for t in CASINO.values()]
 
 
 # ---------- турниры (MTT): каждым управляет свой директор (tournament.py) ----------
@@ -640,7 +422,6 @@ def slots(pid):
     """Сколько из MAX_TABLES занято: места за кэш-столами + каждый открытый турнир, где я записан или играю.
     Зритель не считается. Вылетел из турнира — слот свободен (ребай займёт его снова)."""
     cash = sum(1 for t in TABLES.values() for p in t.players() if p.pid == pid)
-    cash += sum(1 for t in CASINO.values() if t.seats_of(pid))     # казино: стол — один слот, сколько бы мест ни было
     in_mtt = 0
     for d in open_directors():
         e = d.find(pid=pid)
@@ -676,7 +457,6 @@ class Conn:
         self.window = False     # стол открыт в своём окне (компьютер): закрыл окно — встал из-за стола
         self.bye = False        # страница сама сказала «ухожу» (закрыли окно или вкладку), а не оборвалась связь
         self.app = None         # версия программы для компьютера (присылает лобби), None — браузер
-        self.casino = None      # вкладка стола казино (blackjack.Table): покерный код её не трогает
         self.want = ""          # какой код стола просила вкладка (окно закрытого стола турнира — по нему ищем турнир)
 
 
@@ -1203,8 +983,7 @@ def _handle(conn, data):
     return "Unknown command.", None
 
 
-def admit(request):
-    """Общие лимиты сокетов (покер и казино): всего, с одного адреса, без входа. Возвращает адрес."""
+async def ws_handler(request):
     if len(connections) >= MAX_CONNECTIONS:
         raise web.HTTPServiceUnavailable()
     ip = client_ip(request)
@@ -1212,11 +991,6 @@ def admit(request):
         raise web.HTTPServiceUnavailable()
     if sum(1 for c in connections if c.profile is None) >= MAX_NO_LOGIN:
         raise web.HTTPServiceUnavailable()          # много сокетов без входа — новые не принимаем, пока те не закроются
-    return ip
-
-
-async def ws_handler(request):
-    ip = admit(request)
 
     # heartbeat: каждые 25 секунд проверяем, что связь жива (и Cloudflare её не закрывает)
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=4096)
@@ -1303,8 +1077,6 @@ async def ws_handler(request):
     finally:
         guard.cancel()
         connections.discard(conn)
-        if conn.profile is not None:
-            casino_bye[conn.profile["id"]] = conn.bye     # для места в казино: сам закрыл или обрыв
         was = conn.player
         # Закрыл сам (страница успела сказать «ухожу») — обычные 12 / 15 с. Обрыв связи (Wi-Fi, сон ноутбука,
         # сервер не дождался ответа) — DROP_GRACE: за это время браузер сам переподключится, и место останется.
@@ -1450,7 +1222,6 @@ def lobby_data(request):
         "update": update_status() if is_owner(request) else None,   # обновления с GitHub — только хозяину
         "leaders": profiles.leaderboard(),          # рейтинг Diddy
         "wallet": wallet_view(me["id"]),            # баланс Đ (None — выключен)
-        "casino": casino_lobby(),                   # столы блэкджека (None — казино выключено)
         "richest": profiles.wallet_richest() if WALLET_ON else None,   # вкладка Richest
         "since": profiles.diddy_since(),
         "news": profiles.news_list(),
@@ -1507,7 +1278,6 @@ async def api_health(request):
     if not from_this_server(request):
         raise web.HTTPNotFound()
     seated = sum(len(t.players()) for t in all_tables(active_only=True))   # и участники идущего турнира
-    seated += sum(t.seated() for t in CASINO.values() if t.busy())          # казино: идёт раунд с деньгами — ждать
     return web.json_response({"ok": True, "seated": seated}, headers={"Cache-Control": "no-store"})
 
 
@@ -2256,14 +2026,6 @@ async def ticker(_app):
                         table.equity_task = asyncio.create_task(equity_then_broadcast(table))
                 except Exception as exc:        # ошибка не должна останавливать стол
                     log_error(f"timer error ({table.code})", exc)
-            for t in list(CASINO.values()):
-                try:                            # у каждого стола казино свой try
-                    now = time.time()
-                    casino_online(t, now)
-                    t.tick(now)
-                    await casino_after(t)
-                except Exception as exc:
-                    log_error(f"casino error ({t.code})", exc)
             try:
                 save_cash()
             except Exception as exc:
@@ -2275,11 +2037,6 @@ async def ticker(_app):
     task = asyncio.create_task(loop())
     yield
     task.cancel()
-    for t in CASINO.values():
-        try:
-            t.void("restart")               # останавливаемся посреди раунда — отменён, ставки вернулись сразу
-        except Exception as exc:
-            log_error("casino stop", exc)
     try:
         save_cash(force=True)               # останавливаемся — последний снимок кэш-столов
     except Exception as exc:
@@ -2290,8 +2047,6 @@ def make_app():
     if not MTTS:
         mtt_load()                     # турнир, который шёл до перезапуска
     restore_cash()                     # кэш-столы, за которыми сидели до перезапуска
-    profiles.bj_recover()              # казино: раунды, прерванные сбоем, — отменить с возвратом (и при выключенном казино)
-    casino_setup()
     app = web.Application(client_max_size=profiles.MAX_UPLOAD + 1024)
     app.add_routes([
         web.get("/", lobby_page),
@@ -2325,9 +2080,6 @@ def make_app():
         web.post("/api/update", api_update),
         web.get("/avatar/{name}", avatar_file),
         web.get("/ws", ws_handler),
-        web.get("/ws/casino", casino_ws_handler),
-        web.get("/casino", casino_page),
-        web.get(r"/api/casino/proof/{sid:[0-9a-f]{32}}", api_casino_proof),
         web.get("/static/{name}", static_file),
     ])
     app.cleanup_ctx.append(ticker)

@@ -2899,126 +2899,6 @@ def casino_store():
           "номера после перезапуска, зерно сервера скрыто до конца башмака: OK")
 
 
-async def casino_server():
-    """Казино на сервере (шаг 5): выключено — ни страницы, ни сокета, ни списка в лобби. Включено — игрок по сокету
-    садится на два места (один слот столов), ставит, участвует в перемешке башмака, играет раунд; деньги в базе
-    сходятся; плохие сообщения — ошибки, не сбой; остановка сервера посреди раунда — ставки вернулись; доказательство
-    открытого башмака не отдаётся; ушёл с сайта сам — место ждёт 60 с, обрыв — 3 мин."""
-    import fair
-    P = server.profiles
-    keep = server.CASINO_ON, server.CASINO_CFG, server.WALLET_ON
-    server.fails.clear()
-    try:
-        server.CASINO_ON = False
-        async with TestClient(TestServer(server.make_app())) as c:
-            r = await c.post("/api/register", json={"name": "CasOff", "password": "secret12", "invite": "Royal Flush"})
-            tok = (await r.json())["token"]
-            assert (await c.get("/casino")).status == 404
-            assert (await c.get("/ws/casino?c=bj1")).status == 404
-            assert (await (await c.get("/api/lobby", headers={"X-Profile": tok})).json())["casino"] is None
-        server.CASINO_ON, server.WALLET_ON = True, True
-        server.CASINO_CFG = {"enabled": True, "tables": [{"id": "bj1", "name": "Blackjack"}, {"id": "Bad id!"}]}
-        async with TestClient(TestServer(server.make_app())) as c:
-            assert list(server.CASINO) == ["bj1"], "id стола — только буквы и цифры"
-            t = server.CASINO["bj1"]
-            r = await c.post("/api/register", json={"name": "CasOn", "password": "secret12", "invite": "Royal Flush"})
-            tok = (await r.json())["token"]
-            pid = P.by_name("CasOn")["id"]
-            assert (await c.get("/casino")).status == 200
-            assert (await c.get("/ws/casino?c=nope")).status == 404
-            lob = await (await c.get("/api/lobby", headers={"X-Profile": tok})).json()
-            assert lob["casino"][0]["id"] == "bj1" and lob["casino"][0]["seats"] == 7
-            ws = await c.ws_connect("/ws/casino?c=bj1")
-            await ws.send_json({"type": "bet", "amount": 100})          # без входа — молча не принимается
-            await ws.send_json({"type": "hello", "profile": tok})
-
-            async def until(cond, what, secs=12):
-                for _ in range(int(secs * 20)):
-                    try:
-                        m = await ws.receive_json(timeout=0.05)
-                    except asyncio.TimeoutError:
-                        m = None
-                    if m and m.get("type") == "fair" and m.get("phase") in ("commit", "reveal"):
-                        await shoe(m)
-                    if m and m.get("type") == "casino":
-                        last[0] = m
-                    if cond(m):
-                        return m
-                raise AssertionError(what)
-            last, mine_seed = [None], {}
-
-            async def shoe(note):                       # браузер: свой секрет для башмака, как fair.js
-                if note["phase"] == "commit":
-                    seed = fair.H("ndp/phrase", "test", os.urandom(32))
-                    seat = min(t.seats_of(pid))
-                    mine_seed[note["id"]] = seed
-                    h = fair.seed_hash(bytes.fromhex(note["id"]), bytes.fromhex(note["root"]), seat, seed).hex()
-                    await ws.send_json({"type": "seed_commit", "id": note["id"], "value": h})
-                elif note["id"] in mine_seed:
-                    await ws.send_json({"type": "seed_reveal", "id": note["id"], "value": mine_seed[note["id"]].hex()})
-            m = await until(lambda m: m and m.get("type") == "casino", "нет состояния стола")
-            assert m["me"] is None and m["balance"] == P.wallet_get(pid)["balance"]
-            for bad in ({"type": "sit", "seat": True}, {"type": "sit", "seat": "1"}, {"type": "bet", "amount": "1e9"},
-                        {"type": "leave", "seat": 99}, {"type": "zzz"}):
-                await ws.send_json(bad)
-                await until(lambda m: m and m.get("type") == "error", f"нет ошибки на {bad}")
-            await ws.send_json({"type": "sit", "seat": 2})
-            await ws.send_json({"type": "sit", "seat": 5})
-            await until(lambda m: m and m.get("type") == "casino" and m["mine"] == [2, 5], "не сел на два места")
-            assert server.slots(pid) == 1, "стол казино — один слот, сколько бы мест ни было"
-            start = P.wallet_get(pid)["balance"]
-            await ws.send_json({"type": "bet", "amount": 1000, "seat": 2})
-            await ws.send_json({"type": "bet", "amount": 2000, "seat": 5})
-            # обмен секретами башмака, раздача; ходы — Stand, пока раунд не кончится
-            m = await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("insurance", "turns", "dealer", "done"),
-                            "раунд не начался")
-            assert t.shoe.shuffle.by[2] == "player", "мой секрет вошёл в башмак"
-            assert P.bj_shoe_proof(t.shoe.shuffle.id.hex()) is None
-            assert (await c.get(f"/api/casino/proof/{t.shoe.shuffle.id.hex()}")).status == 401
-            assert (await c.get(f"/api/casino/proof/{t.shoe.shuffle.id.hex()}", headers={"X-Profile": tok})).status == 404
-            health = await (await c.get("/api/health")).json()
-            assert health["seated"] >= 2 or t.phase == "done", health
-            for _ in range(40):
-                v = last[0]
-                if v["phase"] == "insurance":
-                    for seat in v["can"]["insurance"]:
-                        await ws.send_json({"type": "insurance", "value": False, "seat": seat})
-                elif v["phase"] == "turns" and v["turn"] and v["turn"][0] in (2, 5):
-                    await ws.send_json({"type": "stand", "n": v["n"]})
-                elif v["phase"] in ("done", "betting", "idle"):
-                    break
-                await until(lambda m: m and m.get("type") == "casino" and m is not v, "стол не двигается", 20)
-            assert t.history and "void" not in t.history[-1], "раунд сыгран"
-            res = t.history[-1]
-            assert P.wallet_get(pid)["balance"] == start + sum(st["net"] for st in res["seats"])
-            assert not P.bj_audit()["bad"] and P.wallet_audit()["journal_ok"]
-            # второй раунд — сервер останавливается посреди него: ставка вернулась сразу
-            await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("betting", "idle"), "нет приёма ставок", 10)
-            before = P.wallet_get(pid)["balance"]
-            await ws.send_json({"type": "bet", "amount": 5000, "seat": 2})
-            await ws.send_json({"type": "bet", "amount": 5000, "seat": 5})
-            await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("insurance", "turns", "dealer"), "второй раунд", 12)
-            ref = t.ref
-            assert P.wallet_get(pid)["balance"] == before - 10_000
-            await ws.send_json({"type": "bye"})
-            await ws.close()
-            await asyncio.sleep(0.2)
-            assert server.casino_bye.get(pid) is True
-            server.casino_online(t, time.time())
-            assert all(not t.seats[i].online and t.seats[i].grace == server.CASINO_GRACE_BYE for i in t.seats_of(pid))
-            server.casino_bye[pid] = False
-            server.casino_online(t, time.time())
-            assert all(t.seats[i].grace == server.CASINO_GRACE_DROP for i in t.seats_of(pid))
-        assert P.db.execute("SELECT status FROM bj_rounds WHERE ref = ?", (ref,)).fetchone()[0] == "void"
-        assert P.wallet_get(pid)["balance"] == before, "остановка посреди раунда — ставки вернулись"
-        assert P.wallet_audit()["journal_ok"] and not P.bj_audit()["bad"]
-    finally:
-        server.CASINO_ON, server.CASINO_CFG, server.WALLET_ON = keep
-        server.CASINO.clear()
-    print("казино на сервере: выключено — 404; включено — два места один слот, перемешка с моим секретом, раунд, "
-          "деньги сходятся, остановка = возврат, офлайн 60 с / 3 мин: OK")
-
-
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -3060,7 +2940,6 @@ def main():
     asyncio.run(wallet_offload())
     rescale_script()
     casino_store()
-    asyncio.run(casino_server())
     asyncio.run(mtt_admin_role())
     asyncio.run(mtt_edit_and_currency())
     print("accounts ok")

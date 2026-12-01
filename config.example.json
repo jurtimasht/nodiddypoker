@@ -4,7 +4,6 @@
   "wallet_claim": 50000,
   "wallet_claim_hours": 1,
   "mtt_admins": [],
-  "casino": {"enabled": false, "tables": [{"id": "bj1", "name": "Blackjack", "min": 100, "max": 100000}]},
   "max_buyin": 100000,
   "turn_seconds": 10,
   "buyins": [
