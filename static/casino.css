@@ -38,7 +38,7 @@ button { font: inherit; color: inherit; }
 .dealer { position: absolute; left: 600px; top: 26px; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; }
 .dealer .lbl { display: flex; align-items: center; gap: 8px; font: 700 12px var(--font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .dealer .msg { display: flex; align-items: center; justify-content: center; height: 98px; font: 700 15px var(--font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
-.shoe { position: absolute; left: 990px; top: 16px; width: 96px; height: 64px; border-radius: 10px; background: linear-gradient(#2b1d45, #120b1f); border: 1px solid #9d6bff55;
+.shoe { position: absolute; left: 790px; top: 16px; width: 96px; height: 64px; border-radius: 10px; background: linear-gradient(#2b1d45, #120b1f); border: 1px solid #9d6bff55;
   box-shadow: 0 8px 18px #000a; display: grid; place-items: center; font: 700 11px var(--font-ui); color: var(--muted); text-align: center; line-height: 1.25; }
 .shoe > span { padding-left: 14px; }               /* текст не под значком башмака («в башмаке» обрезалось) */
 .shoe b { display: block; font: 800 15px var(--font-display); color: #e6def8; }
@@ -172,14 +172,15 @@ button { font: inherit; color: inherit; }
 .top .ib { height: 44px; min-width: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid #ffffff1c; background: #ffffff08; font-size: 18px; cursor: pointer; }
 .top .ib:hover, .top .ib[aria-expanded="true"] { border-color: #9d6bff; }
 /* история раундов: панель справа поверх стола */
-.hist { position: fixed; top: 60px; right: 0; bottom: 0; z-index: 40; width: min(400px, 100vw); display: grid; grid-template-rows: auto auto 1fr;
-  background: #120c1df7; border-left: 1px solid #33284d; box-shadow: -20px 0 40px #000a; }
+/* непрозрачная; снизу кончается над панелью ставок/ходов (её высота — --dockh из casino.js), чтобы Place bet оставался доступен */
+.hist { position: fixed; top: 60px; right: 0; bottom: var(--dockh, 0px); z-index: 40; width: min(400px, 100vw); display: grid; grid-template-rows: auto auto 1fr;
+  background: #120c1d; border-left: 1px solid #33284d; box-shadow: -20px 0 40px #000a; }
 .hist[hidden] { display: none; }
 .hist-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 6px; }
 .hist-head h2 { flex: 1; margin: 0; font: 800 16px var(--font-display); text-transform: uppercase; letter-spacing: .06em; }
 .hist-x { width: 44px; height: 44px; border-radius: 12px; border: 1px solid #ffffff1c; background: #ffffff08; cursor: pointer; }
 .hist-me { padding: 4px 14px 10px; font: 600 13px var(--font-ui); color: var(--muted); border-bottom: 1px solid #ffffff12; }
-.hist-me b { color: #e6def8; } .hist-me b.up { color: var(--win); } .hist-me b.down { color: var(--lose); }
+.hist-me b { color: #e6def8; white-space: nowrap; } .hist-me b.up { color: var(--win); } .hist-me b.down { color: var(--lose); }
 .hist-list { overflow-y: auto; padding: 6px 10px 20px; }
 .hr { padding: 10px 6px; border-bottom: 1px solid #ffffff10; display: grid; gap: 4px; }
 .hr-top { display: flex; align-items: baseline; gap: 8px; font: 700 13.5px var(--font-display); }
@@ -236,7 +237,12 @@ button { font: inherit; color: inherit; }
   .ring { width: 46px; height: 46px; } .ring span { width: 38px; height: 38px; font-size: 15px; }
   .q { font-size: 14px; } .big { font-size: 20px; }
   .hidephone { display: none !important; }
-  .hist { top: 48px; }
+  .hist { top: 48px; bottom: 0; right: 236px; width: min(420px, calc(100vw - 236px)); }   /* панель справа остаётся видна */
+  .plate .yt { display: none; }
+  /* крайние места: руки после сплита строим выше (вверху стола пусто) — не налезают на соседей */
+  .seat .hands.split.edge { margin-bottom: 70px; }
+  .seat .hands.split.edge.tall { margin-bottom: 30px; }   /* два ряда рук: выше нельзя — верхний ряд ушёл бы под шапку */
+  .hands.split .card + .card { margin-left: calc(var(--cw, 62px) * -.7); }
   /* Сцена на телефоне ужимается примерно вдвое: ники и суммы в единицах сцены крупнее — на экране не меньше 11 px.
      Мои карты крупнее чужих; надписи на сукне и лоток сброса спрятаны (указания дизайнера) */
   .arc, .tray { display: none; }
