@@ -131,6 +131,7 @@ def casino_setup():
         t = blackjack.Table(code, bank, name=str(tc.get("name") or "Blackjack")[:40],
                             min_bet=int(tc.get("min", 100)), max_bet=int(tc.get("max", 100_000)))
         t.round_no, t.shoe_no = profiles.bj_last(code)
+        t.on_error = log_error          # сбой стола — в журнал; раунд при этом отменяется с возвратом
         CASINO[code] = t
 
 

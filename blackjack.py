@@ -257,6 +257,8 @@ class Table:
         self.history = collections.deque(maxlen=HISTORY)
         self.proofs = collections.OrderedDict()    # id башмака -> доказательство (только закрытые)
         self.version = 0                # меняется при каждом изменении — сервер по нему понимает, что пора разослать
+        self.paused = False             # сбой, который не удалось даже отменить: стол стоит до перезапуска
+        self.on_error = None            # сервер: куда писать сбои (log_error)
 
     # ---------- места ----------
     def seat_of(self, pid):
@@ -292,7 +294,7 @@ class Table:
         деньги на столе доиграют)."""
         mine = self.seats_of(pid)
         if seat is not None:
-            if seat not in mine:
+            if not isinstance(seat, int) or isinstance(seat, bool) or seat not in mine:
                 return "You are not at this seat."
             mine = [seat]
         if not mine:
@@ -324,6 +326,15 @@ class Table:
         Деньги: сначала банк записывает списание, потом меняется стол. Не хватило — ничего не поменялось."""
         if not isinstance(msg, dict):
             return "Bad request."
+        if self.paused:
+            return "The table is stopped. Try again later."
+        try:
+            return self._act(pid, msg, now)
+        except Exception as exc:            # noqa: BLE001 — Short ловится внутри; остальное — отмена раунда с возвратом
+            self._fault("act", exc, now)
+            return "Something went wrong — the round was cancelled and bets returned."
+
+    def _act(self, pid, msg, now):
         kind = msg.get("type")
         mine = self.seats_of(pid)
         if not mine:
@@ -335,7 +346,7 @@ class Table:
             return self._move(self.turn[0], kind, msg.get("n"), now)
         # ставка и страховка — на конкретное место; одно место — можно не указывать
         seat = msg.get("seat", mine[0] if len(mine) == 1 else None)
-        if seat not in mine or isinstance(seat, bool):
+        if not isinstance(seat, int) or isinstance(seat, bool) or seat not in mine:     # 1.0 == 1 в Python — только int
             return "Choose your seat."
         s = self.seats[seat]
         if kind == "bet":
@@ -439,10 +450,26 @@ class Table:
 
     def tick(self, now):
         """Таймеры. Сервер зовёт 4 раза в секунду. Сбой внутри раунда — раунд отменён, ставки вернули."""
+        if self.paused:
+            return
         try:
             self._tick(now)
-        except ShoeEmpty:
-            self.void("shoe", now)
+        except Exception as exc:            # noqa: BLE001 — любой сбой: раунд отменить, а не висеть каждый такт
+            self._fault("tick", exc, now)
+
+    def _fault(self, where, exc, now):
+        """Сбой посреди раунда (база, нехватка карт, ошибка в коде): раунд отменён с возвратом (решение Саши), в журнал.
+        Если не удалась и отмена — стол на паузу: больше ничего не делает (деньги вернёт bj_recover при перезапуске)."""
+        if not isinstance(exc, ShoeEmpty) and self.on_error:
+            self.on_error(f"blackjack {self.code} {where}", exc)
+        try:
+            self.void("shoe" if isinstance(exc, ShoeEmpty) else "error", now)
+        except Exception as exc2:           # noqa: BLE001
+            if self.on_error:
+                self.on_error(f"blackjack {self.code} void", exc2)
+            self.paused = True
+            self.phase, self.deadline, self.turn = "paused", None, None
+            self.version += 1
 
     def _tick(self, now):
         self._drop_offline(now)

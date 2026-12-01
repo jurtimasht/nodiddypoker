@@ -2895,6 +2895,9 @@ def casino_store():
         con.close()
     finally:
         P.DB_PATH = old_path
+    # номер удалённого игрока новому не достаётся (иначе к новому «прилипли» бы чужие строки журнала)
+    gone = max(pids)
+    assert P.by_id(gone) is None and P.next_pid() > gone
     print("казино в базе: ставки и выплаты сразу, сверка по картам, сбой = возврат один раз, нехватка = ничего, "
           "номера после перезапуска, зерно сервера скрыто до конца башмака: OK")
 
@@ -2991,7 +2994,7 @@ async def casino_server():
             assert t.history and "void" not in t.history[-1], "раунд сыгран"
             res = t.history[-1]
             assert P.wallet_get(pid)["balance"] == start + sum(st["net"] for st in res["seats"])
-            assert not P.bj_audit()["bad"] and P.wallet_audit()["journal_ok"]
+            assert not P.bj_audit()["bad"] and P.wallet_audit()["journal_ok"], (P.bj_audit(), P.wallet_audit())
             # второй раунд — сервер останавливается посреди него: ставка вернулась сразу
             await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("betting", "idle"), "нет приёма ставок", 10)
             before = P.wallet_get(pid)["balance"]
