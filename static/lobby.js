@@ -206,7 +206,8 @@ function render() {
   // казино: пункт меню — только когда оно включено; число — сколько людей за столами блэкджека
   const casino = data.casino || null;
   $("navcasino").hidden = !casino;
-  const atCasino = casino ? casino.reduce((s, t) => s + t.seated.length, 0) : 0;
+  // людей, а не мест: у одного человека за столом блэкджека может быть до 3 мест
+  const atCasino = casino ? new Set(casino.flatMap((t) => t.seated.map((p) => p.name))).size : 0;
   $("casinocount").hidden = !atCasino;
   $("casinocount").textContent = atCasino;
 

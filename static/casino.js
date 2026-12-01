@@ -107,10 +107,13 @@ function discs(amount) {
 }
 function betEl(amount) { const s = el("div", "stack"); const a = el("span", "amt"); a.append(D(amount)); s.append(discs(amount), a); return s; }
 const RESTXT = { win: "WIN", lose: "LOSE", push: "PUSH", blackjack: "BLACKJACK", bust: "BUST" };
-function resEl(h) {
-  const r = el("span", "res " + h.result, RESTXT[h.result] || h.result);
+// short — только сумма (цвет и так говорит, выиграл или нет): у рук после сплита и на телефоне у чужих рук,
+// иначе длинные ярлыки («ВЫИГРЫШ +Đ5,000») закрывают друг друга (проверка дизайнера 2026-12-01)
+function resEl(h, short) {
   const net = h.paid - h.bet;
+  const r = el("span", "res " + h.result, short && net ? "" : RESTXT[h.result] || h.result);
   if (net) { const b = el("b"); if (net < 0) b.append("−"); b.append(D(Math.abs(net), net > 0)); r.append(b); }
+  if (short) r.classList.add("short");
   return r;
 }
 
@@ -169,7 +172,7 @@ function seatNote(s, i) {
   if (!s.online) return "away";
   if (ph === "turns" && state.turn && state.turn[0] === i) return null;     // таймер ставит seatTimer
   if (ph === "insurance" && s.hands.length) return s.insurance == null ? "Deciding…" : s.insurance ? "Insured" : "No insurance";
-  if ((ph === "betting" || ph === "idle") && !s.bet) return "choosing a bet…";
+  if ((ph === "betting" || ph === "idle") && !s.bet) return "betting…";
   if (ph === "turns" && s.hands.length && s.hands.every((h) => h.done)) {
     const h = s.hands[s.hands.length - 1];
     return h.value > 21 ? "" : `Stand · ${h.value}`;
@@ -223,7 +226,17 @@ function renderStage() {
     const amount = s ? (s.hands.length ? s.hands.reduce((x, h) => x + h.bet, 0) : s.bet) : 0;
     const spot = el("div", "spot" + (!amount ? " empty" : "") + (s && !s.hands.length && s.bet ? " pending" : ""));
     spot.dataset.n = i + 1;
-    if (amount) spot.append(betEl(amount));
+    // после сплита итог места — на круге ставки вместо суммы ставки (зелёный / красный), а не ярлыком над руками
+    const splitDone = s && s.hands.length > 1 && s.hands.every((h) => h.result);
+    if (splitDone) {
+      const net = s.hands.reduce((sum, h) => sum + h.paid - h.bet, 0);
+      const st = el("div", "stack");
+      const a = el("span", "amt net " + (net > 0 ? "win" : net < 0 ? "lose" : "push"));
+      if (net < 0) a.append("−");
+      a.append(net ? D(Math.abs(net), net > 0) : "PUSH");
+      st.append(discs(amount), a);
+      spot.append(st);
+    } else if (amount) spot.append(betEl(amount));
     if (s && s.insurance) spot.append(el("span", "tag ins", "INS"));
     const pl = el("div", "plate");
     if (!s) {
@@ -235,7 +248,7 @@ function renderStage() {
         seat.onclick = () => send({ type: "sit", seat: i });
       }
     } else {
-      const nm = el("div", "nm", isMe ? "You" : s.name);
+      const nm = el("div", "nm", isMe ? (mine.length > 1 ? `You · ${i + 1}` : "You") : s.name);
       if (!isMe) nm.dataset.notr = "";
       pl.append(nm);
       const note = seatNote(s, i);
@@ -262,15 +275,22 @@ function renderStage() {
     }
     seat.append(spot, pl);
     if (s && s.hands.length) {
-      const hs = el("div", "hands" + (s.hands.length > 1 ? " split" : ""));
+      const n = s.hands.length, split = n > 1;
+      // после сплита (проверка дизайнера 2026-12-01): руки сеткой по 2 в ряд (3-я и 4-я — рядом выше), итог руки —
+      // цветом её суммы, а сумма денег — одним ярлыком над всеми руками места. У мест справа руки — к центру стола
+      const x = POS[i][0];
+      const hs = el("div", "hands" + (split ? " split" + (x > 640 ? " toleft" : x < 560 ? " toright" : "") : ""));
       const big = isMe ? (phone() ? 84 : 64) : (phone() ? 68 : 54);
-      // после сплита руки стоят рядом — карты мельче, чтобы не залезать на соседние места
-      const cw = Math.round(big * (s.hands.length > 2 ? 0.62 : s.hands.length > 1 ? 0.76 : 1));
+      const cw = split ? Math.round(big * (n > 2 ? (phone() ? 0.6 : 0.68) : 0.8)) : big;
+      const short = phone();                       // телефон: в ярлыке только сумма (крупный итог — в панели справа)
       s.hands.forEach((h, k) => {
         const cur = turn && state.turn[1] === k;
         const hand = el("div", "hand" + (cur ? " cur" : "") + (state.phase === "turns" && h.done ? " done" : ""));
-        hand.append(cardsEl(h.cards, cw, `${state.round}:${i}:${k}`), totEl(h.cards, h.blackjack, h.done || state.phase === "done"));
-        if (h.result) hand.append(resEl(h));
+        if (split) { hand.style.gridRow = n > 2 && k < 2 ? 2 : 1; hand.style.gridColumn = (x > 640 ? 1 - (k % 2) : k % 2) + 1; }
+        const tot = totEl(h.cards, h.blackjack, h.done || state.phase === "done");
+        if (split && h.result) tot.classList.add("r-" + h.result);
+        hand.append(cardsEl(h.cards, cw, `${state.round}:${i}:${k}`), tot);
+        if (h.result && !split) hand.append(resEl(h, short));
         hs.append(hand);
       });
       seat.append(hs);
@@ -278,7 +298,9 @@ function renderStage() {
     stage.append(seat);
   });
   // итог раунда у меня
-  if (state.phase === "done") {
+  // (у меня 3–4 руки после сплита — второй ряд рук стоит как раз под плашкой: тогда итог только в панели)
+  const tall = (state.mine || []).some((i) => state.seats[i] && state.seats[i].hands.length > 2);
+  if (state.phase === "done" && !tall) {
     const r = myNet();
     if (r) {
       const t = el("div", "toast" + (r.net > 0 ? "" : r.net < 0 ? " lose" : " even"));
