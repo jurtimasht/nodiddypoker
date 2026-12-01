@@ -14,7 +14,9 @@ works from any device). Creating an account needs an invite code; the owner sets
 | `engine.py` | All poker rules: dealing, betting (no limit / pot limit), side pots, bomb pot, double board, showdown, equity, timers, hand history |
 | `profiles.py` | Accounts (nickname + password, logins per device, invite code), profile photos, all-time statistics (SQLite in `data/`) |
 | `fair.py` | Provably fair shuffle: locked decks, seeds from players, proofs (see below) |
-| `verify_hand.py` | Checks a downloaded proof of a hand. Written separately from the site's code |
+| `verify_hand.py` | Checks a downloaded proof of a hand or of a blackjack shoe. Written separately from the site's code |
+| `blackjack.py` | Blackjack (casino): rules, payouts and the shared table. No network or database inside. Not connected to the server yet |
+| `test_blackjack.py` | Blackjack tests: exact cases and a fuzz of 20,000 rounds with bots (also run from `test_engine.py`) |
 | `tournament.py` | Tournaments (MTT): the "tournament director" — seating, blind levels, busts and places, moving players between tables, bots for test tournaments. No network or database inside, so it is fully tested |
 | `test_mtt.py` | Tournament tests: whole tournaments of bots, start to finish (also run at the end of `test_engine.py`) |
 | `test_engine.py` | Automatic tests for the rules (run them before every change) |
@@ -58,6 +60,22 @@ A hand where all seeds came from the server proves nothing. A rigged deck among 
 Each thrown-away shuffle is listed in the proof: many of them is a bad sign. A server that chooses who is dealt in can't change the cards, but sees the deck before betting.
 
 WebSocket messages: server `{"type":"fair","phase":"commit"|"reveal"|"ready"|"aborted","id",...}`, browser `{"type":"seed_commit"|"seed_reveal","id","value"}` (64 hex characters).
+
+### Blackjack shoe (casino, not live yet)
+
+All blackjack cards are open, so the whole 6-deck shoe (312 cards) can be shown once it is finished. The scheme is simpler and catches a swap every time:
+
+1. **Lock.** The server makes a 32-byte `server_seed` and sends only `lock = H("ndp/bj-lock", id, server_seed)` before any player's seed.
+2. **Commit / reveal** of the players' seeds exactly as above, with `lock` in place of `root` (the browser runs the same code).
+3. **Shuffle.** `combined = H("ndp/bj-combine", id, table, shoe, lock, seat, seed, ...)`; the stream of words comes from
+   `H("ndp/stream", H("ndp/bj-shoe", server_seed, combined), counter)`; Fisher-Yates from 311 down to 1 orders the 312 cards
+   (6 × the 52 cards in the order `2s 2h 2d 2c 3s ... Ac`).
+4. **Deal.** Cards go strictly in order from position 0 (burned). The plastic cut card is at 75 %: the round is finished, then a new shoe.
+5. **Proof** (`"kind": "bj-shoe"`) after the shoe is closed: `server_seed`, all seeds, and every dealt card with its position.
+   `python verify_hand.py proof.json` checks it.
+
+**What it does not prove.** The server knows the order of the shoe while it is played (it can peek, it can't steer). A shoe where all seeds came
+from the server proves nothing. Nothing can be checked in the middle of a shoe, only after it is closed.
 
 ## Run it on your computer
 

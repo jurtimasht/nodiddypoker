@@ -108,3 +108,618 @@ def outcome(cards, bet, dealer, split=False):
         return "push"
     return "blackjack" if is_blackjack(cards, split) else "win"
 
+
+# ================= стол =================
+# Стол двигает раунд по фазам, но деньги сам не трогает: перед каждым списанием он просит «банк» (bank) записать
+# движение, и только если запись удалась, меняет стол. Банк на сервере — база (profiles.py), в тестах — словарь.
+# Банк умеет:
+#   available(pid) -> сколько фишек на балансе;
+#   open_round(ref, moves, info)   — ставки раунда одной транзакцией (moves: [(pid, −сумма, "bj_bet")]);
+#   charge(ref, pid, amount, reason) — доплата за double / split / страховку;
+#   close_round(ref, moves, result) — выплаты раунда (+суммы, "bj_win") одной транзакцией, раунд закрыт;
+#   void_round(ref)                 — раунд отменён: вернуть всё, что списано с этим ref;
+#   shoe_open(record) / shoe_close(proof) — башмак начат (замок и зерно сервера — в базу, под замком) / закрыт.
+# Не хватает фишек — банк бросает Short(pid): ничего не записано.
+import collections
+import secrets
+import time
+
+import fair
+
+SEATS = 7
+BET_TIME = 15           # секунд на ставки после конца раунда (решение Саши); поставили все — раздаём сразу
+TURN_TIME = 15          # секунд на решение; вышло — Stand
+INSURANCE_TIME = 8      # секунд на страховку (всем сразу); нет ответа — без страховки
+RESULT_TIME = 4         # сколько показываем итог раунда
+DEALER_STEP = 0.8       # пауза между картами крупье (чтобы было видно, как он берёт)
+CUT = 0.75              # пластиковая карта: дошли до 75 % башмака — доигрываем раунд, потом новый башмак
+OFFLINE_GRACE = 90      # ушёл с сайта (нет ни одной вкладки) дольше этого — встаёт (после раунда); сервер может дать своё
+HISTORY = 50            # сколько последних раундов помнит стол
+SHOES_KEEP = 10         # сколько доказательств закрытых башмаков держим
+
+
+class Short(Exception):
+    """Не хватает фишек на балансе: движение не записано."""
+
+    def __init__(self, pid):
+        super().__init__(f"not enough chips: {pid}")
+        self.pid = pid
+
+
+class ShoeEmpty(Exception):
+    """Башмак кончился посреди раунда (почти невозможно: после пластиковой карты остаётся 78 карт)."""
+
+
+class Shoe:
+    """Башмак: карты по порядку, первая сжигается. dealt — что ушло: (место в башмаке, карта)."""
+
+    def __init__(self, cards, no, shuffle=None):
+        self.cards, self.no, self.shuffle = list(cards), no, shuffle
+        self.pos = 1
+        self.cut = int(len(self.cards) * CUT)
+        self.dealt = [(0, self.cards[0])]          # сожжённая карта
+        self.aborted = []                          # перемешки, отменённые до этого башмака (кто-то не раскрыл секрет)
+
+    def draw(self):
+        if self.pos >= len(self.cards):
+            raise ShoeEmpty()
+        card = self.cards[self.pos]
+        self.dealt.append((self.pos, card))
+        self.pos += 1
+        return card
+
+    @property
+    def done(self):
+        return self.pos >= self.cut
+
+    def info(self):
+        s = self.shuffle
+        return {"no": self.no, "left": len(self.cards) - self.pos, "cut": len(self.cards) - self.cut,
+                "id": s.id.hex() if s else "", "lock": s.root.hex() if s else "", "fp": s.fingerprint() if s else ""}
+
+    def record(self, table):
+        """Что записать в базу при начале башмака: из этого после сбоя можно собрать доказательство."""
+        s = self.shuffle
+        return {"id": s.id.hex(), "table": table, "no": self.no, "lock": s.root.hex(), "server_seed": s.server_seed.hex(),
+                "fp": s.fingerprint(), "aborted": self.aborted,
+                "seeds": [{"seat": x, "name": s.people[x]["name"], "by": s.by[x], "hash": s.hashes[x].hex(),
+                           "seed": s.seeds[x].hex()} for x in sorted(s.people)]}
+
+    def proof(self):
+        """Доказательство закрытого башмака (server_seed открыт)."""
+        if not self.shuffle:
+            return None
+        return self.shuffle.proof(self.dealt) | {"aborted": self.aborted}
+
+
+class Hand:
+    def __init__(self, bet, cards=None, split=False, split_aces=False):
+        self.bet, self.cards = bet, list(cards or [])
+        self.split, self.split_aces = split, split_aces
+        self.doubled = False
+        self.done = False
+        self.result = None              # blackjack / win / push / lose / bust — после раунда
+        self.paid = 0
+
+    def value(self):
+        return hand_value(self.cards)
+
+    def view(self):
+        total, soft = self.value()
+        return {"cards": list(self.cards), "bet": self.bet, "value": total, "soft": soft and total < 21,
+                "done": self.done, "split": self.split, "doubled": self.doubled,
+                "blackjack": is_blackjack(self.cards, self.split), "result": self.result, "paid": self.paid}
+
+
+class Seat:
+    def __init__(self, pid, name, avatar=None):
+        self.pid, self.name, self.avatar = pid, name, avatar
+        self.token = secrets.token_hex(16)     # для обмена секретами башмака (как место в покере)
+        self.bet = 0                    # ставка на следующий раунд (пока только намерение, баланс не тронут)
+        self.last_bet = 0               # для «Repeat bet»
+        self.hands = []                 # руки в этом раунде (пусто — не играет)
+        self.insurance = None           # None — не спрашивали / не ответил; 0 — отказался; N — купил
+        self.charged = 0                # сколько списано в этом раунде (ставки, double, split, страховка)
+        self.stake = 0                  # начальная ставка этого раунда
+        self.online = True
+        self.offline_since = None
+        self.grace = OFFLINE_GRACE
+        self.leaving = False            # встанет после раунда
+
+    @property
+    def playing(self):
+        return bool(self.hands)
+
+
+class Table:
+    """Общий стол блэкджека. Фазы: idle → betting → (shuffle) → insurance? → turns → dealer → done → betting …"""
+
+    def __init__(self, code, bank, name="Blackjack", min_bet=100, max_bet=100_000, step=100, seats=SEATS,
+                 rand=secrets.token_bytes):
+        self.code, self.bank, self.name = code, bank, name
+        self.min_bet, self.max_bet, self.step = min_bet, max_bet, step
+        self.seats = [None] * seats
+        self.rand = rand
+        self.phase = "idle"
+        self.deadline = None
+        self.round_no = 0
+        self.ref = None                 # "bj1:17" — им подписаны все движения денег раунда
+        self.dealer = []                # карты крупье; вторая закрыта, пока hole_shown = False
+        self.hole_shown = False
+        self.turn = None                # (место, номер руки), чей ход
+        self.n = 0                      # номер хода: двойной клик и старая вкладка присылают старый номер
+        self.shoe = None
+        self.shoe_no = 0
+        self.shuffle = None             # перемешка, которая идёт сейчас (обмен секретами)
+        self.aborted = []               # отменённые перемешки для следующего башмака
+        self.round_cards = []           # (место в башмаке, карта) этого раунда
+        self.history = collections.deque(maxlen=HISTORY)
+        self.proofs = collections.OrderedDict()    # id башмака -> доказательство (только закрытые)
+        self.version = 0                # меняется при каждом изменении — сервер по нему понимает, что пора разослать
+
+    # ---------- места ----------
+    def seat_of(self, pid):
+        for i, s in enumerate(self.seats):
+            if s is not None and s.pid == pid:
+                return i
+        return None
+
+    def players(self):
+        return [s for s in self.seats if s is not None]
+
+    def sit(self, pid, name, seat=None, avatar=None):
+        """Сесть. Посреди раунда можно: играешь со следующего. Возвращает (место, ошибка)."""
+        if self.seat_of(pid) is not None:
+            return None, "You are already at this table."
+        if seat is None:
+            seat = next((i for i, s in enumerate(self.seats) if s is None), None)
+            if seat is None:
+                return None, "The table is full."
+        if not isinstance(seat, int) or isinstance(seat, bool) or not 0 <= seat < len(self.seats):
+            return None, "No such seat."
+        if self.seats[seat] is not None:
+            return None, "This seat is taken."
+        self.seats[seat] = Seat(pid, name, avatar)
+        self.version += 1
+        return seat, None
+
+    def leave(self, pid, now):
+        """Встать. Если идёт его рука — встанет после раунда (руки — Stand, деньги на столе доиграют)."""
+        i = self.seat_of(pid)
+        if i is None:
+            return "You are not at this table."
+        s = self.seats[i]
+        s.bet = 0
+        if s.playing:
+            self._leaving(i, now)
+        else:
+            self.seats[i] = None
+        self.version += 1
+        return None
+
+    def set_online(self, pid, online, now, grace=None):
+        """Сервер говорит, есть ли у игрока хоть одна вкладка сайта. Нет дольше grace секунд — встаёт."""
+        i = self.seat_of(pid)
+        if i is None:
+            return
+        s = self.seats[i]
+        if online:
+            s.online, s.offline_since = True, None
+        elif s.online:
+            s.online, s.offline_since = False, now
+        if grace is not None:
+            s.grace = grace
+
+    # ---------- действия игрока ----------
+    def act(self, pid, msg, now):
+        """Действие из браузера: {"type": bet|insurance|hit|stand|double|split, ...}. Возвращает текст ошибки или None.
+        Деньги: сначала банк записывает списание, потом меняется стол. Не хватило — ничего не поменялось."""
+        if not isinstance(msg, dict):
+            return "Bad request."
+        kind = msg.get("type")
+        i = self.seat_of(pid)
+        if i is None:
+            return "Take a seat first."
+        s = self.seats[i]
+        if kind == "bet":
+            return self._bet(s, msg.get("amount"), now)
+        if kind == "insurance":
+            return self._insurance(s, msg.get("value"), now)
+        if kind in ("hit", "stand", "double", "split"):
+            return self._move(i, kind, msg.get("n"), now)
+        return "Unknown action."
+
+    def _bet(self, s, amount, now):
+        if self.phase not in ("idle", "betting", "done"):
+            return "Wait for the next round."
+        if s.leaving:
+            return "You are leaving this table."
+        if not isinstance(amount, int) or isinstance(amount, bool):
+            return "Enter the bet as a whole number."
+        if amount == 0:
+            s.bet = 0
+            self.version += 1
+            return None
+        if not self.min_bet <= amount <= self.max_bet:
+            return f"Bet {self.min_bet:,} … {self.max_bet:,}."
+        if amount % self.step:
+            return f"The bet must be a multiple of {self.step}."
+        if self.bank.available(s.pid) < amount:
+            return "Not enough balance."
+        s.bet = amount
+        if self.phase == "idle":
+            self.phase, self.deadline = "betting", now + BET_TIME
+        self.version += 1
+        return None
+
+    def _insurance(self, s, value, now):
+        if self.phase != "insurance" or not s.playing or s.insurance is not None:
+            return "Insurance is not offered now."
+        if not isinstance(value, bool):
+            return "Bad request."
+        if value:
+            cost = s.hands[0].bet // 2
+            try:
+                self.bank.charge(self.ref, s.pid, cost, "bj_insurance")
+            except Short:
+                return "Not enough balance."
+            s.insurance, s.charged = cost, s.charged + cost
+        else:
+            s.insurance = 0
+        self.version += 1
+        if all(x.insurance is not None for x in self.players() if x.playing):
+            self._after_insurance(now)
+        return None
+
+    def _move(self, i, kind, n, now):
+        if self.phase != "turns" or not self.turn or self.turn[0] != i:
+            return "It is not your turn."
+        if n != self.n or isinstance(n, bool):
+            return "It is not your turn."        # старый номер хода: двойной клик или вторая вкладка
+        s = self.seats[i]
+        h = s.hands[self.turn[1]]
+        if kind == "stand":
+            h.done = True
+        elif kind == "hit":
+            if not can_hit(h.cards, h.split_aces):
+                return "You can't take a card."
+            h.cards.append(self._draw())
+        elif kind == "double":
+            if not can_double(h.cards, h.split_aces):
+                return "You can double only on two cards."
+            try:
+                self.bank.charge(self.ref, s.pid, h.bet, "bj_double")
+            except Short:
+                return "Not enough balance."
+            s.charged += h.bet
+            h.bet *= 2
+            h.doubled = True
+            h.cards.append(self._draw())
+            h.done = True
+        elif kind == "split":
+            if not can_split(h.cards, h.split_aces, len(s.hands)):
+                return "You can't split this hand."
+            try:
+                self.bank.charge(self.ref, s.pid, h.bet, "bj_split")
+            except Short:
+                return "Not enough balance."
+            s.charged += h.bet
+            aces = h.cards[0][0] == "A"
+            other = Hand(h.bet, [h.cards.pop()], split=True, split_aces=aces)
+            h.split, h.split_aces = True, aces
+            s.hands.insert(self.turn[1] + 1, other)
+            h.cards.append(self._draw())
+            other.cards.append(self._draw())
+        self.n += 1
+        self.version += 1
+        self._advance(now)
+        return None
+
+    # ---------- ход раунда ----------
+    def _draw(self):
+        card = self.shoe.draw()
+        self.round_cards.append((self.shoe.pos - 1, card))
+        return card
+
+    def tick(self, now):
+        """Таймеры. Сервер зовёт 4 раза в секунду. Сбой внутри раунда — раунд отменён, ставки вернули."""
+        try:
+            self._tick(now)
+        except ShoeEmpty:
+            self.void("shoe", now)
+
+    def _tick(self, now):
+        self._drop_offline(now)
+        late = self.deadline is not None and now >= self.deadline
+        if self.phase == "betting":
+            seated = [s for s in self.players() if not s.leaving]
+            if late or (seated and all(s.bet for s in seated)):
+                if not any(s.bet for s in seated):
+                    self._idle()
+                elif self.shoe is None or self.shoe.done:
+                    self._start_shuffle(now)
+                else:
+                    self._deal(now)
+        elif self.phase == "shuffle":
+            phase = self.shuffle.step(now)
+            if phase == "ready":
+                self.shoe_no += 1
+                self.shoe = Shoe(self.shuffle.cards(), self.shoe_no, self.shuffle)
+                self.shoe.aborted, self.aborted = self.aborted, []
+                self.shuffle = None
+                self.bank.shoe_open(self.shoe.record(self.code))
+                self._deal(now)
+            elif phase == "aborted":
+                silent = self.shuffle.silent()
+                self.aborted.append({"reason": "seed not revealed: " + ", ".join(self.shuffle.people[x]["name"] for x in silent)})
+                self._start_shuffle(now, excluded={self.shuffle.people[x]["token"] for x in silent})
+            if phase:
+                self.version += 1
+        elif self.phase == "insurance" and late:
+            for s in self.players():
+                if s.playing and s.insurance is None:
+                    s.insurance = 0
+            self._after_insurance(now)
+        elif self.phase == "turns" and late:
+            i, k = self.turn
+            self.seats[i].hands[k].done = True             # время вышло — Stand
+            self.n += 1
+            self.version += 1
+            self._advance(now)
+        elif self.phase == "dealer" and late:
+            if self._dealer_draws() and dealer_hits(self.dealer):
+                self.dealer.append(self._draw())
+                self.deadline = now + DEALER_STEP
+                self.version += 1
+            else:
+                self._settle(now)
+        elif self.phase == "done" and late:
+            self._after_round(now)
+
+    def _idle(self):
+        self.phase, self.deadline = "idle", None
+        self.version += 1
+
+    def _drop_offline(self, now):
+        for i, s in enumerate(self.seats):
+            if s is not None and not s.online and s.offline_since is not None and now - s.offline_since >= s.grace:
+                if s.playing:
+                    if not s.leaving:
+                        s.bet = 0
+                        self._leaving(i, now)
+                        self.version += 1
+                else:
+                    self.seats[i] = None
+                    self.version += 1
+
+    def _leaving(self, i, now):
+        """Встаёт посреди раунда: страховки нет, руки — Stand (если сейчас его ход — сразу дальше)."""
+        s = self.seats[i]
+        s.leaving = True
+        if self.phase == "insurance" and s.insurance is None:
+            s.insurance = 0
+            if all(x.insurance is not None for x in self.players() if x.playing):
+                self._after_insurance(now)
+        elif self.phase == "turns" and self.turn and self.turn[0] == i:
+            self._advance(now)
+
+    def _start_shuffle(self, now, excluded=()):
+        """Новый башмак: обмен секретами с теми, кто сидит (кто офлайн — за него секрет делает сервер)."""
+        people = {i: {"token": s.token, "name": s.name, "online": s.online} for i, s in enumerate(self.seats) if s is not None}
+        self.shuffle = fair.ShoeShuffle(self.code, self.shoe_no + 1, people, now, rand=self.rand, excluded=excluded)
+        self.phase, self.deadline = "shuffle", None
+        self.version += 1
+
+    def _deal(self, now):
+        """Конец ставок: списать все ставки ОДНОЙ записью в банке, потом раздать."""
+        bettors = [s for s in self.players() if s.bet and not s.leaving]
+        for s in bettors[:]:
+            if self.bank.available(s.pid) < s.bet:      # успел потратить (кэш-стол) — без него
+                s.bet = 0
+                bettors.remove(s)
+        self.round_no += 1
+        self.ref = f"{self.code}:{self.round_no}"
+        while bettors:
+            moves = [(s.pid, -s.bet, "bj_bet") for s in bettors]
+            try:
+                self.bank.open_round(self.ref, moves, {"table": self.code, "round": self.round_no, "shoe": self.shoe.no,
+                                                       "shoe_id": self.shoe.info()["id"]})
+                break
+            except Short as e:
+                for s in bettors:
+                    if s.pid == e.pid:
+                        s.bet = 0
+                bettors = [s for s in bettors if s.bet]
+        if not bettors:
+            self.round_no -= 1
+            self.ref = None
+            self._idle()
+            return
+        self.round_cards = []
+        self.dealer, self.hole_shown, self.turn = [], False, None
+        for s in bettors:
+            s.hands = [Hand(s.bet)]
+            s.stake = s.bet
+            s.charged, s.insurance = s.bet, None
+            s.last_bet, s.bet = s.bet, 0
+        for _ in range(2):                              # по карте каждому по кругу, потом крупье; и ещё раз
+            for s in self.seats:
+                if s is not None and s.playing:
+                    s.hands[0].cards.append(self._draw())
+            self.dealer.append(self._draw())
+        for s in bettors:
+            if is_blackjack(s.hands[0].cards):
+                s.hands[0].done = True
+        self.version += 1
+        if self.dealer[0][0] == "A":
+            self.phase, self.deadline = "insurance", now + INSURANCE_TIME
+            for s in bettors:
+                if s.leaving or not s.online:
+                    s.insurance = 0
+            if all(s.insurance is not None for s in bettors):
+                self._after_insurance(now)
+        else:
+            self._after_insurance(now)
+
+    def _after_insurance(self, now):
+        """Крупье подглядывает (туз или десятка). Блэкджек — раунд кончился сразу; нет — ходят игроки."""
+        if dealer_peeks(self.dealer[0]) and is_blackjack(self.dealer):
+            self.hole_shown = True
+            self._settle(now)
+            return
+        self.turn = None
+        self._advance(now)
+
+    def _advance(self, now):
+        """Следующая рука, которой нужно решение (места по порядку, руки после split по порядку)."""
+        for i, s in enumerate(self.seats):
+            if s is None or not s.playing:
+                continue
+            for k, h in enumerate(s.hands):
+                if h.done:
+                    continue
+                if s.leaving or not can_hit(h.cards, h.split_aces):
+                    h.done = True                       # 21, разделённые тузы или ушёл — Stand сам
+                    continue
+                self.phase, self.turn, self.deadline = "turns", (i, k), now + TURN_TIME
+                self.version += 1
+                return
+        self.phase, self.turn = "dealer", None
+        self.hole_shown = True
+        self.deadline = now + DEALER_STEP
+        self.version += 1
+
+    def _dealer_draws(self):
+        """Крупье добирает, только если есть живая рука: не перебор и не блэкджек (его платят сразу)."""
+        return any(not busted(h.cards) and not is_blackjack(h.cards, h.split)
+                   for s in self.players() if s.playing for h in s.hands)
+
+    def _settle(self, now):
+        """Выплаты одной записью в банке, итог в историю."""
+        self.hole_shown = True
+        moves, seats = [], []
+        for i, s in enumerate(self.seats):
+            if s is None or not s.playing:
+                continue
+            got = 0
+            for h in s.hands:
+                h.paid = payout(h.cards, h.bet, self.dealer, h.split)
+                h.result = outcome(h.cards, h.bet, self.dealer, h.split)
+                got += h.paid
+            ins = insurance_payout(s.insurance or 0, self.dealer)
+            got += ins
+            if got:
+                moves.append((s.pid, got, "bj_win"))
+            seats.append({"seat": i, "pid": s.pid, "name": s.name, "bet": s.stake,
+                          "insurance": s.insurance or 0, "insurance_paid": ins, "charged": s.charged, "paid": got,
+                          "net": got - s.charged,
+                          "hands": [{"cards": list(h.cards), "bet": h.bet, "split": h.split, "doubled": h.doubled,
+                                     "paid": h.paid, "result": h.result} for h in s.hands]})
+        result = {"ref": self.ref, "no": self.round_no, "t": time.time(), "shoe": self.shoe.no,
+                  "shoe_id": self.shoe.info()["id"], "dealer": list(self.dealer), "seats": seats,
+                  "cards": [list(x) for x in self.round_cards]}
+        self.bank.close_round(self.ref, moves, result)
+        self.history.append(result)
+        self.ref = None                 # раунд закрыт: отменять больше нечего
+        self.phase, self.deadline, self.turn = "done", now + RESULT_TIME, None
+        self.version += 1
+
+    def _after_round(self, now):
+        """Итог показали: убрать руки, отпустить ушедших, закрыть башмак за пластиковой картой, ставки на следующий."""
+        for i, s in enumerate(self.seats):
+            if s is None:
+                continue
+            s.hands, s.insurance, s.charged = [], None, 0
+            if s.leaving:
+                self.seats[i] = None
+        self.dealer, self.hole_shown, self.ref = [], False, None
+        if self.shoe is not None and self.shoe.done:
+            self._close_shoe()
+        if any(not s.leaving for s in self.players()):
+            self.phase, self.deadline = "betting", now + BET_TIME
+        else:
+            self._idle()
+        self.version += 1
+
+    def _close_shoe(self):
+        proof = self.shoe.proof()
+        if proof:
+            self.bank.shoe_close(proof)
+            self.proofs[proof["id"]] = proof
+            while len(self.proofs) > SHOES_KEEP:
+                self.proofs.popitem(last=False)
+        self.shoe = None
+
+    def void(self, reason, now=None):
+        """Раунд отменён (сбой, башмак кончился, стол закрывают): банк возвращает всё, что списал с этим ref.
+        Башмак закрываем: его можно проверить до этого места."""
+        if self.ref is not None:
+            self.bank.void_round(self.ref)
+            self.history.append({"ref": self.ref, "no": self.round_no, "t": time.time(), "void": reason,
+                                 "shoe": self.shoe.no if self.shoe else None})
+        for i, s in enumerate(self.seats):
+            if s is not None:
+                s.hands, s.insurance, s.charged = [], None, 0
+                if s.leaving:
+                    self.seats[i] = None
+        self.dealer, self.hole_shown, self.turn, self.ref = [], False, None, None
+        if self.shoe is not None:
+            self._close_shoe()
+        self.shuffle = None
+        now = time.time() if now is None else now
+        self.phase, self.deadline = ("betting", now + BET_TIME) if self.players() else ("idle", None)
+        self.version += 1
+
+    # ---------- что видят браузеры ----------
+    def view(self, pid=None, now=None):
+        """Состояние для браузера. Закрытая карта крупье — "back", пока её не открыли. Ставки, карты, ходы — всем."""
+        now = time.time() if now is None else now
+        me = self.seat_of(pid) if pid is not None else None
+        dealer = list(self.dealer)
+        if len(dealer) > 1 and not self.hole_shown:
+            dealer[1] = "back"
+        shown = [c for c in dealer if c != "back"]
+        seats = []
+        for i, s in enumerate(self.seats):
+            if s is None:
+                seats.append(None)
+                continue
+            seats.append({"pid": s.pid, "name": s.name, "avatar": s.avatar, "bet": s.bet, "last_bet": s.last_bet,
+                          "insurance": s.insurance, "online": s.online, "leaving": s.leaving,
+                          "hands": [h.view() for h in s.hands]})
+        data = {
+            "code": self.code, "name": self.name, "phase": self.phase, "round": self.round_no, "n": self.n,
+            "left": max(0.0, round(self.deadline - now, 1)) if self.deadline is not None else None,
+            "min": self.min_bet, "max": self.max_bet, "step": self.step, "seats": seats, "me": me,
+            "dealer": {"cards": dealer, "value": hand_value(shown)[0] if shown else 0},
+            "turn": list(self.turn) if self.turn else None,
+            "shoe": self.shoe.info() if self.shoe else None,
+            "can": self.can(pid),
+        }
+        return data
+
+    def can(self, pid):
+        """Какие кнопки показать игроку (решает всё равно act)."""
+        i = self.seat_of(pid) if pid is not None else None
+        out = {"bet": False, "insurance": False, "hit": False, "stand": False, "double": False, "split": False}
+        if i is None:
+            return out
+        s = self.seats[i]
+        out["bet"] = self.phase in ("idle", "betting", "done") and not s.leaving
+        if self.phase == "insurance" and s.playing and s.insurance is None:
+            out["insurance"] = self.bank.available(s.pid) >= s.hands[0].bet // 2
+        if self.phase == "turns" and self.turn and self.turn[0] == i:
+            h = s.hands[self.turn[1]]
+            money = self.bank.available(s.pid) >= h.bet
+            out.update(hit=can_hit(h.cards, h.split_aces), stand=True,
+                       double=money and can_double(h.cards, h.split_aces),
+                       split=money and can_split(h.cards, h.split_aces, len(s.hands)))
+        return out
+
+    def seated(self):
+        """Сколько людей за столом (для /api/health: не обновлять сайт посреди раунда)."""
+        return len(self.players())
+
+    def busy(self):
+        """Идёт раунд с деньгами на столе."""
+        return self.ref is not None
