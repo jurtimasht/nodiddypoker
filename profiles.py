@@ -398,6 +398,18 @@ async def slow_check(password, stored):
     return await asyncio.to_thread(password_ok, password, stored)
 
 
+def next_pid():
+    """Номер нового игрока — больше всех, что когда-либо были. SQLite сам дал бы номер удалённого последним игрока
+    (MAX(id) + 1), и тогда его старые строки журнала баланса (chip_moves; в казино — bj_bets) достались бы новому:
+    журнал нового «не сходился» бы с балансом. Удалённые номера не используются снова.
+    (AUTOINCREMENT не взяли: таблицу profiles на живой базе пришлось бы пересобирать, а счёт он начал бы с нынешнего
+    MAX(id) — номер игрока, удалённого раньше, всё равно мог бы повториться. Журналы помнят все номера.)"""
+    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('chip_moves', 'bj_bets')")]
+    parts = ["SELECT MAX(id) AS m FROM profiles"] + [f"SELECT MAX(pid) FROM {t}" for t in sorted(tables)]
+    row = db.execute(f"SELECT MAX(m) FROM ({' UNION ALL '.join(parts)})").fetchone()
+    return (row[0] or 0) + 1
+
+
 async def register(name, password, invite, owner=False):
     """Новый аккаунт. Возвращает (профиль, ключ входа, ошибка). Хозяину код приглашения не нужен."""
     if not owner and not invite_ok(invite):
@@ -414,8 +426,8 @@ async def register(name, password, invite, owner=False):
         return None, None, "That nickname is taken."
     hashed = await slow_hash(password)
     try:
-        cur = db.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, ?, ?)",
-                         (name, name.casefold(), hashed, time.time()))
+        cur = db.execute("INSERT INTO profiles (id, name, name_key, password, created) VALUES (?, ?, ?, ?, ?)",
+                         (next_pid(), name, name.casefold(), hashed, time.time()))
     except sqlite3.IntegrityError:
         return None, None, "That nickname is taken."
     db.execute("INSERT INTO stats (pid) VALUES (?)", (cur.lastrowid,))

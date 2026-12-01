@@ -2899,6 +2899,31 @@ def casino_store():
           "номера после перезапуска, зерно сервера скрыто до конца башмака: OK")
 
 
+async def pid_not_reused():
+    """Новый игрок не получает номер удалённого: иначе старые строки журнала баланса (chip_moves) удалённого
+    достались бы новому, и его журнал не сходился бы с балансом."""
+    P = server.profiles
+    server.fails.clear()
+    async with TestClient(TestServer(server.make_app())) as c:
+        async def account(name):
+            r = await c.post("/api/register", json={"name": name, "password": "secret12", "invite": "Royal Flush"})
+            assert r.status == 200, await r.text()
+            return P.by_name(name)["id"]
+        a = await account("IdOld")
+        assert a == max(r[0] for r in P.db.execute("SELECT id FROM profiles")), "самый новый"
+        P.wallet_get(a)                                   # стартовые фишки — строка журнала
+        P.wallet_owner("grant", "test", a, 777)
+        P.delete_profile(a)
+        assert P.db.execute("SELECT COUNT(*) FROM chip_moves WHERE pid = ?", (a,)).fetchone()[0] >= 2
+        b = await account("IdNew")
+        assert b > a, (a, b)
+        assert P.db.execute("SELECT COUNT(*) FROM chip_moves WHERE pid = ?", (b,)).fetchone()[0] == 0, "чужой журнал"
+        P.wallet_get(b)
+        assert P.wallet_audit()["journal_ok"], P.wallet_audit()
+        P.delete_profile(b)
+    print("номер удалённого игрока новому не достаётся, журнал баланса нового сходится: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -2939,6 +2964,7 @@ def main():
     asyncio.run(lobby_sit())
     asyncio.run(wallet_offload())
     rescale_script()
+    asyncio.run(pid_not_reused())
     casino_store()
     asyncio.run(mtt_admin_role())
     asyncio.run(mtt_edit_and_currency())
