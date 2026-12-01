@@ -139,7 +139,7 @@ function tableRow(t, opts = {}) {
   go.onclick = (event) => {
     if (here) return;
     if (full) { event.preventDefault(); toast("This table is full."); }
-    else if (tablesFull()) { event.preventDefault(); toast(TOO_MANY); }
+    else if (tablesFull()) { event.preventDefault(); toast(tooMany()); }
   };
   row.append(info, who, go);
   return row;
@@ -255,14 +255,15 @@ function renderMe(me) {
 const factor = (v) => v.toFixed(1);                // Diddy points (бывший Diddy factor): всегда один знак после точки
 
 // Полоса «Вы сидите за столом» — на всех вкладках
-// ---------- My tables: все мои места (до 4, кэш + турнир) ----------
+// ---------- My tables: все мои места (до 8, кэш + турнир) ----------
 // Сводку присылает сервер по сокету лобби (my_tables) — свежая, с «твой ход» и секундами; до неё — из api/lobby.
 let myLive = null, myLiveAt = 0;
 const myList = () => myLive || (data && data.my) || [];
-const maxTables = () => (data && data.max_tables) || 4;
+const maxTables = () => (data && data.max_tables) || 8;
 const seatedAt = (code) => myList().some((x) => x.code === code);
 const tablesFull = () => myList().length >= maxTables();
-const TOO_MANY = "You can play at most 4 tables at once. Leave one first.";
+// текст с числом из сервера (MAX_TABLES), перевод — шаблон в i18n.js
+const tooMany = () => `You can play at most ${maxTables()} tables at once. Leave one first.`;
 // ---------- столы в своих окнах ----------
 // На компьютере стол сразу открывается окном 960×720 (имя ndp-<код>, у турнира ndp-mtt-<номер турнира>), лобби остаётся лобби.
 // Окна — единственный режим (настройки больше нет). Браузер не дал открыть окно без нажатия — плашка «стол готов — Open».
@@ -352,7 +353,7 @@ function renderSeatbar() {
   const list = [...myList()].sort((a, b) => (b.my_turn - a.my_turn) || ((a.left || 99) - (b.left || 99)));
   const box = $("seatbar");
   box.hidden = !list.length;
-  document.body.classList.toggle("is-seated", tablesFull());          // 4 из 4 — Quick seat прячется
+  document.body.classList.toggle("is-seated", tablesFull());          // все слоты заняты — Quick seat прячется
   if (!list.length) return;
   $("mtcount").textContent = `${list.length}/${maxTables()}`;
   $("mtnote").textContent = tablesFull() ? "Table limit reached — leave one to join another" : "";
@@ -648,7 +649,7 @@ let sitSeq = 0;
 const sitWait = new Map();               // номер запроса -> {code, win, timer}
 const AOF_NOASK = "poker-aof-noask";
 function sitClick(t) {
-  if (tablesFull()) { toast(TOO_MANY); return; }
+  if (tablesFull()) { toast(tooMany()); return; }
   if (t.aof && load(AOF_NOASK) && (!wal || wal.balance >= t.min_buyin)) { doSit(t, t.min_buyin); return; }   // «больше не спрашивать»
   openSit(t);
 }
@@ -835,7 +836,7 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();
   const t = data && data.tables.find((x) => x.id === a.dataset.sit);
   if (t) sitClick(t);
-  else toast(tablesFull() ? TOO_MANY : "All tables are full.");
+  else toast(tablesFull() ? tooMany() : "All tables are full.");
 }, true);
 document.addEventListener("keydown", (event) => { if (event.key === "Escape" && $("lsit") && !$("lsit").hidden) closeSit(); });
 
@@ -871,7 +872,7 @@ function renderOnline(me) {
         if (here) return;
         event.preventDefault();
         if (full) toast("This table is full.");
-        else if (tablesFull()) toast(TOO_MANY);
+        else if (tablesFull()) toast(tooMany());
         else if (t.mtt || isMttCode(t.id)) openTable(t.id, true, true);
         else sitClick(t);                                  // сесть к другу — то же окно «Take a seat»
       };

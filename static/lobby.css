@@ -745,7 +745,7 @@ details.struct summary { cursor: pointer; color: var(--accent-2); font-weight: 7
   .lbl { font-size: 30px; }
 }
 
-/* --- My tables: все мои места (до 4, кэш + турнир), на всех вкладках лобби --- */
+/* --- My tables: все мои места (до 8, кэш + турнир), на всех вкладках лобби --- */
 .mytables {
   max-width: 1208px; margin: 14px auto 0; padding: 12px 14px 8px; border-radius: 18px;
   background: linear-gradient(90deg, #9d6bff1a, #e0283a1a), #120d1f; border: 1px solid #ff5a6a66;

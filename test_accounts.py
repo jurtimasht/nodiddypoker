@@ -508,14 +508,16 @@ async def holds():
 
 
 async def multi_tables():
-    """Мультитейблинг: до 4 столов сразу (кэш + турнир). Запись в турнир занимает слот, старт никого не поднимает."""
+    """Мультитейблинг: до MAX_TABLES (8) столов сразу (кэш + турнир). Запись в турнир занимает слот, старт никого не поднимает."""
     import tournament
     server.fails.clear()
     server.MTTS.clear()
     for t in server.TABLES.values():
         for p in t.players():
             t.remove_player(p)
-    cash = list(server.TABLES.values())[:5]
+    N = server.MAX_TABLES
+    cash = list(server.TABLES.values())[:N + 1]
+    assert len(cash) == N + 1, "для теста нужно больше кэш-столов в config.example.json"
     async with TestClient(TestServer(server.make_app())) as c:
         async def account(name):
             r = await c.post("/api/register", json={"name": name, "password": "secret12", "invite": "Royal Flush"})
@@ -538,23 +540,23 @@ async def multi_tables():
             return ws, await answer(ws)
 
         tabs = []
-        for t in cash[:4]:
+        for t in cash[:N]:
             ws, m = await sit(t)
             assert m["type"] == "token", (t.code, m)
             tabs.append(ws)
-        assert server.slots(pid) == 4
-        ws5, m = await sit(cash[4])
-        assert m["type"] == "error" and "at most 4" in m["text"], m
+        assert server.slots(pid) == N
+        ws5, m = await sit(cash[N])
+        assert m["type"] == "error" and f"at most {N}" in m["text"], m
         await ws5.close()
         ws_again, m = await sit(cash[0])
         assert m["type"] == "error" and "already" in m["text"], "дважды за один стол — нельзя"
         await ws_again.close()
         await asyncio.sleep(0.15)
-        holds_ok("4 стола")
-        assert all(any(p.pid == pid for p in t.players()) for t in cash[:4])
+        holds_ok(f"{N} столов")
+        assert all(any(p.pid == pid for p in t.players()) for t in cash[:N])
         r = await c.get("/api/lobby", headers={"X-Profile": tok})
         lob = await r.json()
-        assert lob["slots"] == 4 and lob["max_tables"] == 4 and sorted(x["code"] for x in lob["my"]) == sorted(t.code for t in cash[:4])
+        assert lob["slots"] == N and lob["max_tables"] == N and sorted(x["code"] for x in lob["my"]) == sorted(t.code for t in cash[:N])
         # «Sit out all» из лобби: отошёл на всех столах сразу, и обратно
         lw = await c.ws_connect("/ws")
         await lw.send_json({"type": "hello", "profile": tok, "lobby": True})
@@ -569,8 +571,8 @@ async def multi_tables():
         try:
             await lw.send_json({"type": "away_all", "value": True})
             await asyncio.sleep(0.2)
-            mine = [p for t in cash[:4] for p in t.players() if p.pid == pid]
-            assert len(mine) == 4 and all(p.away for p in mine) and calls.count(None) == 1
+            mine = [p for t in cash[:N] for p in t.players() if p.pid == pid]
+            assert len(mine) == N and all(p.away for p in mine) and calls.count(None) == 1
             await lw.send_json({"type": "away_all", "value": True})       # уже отошёл везде — ничего не рассылаем
             await asyncio.sleep(0.2)
             assert calls.count(None) == 1, "away_all без изменений разослал столы"
@@ -592,7 +594,7 @@ async def multi_tables():
             pass
         assert 0 < got <= server.MSG_PER_SECOND, got
         await lw.close()
-        # турнир: при 4 кэш-столах записаться нельзя; встал из-за одного — можно
+        # турнир: при N кэш-столах записаться нельзя; встал из-за одного — можно
         cfg = tournament.default_config(stack=1000, seats=3, level_seconds=60, turn_seconds=15, rebuy_level=5, late_reg_level=5)
         r = await c.post("/api/mtt/admin", json={"action": "create", "name": "Multi", "config": cfg}, headers=OWNER)
         tid = (await r.json())["id"]
@@ -602,29 +604,29 @@ async def multi_tables():
             r = await c.post(f"/api/mtt/{tid}/{action}", json={}, headers={"X-Profile": token})
             return r.status, await r.json()
         st, r = await player("register")
-        assert st == 409 and "at most 4" in r["error"], r
-        await tabs[3].send_json({"type": "leave"})
-        await answer(tabs[3])
+        assert st == 409 and f"at most {N}" in r["error"], r
+        await tabs[N - 1].send_json({"type": "leave"})
+        await answer(tabs[N - 1])
         await asyncio.sleep(0.15)
-        assert server.slots(pid) == 3
-        assert (await player("register"))[0] == 200 and server.slots(pid) == 4, "запись заняла слот"
-        _, m = await sit(cash[3])
-        assert m["type"] == "error" and "at most 4" in m["text"], "3 кэша + запись = 4"
+        assert server.slots(pid) == N - 1
+        assert (await player("register"))[0] == 200 and server.slots(pid) == N, "запись заняла слот"
+        _, m = await sit(cash[N - 1])
+        assert m["type"] == "error" and f"at most {N}" in m["text"], "N-1 кэшей + запись = N"
         assert (await player("register", tok2))[0] == 200
         # старт: с кэш-столов никого не поднимаем
         assert (await c.post("/api/mtt/admin", json={"action": "start", "id": tid}, headers=OWNER)).status == 200
         await asyncio.sleep(0.3)
-        assert sum(1 for t in cash[:3] for p in t.players() if p.pid == pid and not p.leaving) == 3
-        assert server.featured_mtt().find(pid=pid).status == "playing" and server.slots(pid) == 4
-        holds_ok("турнир + 3 кэша")
-        # вылетел — слот свободен; ребай снова занимает (при 4 занятых — нельзя)
+        assert sum(1 for t in cash[:N - 1] for p in t.players() if p.pid == pid and not p.leaving) == N - 1
+        assert server.featured_mtt().find(pid=pid).status == "playing" and server.slots(pid) == N
+        holds_ok("турнир + N-1 кэшей")
+        # вылетел — слот свободен; ребай снова занимает (при N занятых — нельзя)
         e = server.featured_mtt().find(pid=pid)
         e.status = "out"
-        assert server.slots(pid) == 3
-        _, m = await sit(cash[3])
-        assert m["type"] == "token", "вылетел из турнира — сел за 4-й кэш"
+        assert server.slots(pid) == N - 1
+        _, m = await sit(cash[N - 1])
+        assert m["type"] == "token", "вылетел из турнира — сел за N-й кэш"
         st, r = await player("rebuy")
-        assert st == 409 and "at most 4" in r["error"], r
+        assert st == 409 and f"at most {N}" in r["error"], r
         e.status = "playing"
         assert (await c.post("/api/mtt/admin", json={"action": "cancel", "id": tid}, headers=OWNER)).status == 200
         for ws in tabs:

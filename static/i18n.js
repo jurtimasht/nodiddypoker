@@ -415,13 +415,12 @@
     "Are you sure?": "Ты уверен?", "Leave": "Встать", "Reset": "Сбросить", "Install": "Установить", "Remove": "Убрать",
     "Copy text": "Скопировать", "Copied ✓": "Скопировано ✓", "Invite friends": "Позвать друзей",
     "Something went wrong": "Что-то пошло не так", "Start new count": "Начать новый подсчёт",
-    // несколько столов (до 4): My tables в лобби, окна столов, «твой ход на другом столе»
+    // несколько столов (до 8): My tables в лобби, окна столов, «твой ход на другом столе»
     "My tables": "Мои столы", "Sit out all": "Отойти везде", "I'm back on all": "Вернуться везде",
     "Table limit reached — leave one to join another": "Больше столов нельзя — встань из-за одного, чтобы сесть за другой",
     "Your turn": "Твой ход", "Waiting": "Ждёт", "Sitting out": "Отошёл", "Signed up": "Записан", "starts soon": "скоро старт",
     "Open": "Открыть", "⧉ Pop out": "⧉ В окно", "Pop out": "В окно", "Your turn at": "Твой ход за столом",
     "Open this table in its own window (this tab goes back to the lobby)": "Открыть этот стол в отдельном окне (эта вкладка вернётся в лобби)",
-    "You can play at most 4 tables at once. Leave one first.": "Можно играть максимум за 4 столами сразу. Сначала встань из-за одного.",
     "Window is small — drag its edge to make it bigger": "Окно маленькое — потяни за край, чтобы увеличить",
     "Too many open tabs. Close some and reload this one.": "Слишком много открытых вкладок. Закрой лишние и обнови эту.",
     "You are already at this table.": "Ты уже за этим столом.",
@@ -487,6 +486,7 @@
     return `${n} ${k > 10 && k < 20 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many}`;
   };
   const PATTERNS = [
+    [/^You can play at most (\d+) tables at once\. Leave one first\.$/, (m) => `Можно играть максимум за ${m[1]} столами сразу. Сначала встань из-за одного.`],
     [/^stack back to ([\d,]+)$/, (m) => `стек снова ${m[1]}`],
     [/^Auto offload on · keeps ([\d,]+)$/, (m) => `Автовывод включён · держит ${m[1]}`],
     // лобби 2026-11-29
