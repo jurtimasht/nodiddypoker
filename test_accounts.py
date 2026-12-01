@@ -3052,11 +3052,17 @@ async def casino_server():
             adm = await (await c.get("/api/wallet/admin?casino=0", headers=OWNER)).json()
             assert adm["casino"] and not adm["bj_audit"]["bad"] and not any(m["reason"].startswith("bj_") for m in adm["moves"])
             # второй раунд — сервер останавливается посреди него: ставка вернулась сразу
-            await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("betting", "idle"), "нет приёма ставок", 10)
-            before = P.wallet_get(pid)["balance"]
-            await ws.send_json({"type": "bet", "amount": 5000, "seat": 2})
-            await ws.send_json({"type": "bet", "amount": 5000, "seat": 5})
-            await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("insurance", "turns", "dealer"), "второй раунд", 12)
+            # блэкджек крупье при десятке сверху (~2.4 %) кончает раунд сразу, без «середины» — тогда ещё раунд
+            for _ in range(6):
+                await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("betting", "idle"), "нет приёма ставок", 10)
+                before = P.wallet_get(pid)["balance"]
+                await ws.send_json({"type": "bet", "amount": 5000, "seat": 2})
+                await ws.send_json({"type": "bet", "amount": 5000, "seat": 5})
+                await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("insurance", "turns", "dealer", "done"),
+                            "второй раунд", 12)
+                if t.phase in ("insurance", "turns", "dealer"):
+                    break
+            assert t.phase in ("insurance", "turns", "dealer"), "шесть раундов подряд кончились сразу"
             ref = t.ref
             assert P.wallet_get(pid)["balance"] == before - 10_000
             await ws.send_json({"type": "bye"})
