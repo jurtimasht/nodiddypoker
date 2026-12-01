@@ -1895,11 +1895,14 @@ const koOut = (seat) => Boolean(koAnim && koAnim.list.some((k) => k.from === sea
 function koBounty(seat, base) {
   if (!koAnim) return base;
   const t = koReduce() ? KO_MS : performance.now() - koAnim.start;
-  if (koAnim.list.some((k) => k.from === seat)) return t >= 1300 ? 0 : Math.round(base * (1 - koEase(koSeg(t, 100, 1300))));   // стекает до 0
+  // пока числа бегут — шаг €0.25 (без «некруглых» центов), в конце — точное число
+  if (t <= 100) return base;                       // ещё не началось — точное число
+  const step = (x) => Math.round(x / 25) * 25;
+  if (koAnim.list.some((k) => k.from === seat)) return t >= 1300 ? 0 : step(base * (1 - koEase(koSeg(t, 100, 1300))));   // стекает до 0
   const mine = koAnim.list.filter((k) => k.to === seat);
   if (!mine.length) return base;
   const after = mine[mine.length - 1].after;
-  return t >= 1300 ? after : Math.round(base + (after - base) * koEase(koSeg(t, 300, 1300)));
+  return t >= 1300 ? after : t <= 300 ? base : step(base + (after - base) * koEase(koSeg(t, 300, 1300)));
 }
 function koPlace(node, layer) {                  // центр и размер элемента в координатах слоя (стол масштабирован)
   const L = layer.getBoundingClientRect(), k = L.width / (layer.offsetWidth || 1), b = node.getBoundingClientRect();
@@ -1939,7 +1942,8 @@ function koFrame() {
         // нижний угол плашки — не на картах; у мест справа — левый угол (иначе штамп уходит за край экрана)
         const right = spot(Number(seat))[0] > 60;
         st.style.left = (right ? fp.x - fp.w / 2 - 4 : fp.x + fp.w / 2 + 4) + "px"; st.style.top = (fp.y + fp.h / 2 - 8) + "px";
-        st.style.transform = `translate(-50%,-50%) rotate(-12deg) scale(${1.8 - 0.8 * koEase(k)})`; st.style.opacity = String(k * (1 - out));
+        const small = document.body.classList.contains("portrait") ? 0.8 : 1;     // телефон: меньше, не на плашку
+        st.style.transform = `translate(-50%,-50%) rotate(-12deg) scale(${(1.8 - 0.8 * koEase(k)) * small})`; st.style.opacity = String(k * (1 - out));
         layer.append(st);
       }
     }

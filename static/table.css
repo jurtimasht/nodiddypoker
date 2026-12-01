@@ -2613,3 +2613,18 @@ body.portrait .rbgone { padding: 8px 10px; gap: 8px; border-radius: 12px; }
 body.portrait .rbgone b { font-size: 13.5px; }
 body.portrait .rbgone span { font-size: 11.5px; }
 body.portrait .rbgone .rb-lob { padding: 6px 10px; font-size: 13px; }
+/* правки дизайнера после проверки (2026-12-01) */
+.rbbox { top: calc(47% + 20px); }                            /* компьютер: не заходит на ставки SB/BB */
+/* телефон: компактнее и посередине между средними и нижними местами (там ≈205 px) — не закрывает плашки и аватары */
+body.portrait .rbbox { top: 51.5%; width: min(260px, 66vw); padding: 10px 12px 13px; gap: 6px; }
+body.portrait .rb-title { font-size: 20px; }
+body.portrait .rb-price { font-size: 13px; }
+body.portrait .rb-ring { width: 44px; height: 44px; }
+body.portrait .rb-ring span { width: 36px; height: 36px; font-size: 17px; }
+body.portrait .rb-go { min-height: 44px; font-size: 16px; }
+body.portrait .rb-leave { min-height: 44px; font-size: 12.5px; }
+/* телефон: моё equity при олл-ине (PKO) — справа от плашки на уровне стека, а не под ярлыком (там оно уходило под ☰);
+   слева от плашки — кнопка 🍅, справа до 💬 места хватает */
+body.portrait .seat.me.pko .plate .eqwrap { top: 50%; left: calc(100% + 6px); right: auto; transform: translateY(-50%); flex-direction: column; }
+/* телефон: «Rebuy in lobby» — от верха нижней панели, над ☰ и 💬 (они на 8–56 px выше панели), сколько бы строк в ней ни было */
+body.portrait .rbgone { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 64px); width: auto; z-index: 40; }
