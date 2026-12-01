@@ -1,23 +1,40 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blackjack — NoDiddyPoker</title>
-<!-- Заглушка (шаг 5 плана казино): страница стола блэкджека появится по макету дизайнера (шаг 6).
-     Сервер отдаёт её, только когда казино включено ("casino": {"enabled": true} в настройке). -->
-<style>
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0812; color: #e6def8;
-         font-family: system-ui, sans-serif; text-align: center; }
-  a { color: #ffd27a; }
-</style>
-<script src="static/i18n.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Blackjack — NoDiddyPoker</title>
+  <link rel="icon" type="image/png" href="static/favicon.png">
+  <meta name="theme-color" content="#0b0812">
+  <link rel="stylesheet" href="static/fonts.css">
+  <link rel="stylesheet" href="static/casino.css">
 </head>
 <body>
-  <main>
-    <h1>Blackjack</h1>
-    <p>The table is being built. Come back soon.</p>
-    <p><a href="./">← Lobby</a></p>
-  </main>
+<!-- Стол блэкджека (макет дизайнера V1 «полукруг», выбор Саши 2026-12-01). Всё внутри рисует casino.js по данным
+     сервера (/ws/casino). Сцена рисуется в своих единицах 1200×640 и масштабируется под окно; панель снизу
+     (на телефоне боком — справа) не масштабируется, чтобы кнопки оставались не меньше 44 px. -->
+<div class="app" id="app">
+  <header class="top">
+    <a class="back" id="back" href="./#casino">← Lobby</a>
+    <span class="ttl" id="ttl"></span>
+    <span class="sp"></span>
+    <span class="bal" id="bal" title="Your balance"></span>
+  </header>
+  <div class="stagewrap" id="wrap"><div class="stage" id="stage"></div></div>
+  <div class="dock" id="dock"></div>
+</div>
+<div class="toastmsg" id="toast" role="status" aria-live="polite" hidden></div>
+<!-- телефон вертикально: стол сделан для телефона боком -->
+<div class="rotate" id="rotate" hidden>
+  <div class="rot-i">📱</div>
+  <h2>Turn your phone sideways</h2>
+  <p>The blackjack table is made for holding the phone horizontally.</p>
+  <button type="button" id="rotatekeep">Play upright anyway</button>
+</div>
+<div class="offline" id="offline" hidden>Connection lost — reconnecting…</div>
+<script src="static/i18n.js"></script>
+<script src="static/fair.js"></script>
+<script src="static/wallet.js"></script>
+<script src="static/casino.js"></script>
 </body>
 </html>

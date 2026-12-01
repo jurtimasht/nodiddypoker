@@ -2992,6 +2992,8 @@ async def casino_server():
             await ws.send_json({"type": "sit", "seat": 5})
             await until(lambda m: m and m.get("type") == "casino" and m["mine"] == [2, 5], "не сел на два места")
             assert server.slots(pid) == 1, "стол казино — один слот, сколько бы мест ни было"
+            lob = await (await c.get("/api/lobby", headers={"X-Profile": tok})).json()
+            assert lob["casino"][0]["here"] is True and len(lob["casino"][0]["seated"]) == 2
             start = P.wallet_get(pid)["balance"]
             await ws.send_json({"type": "bet", "amount": 1000, "seat": 2})
             await ws.send_json({"type": "bet", "amount": 2000, "seat": 5})

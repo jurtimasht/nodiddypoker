@@ -1,0 +1,467 @@
+// NoDiddyPoker — стол блэкджека (вариант V1 «полукруг», выбор Саши 2026-12-01).
+// Вся игра — на сервере (blackjack.py): браузер только показывает состояние и шлёт ходы.
+// Тексты — по-английски; русский даёт i18n.js (словарь). Hit / Stand / Double / Split / Insure — по-английски и в RU.
+"use strict";
+const KEY_PROFILE = "poker-profile";
+const KEY_REPEAT = "poker-bj-repeat";
+const load = (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* приватное окно */ } };
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+const D = (n, plus) => Dw.dAmt(n, plus ? { plus: true } : {});
+const fmt = (n) => Number(n).toLocaleString("en-US");
+const short = (n) => (n >= 1000 && n % 1000 === 0 ? `${n / 1000}k` : fmt(n));
+const CODE = (new URLSearchParams(location.search).get("c") || "bj1").replace(/[^a-z0-9]/g, "").slice(0, 12);
+const SUIT = { s: "♠", h: "♥", d: "♦", c: "♣" };
+const TIMES = { betting: 15, turns: 15, insurance: 8, done: 4 };      // как в blackjack.py (для колец и полосок)
+const CHIPS = [[100, "ch1"], [500, "ch2"], [1000, "ch3"], [5000, "ch4"], [25000, "ch5"], [100000, "ch6"]];
+// места на экране: сервер считает 0…6 по очереди хода, первое ходит справа (как «первая база» в казино)
+const POS = [[1035, 322], [920, 425], [772, 494], [600, 516], [428, 494], [280, 425], [165, 322]];
+const ICON = '<svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect x="4" y="4.5" width="15" height="21" rx="2.8" transform="rotate(-10 11.5 15)" fill="#241938" stroke="#4ee0c2" stroke-width="1.7"/><text x="11.3" y="18.6" text-anchor="middle" transform="rotate(-10 11.5 15)" font-family="Inter Tight" font-weight="900" font-size="9.5" fill="#4ee0c2">21</text><circle cx="22" cy="21.5" r="8.2" fill="#4ee0c2"/><circle cx="22" cy="21.5" r="5.9" fill="none" stroke="#160f26" stroke-width="2" stroke-dasharray="2.4 2.7"/></svg>';
+
+let ws = null, retry = 1000, retryTimer = null;
+let state = null, recvAt = 0, balance = null;
+let selSeat = null;                 // на какое из моих мест сейчас ставлю
+const draft = {};                   // место -> набранная, но ещё не отправленная ставка
+const seen = new Set();             // какие карты уже показаны (новые прилетают с анимацией, старые — нет)
+let lastRound = -1, repeatSent = -1;
+
+// ---------- связь ----------
+function send(data) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(data)); }
+function connect() {
+  if (ws) { ws.onopen = ws.onmessage = ws.onclose = null; try { ws.close(); } catch (e) { /* уже закрыта */ } }
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const base = location.pathname.replace(/\/casino$/, "");
+  ws = new WebSocket(`${proto}//${location.host}${base}/ws/casino?c=${CODE}`);
+  ws.onopen = () => { retry = 1000; $("offline").hidden = true; send({ type: "hello", profile: load(KEY_PROFILE) }); };
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.type === "casino") {
+      state = msg; recvAt = performance.now();
+      if (msg.balance != null) balance = msg.balance;
+      render();
+    } else if (msg.type === "wallet" && msg.wallet) { balance = msg.wallet.balance; renderTop(); renderDock(); }
+    else if (msg.type === "fair") onFair(msg);
+    else if (msg.type === "error") toast(msg.text);
+    else if (msg.type === "auth") location.href = "./";
+    else if (msg.type === "too_many_tabs") toast(msg.text);
+  };
+  ws.onclose = () => {
+    $("offline").hidden = false;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 10000);
+  };
+}
+addEventListener("pagehide", () => send({ type: "bye" }));
+// честный башмак: свой секрет — с первого своего места (так его ждёт сервер), тем же кодом, что в покере
+function onFair(msg) {
+  if (!window.Fair || !state) return;
+  const mine = state.mine || [];
+  Fair.onNote(msg, { seat: mine.length ? mine[0] : null, send, warn: toast });
+}
+
+let toastTimer = null;
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+}
+
+// ---------- карты, фишки, суммы ----------
+function card(code, cw, key) {
+  const c = el("div", "card " + (code === "back" ? "back" : code.slice(-1)));
+  c.style.setProperty("--cw", cw + "px");
+  if (code !== "back") {
+    const r = code[0] === "T" ? "10" : code[0];
+    c.append(el("span", "r", r), el("span", "u", SUIT[code.slice(-1)]), el("span", "R", r));
+  }
+  if (key) { if (seen.has(key)) c.style.animation = "none"; else seen.add(key); }
+  return c;
+}
+function cardsEl(list, cw, key) { const w = el("div", "cards" + (list.length >= 4 ? " many" : "")); list.forEach((x, i) => w.append(card(x, cw, key && `${key}:${i}:${x}`))); return w; }
+function value(list) {
+  let t = 0, a = 0;
+  for (const x of list) {
+    if (x === "back") continue;
+    const r = x[0];
+    t += r === "A" ? 11 : "TJQK".includes(r) ? 10 : Number(r);
+    if (r === "A") a++;
+  }
+  while (t > 21 && a) { t -= 10; a--; }
+  return { t, soft: a > 0 && t < 21 };
+}
+function totEl(list, bj, final) {
+  if (bj) return el("span", "tot bj", "BJ");
+  const v = value(list);
+  return el("span", "tot" + (v.t > 21 ? " bust" : v.soft ? " soft" : ""), v.soft && !final ? `${v.t - 10}/${v.t}` : String(v.t));
+}
+function discs(amount) {
+  const box = el("div", "discs");
+  const cls = amount >= 100000 ? "ch6" : amount >= 25000 ? "ch5" : amount >= 5000 ? "ch4" : amount >= 1000 ? "ch3" : amount >= 500 ? "ch2" : "ch1";
+  const n = Math.min(4, 1 + Math.floor(Math.log10(Math.max(1, amount / 100))));
+  for (let i = 0; i < n; i++) { const d = el("i", cls); d.style.top = (10 - i * 4) + "px"; box.append(d); }
+  return box;
+}
+function betEl(amount) { const s = el("div", "stack"); const a = el("span", "amt"); a.append(D(amount)); s.append(discs(amount), a); return s; }
+const RESTXT = { win: "WIN", lose: "LOSE", push: "PUSH", blackjack: "BLACKJACK", bust: "BUST" };
+function resEl(h) {
+  const r = el("span", "res " + h.result, RESTXT[h.result] || h.result);
+  const net = h.paid - h.bet;
+  if (net) { const b = el("b"); if (net < 0) b.append("−"); b.append(D(Math.abs(net), net > 0)); r.append(b); }
+  return r;
+}
+
+// ---------- часы: сколько осталось до конца ставок / хода / страховки ----------
+const phone = () => matchMedia("(max-height: 500px)").matches;
+const leftNow = () => (state && state.left != null ? Math.max(0, state.left - (performance.now() - recvAt) / 1000) : null);
+function ring(red) {
+  const r = el("div", "ring" + (red ? " red" : ""));
+  r.dataset.timer = "ring";
+  r.append(el("span", "", ""));
+  return r;
+}
+function timebar() { const tb = el("div", "tb"); const i = el("i"); i.dataset.timer = "bar"; tb.append(i); return tb; }
+function tickTimers() {
+  const left = leftNow();
+  const total = (state && TIMES[state.phase]) || 15;
+  document.querySelectorAll("[data-timer]").forEach((n) => {
+    const p = left == null ? 0 : Math.min(1, left / total);
+    if (n.dataset.timer === "ring") { n.style.setProperty("--p", p); n.firstChild.textContent = left == null ? "" : String(Math.ceil(left)); }
+    else if (n.dataset.timer === "bar") n.style.width = `${p * 100}%`;
+    else if (n.dataset.timer === "secs") n.textContent = left == null ? "" : `${Math.ceil(left)}s`;
+  });
+}
+setInterval(tickTimers, 200);
+
+// ---------- шапка ----------
+function renderTop() {
+  if (!state) return;
+  const t = $("ttl");
+  t.innerHTML = ICON;
+  const nm = el("span", "", state.name || "Blackjack");
+  nm.dataset.notr = "";
+  t.append(nm, el("small", "", `bets ${short(state.min)} – ${short(state.max)}`));
+  document.title = `${state.name || "Blackjack"} — NoDiddyPoker`;
+  const b = $("bal");
+  b.replaceChildren(Dw.coinEl(32), D(balance || 0));
+}
+
+// ---------- стол ----------
+const myPid = () => { const m = state.mine || []; return m.length ? state.seats[m[0]].pid : null; };
+function myNet() {
+  // итог раунда для меня: выплаты − ставки − страховка (+ страховка 2:1, если у крупье блэкджек)
+  const dealerBJ = state.dealer.cards.length === 2 && value(state.dealer.cards).t === 21;
+  let net = 0, hands = 0;
+  for (const i of state.mine || []) {
+    const s = state.seats[i];
+    if (!s || !s.hands.length) continue;
+    for (const h of s.hands) { net += h.paid - h.bet; hands++; }
+    if (s.insurance) net += dealerBJ ? 2 * s.insurance : -s.insurance;
+  }
+  return hands ? { net, hands } : null;
+}
+function seatNote(s, i) {
+  const ph = state.phase;
+  if (s.leaving) return "leaving";
+  if (!s.online) return "away";
+  if (ph === "turns" && state.turn && state.turn[0] === i) return null;     // таймер ставит seatTimer
+  if (ph === "insurance" && s.hands.length) return s.insurance == null ? "Deciding…" : s.insurance ? "Insured" : "No insurance";
+  if ((ph === "betting" || ph === "idle") && !s.bet) return "choosing a bet…";
+  if (ph === "turns" && s.hands.length && s.hands.every((h) => h.done)) {
+    const h = s.hands[s.hands.length - 1];
+    return h.value > 21 ? "" : `Stand · ${h.value}`;
+  }
+  return "";
+}
+function renderStage() {
+  const stage = $("stage");
+  stage.replaceChildren();
+  stage.append(el("div", "felt"));
+  const lg = el("img", "logo"); lg.src = "static/logo.webp"; lg.alt = ""; stage.append(lg);
+  stage.append(el("div", "tray", "discards"));
+  if (state.shoe) {
+    const pct = Math.round((state.shoe.left / 312) * 100);
+    const shoe = el("div", "shoe");
+    const inner = el("span");
+    inner.append(el("b", "", `${pct}%`), el("span", "", "shoe left"));
+    shoe.append(inner);
+    shoe.title = `Shoe ${state.shoe.no} · fingerprint ${state.shoe.fp || "—"}`;
+    stage.append(shoe);
+  }
+  stage.append(el("div", "rail"));
+  stage.insertAdjacentHTML("beforeend", `<svg class="arc" viewBox="0 0 1200 640" aria-hidden="true"><defs>
+    <path id="a1" d="M 330 110 A 270 140 0 0 0 870 110"/><path id="a2" d="M 370 110 A 230 104 0 0 0 830 110"/></defs>
+    <text font-size="21"><textPath href="#a1" startOffset="50%" text-anchor="middle">BLACKJACK PAYS 3 TO 2</textPath></text>
+    <text class="t2"><textPath href="#a2" startOffset="50%" text-anchor="middle">DEALER STANDS ON SOFT 17 · INSURANCE PAYS 2 TO 1</textPath></text></svg>`);
+  // крупье
+  const d = el("div", "dealer");
+  const dc = state.dealer.cards;
+  if (dc.length) {
+    d.append(cardsEl(dc, phone() ? 86 : 70, `${state.round}:d`));
+    const lbl = el("div", "lbl", "Dealer");
+    const shown = dc.filter((c) => c !== "back");
+    lbl.append(totEl(shown, shown.length === 2 && dc.length === 2 && value(shown).t === 21, !dc.includes("back")));
+    d.append(lbl);
+  } else {
+    const msg = state.phase === "shuffle" ? "Shuffling… · new shoe" : state.phase === "paused" ? "The table is stopped"
+      : state.phase === "dealer" ? "" : "Place your bets";
+    d.append(el("div", "msg", msg), el("div", "lbl", "Dealer"));
+  }
+  stage.append(d);
+  // места
+  const mine = state.mine || [];
+  state.seats.forEach((s, i) => {
+    const isMe = mine.includes(i);
+    const turn = state.phase === "turns" && state.turn && state.turn[0] === i;
+    const seat = el("div", "seat" + (isMe ? " me" : "") + (turn ? " turn" : "") + (!s ? " free" : "") + (isMe && i === selSeat && betting() ? " sel" : "")
+      + (s && (!s.online || s.leaving) ? " off" : ""));
+    seat.style.left = (phone() ? 600 + (POS[i][0] - 600) * 1.07 : POS[i][0]) + "px";   // телефон: места чуть шире — плашки крупнее
+    seat.style.top = POS[i][1] + "px";
+    const amount = s ? (s.hands.length ? s.hands.reduce((x, h) => x + h.bet, 0) : s.bet) : 0;
+    const spot = el("div", "spot" + (!amount ? " empty" : "") + (s && !s.hands.length && s.bet ? " pending" : ""));
+    spot.dataset.n = i + 1;
+    if (amount) spot.append(betEl(amount));
+    if (s && s.insurance) spot.append(el("span", "tag ins", "INS"));
+    const pl = el("div", "plate");
+    if (!s) {
+      pl.append(el("div", "nm", state.can.sit ? "Sit here" : `seat ${i + 1}`));
+      if (state.can.sit) {
+        pl.append(el("div", "st", `seat ${i + 1}`));
+        seat.classList.add("open");
+        seat.title = "Take this seat";
+        seat.onclick = () => send({ type: "sit", seat: i });
+      }
+    } else {
+      const nm = el("div", "nm", isMe ? "You" : s.name);
+      if (!isMe) nm.dataset.notr = "";
+      pl.append(nm);
+      const note = seatNote(s, i);
+      if (turn) {
+        const st = el("div", "st");
+        st.append(isMe ? "your turn · " : "", el("span", "", ""));
+        st.lastChild.dataset.timer = "secs";
+        pl.append(st, timebar());
+      } else if (note) pl.append(el("div", "st", note));
+      if (state.phase === "insurance" && s.hands.length && s.insurance == null) pl.append(timebar());
+      if ((state.phase === "betting") && !s.bet) pl.append(timebar());
+      if (isMe) {
+        seat.title = mine.length > 1 ? `Your seat ${i + 1}` : "Your seat";
+        seat.onclick = () => { if (betting()) { selSeat = i; render(); } };
+        if (!s.hands.length || state.phase === "done") {
+          const x = el("button", "x", "✕");
+          x.type = "button";
+          x.title = "Leave this seat";
+          x.setAttribute("aria-label", "Leave this seat");
+          x.onclick = (e) => { e.stopPropagation(); send({ type: "leave", seat: i }); };
+          pl.append(x);
+        }
+      }
+    }
+    seat.append(spot, pl);
+    if (s && s.hands.length) {
+      const hs = el("div", "hands" + (s.hands.length > 1 ? " split" : ""));
+      const big = isMe ? (phone() ? 84 : 64) : (phone() ? 68 : 54);
+      // после сплита руки стоят рядом — карты мельче, чтобы не залезать на соседние места
+      const cw = Math.round(big * (s.hands.length > 2 ? 0.62 : s.hands.length > 1 ? 0.76 : 1));
+      s.hands.forEach((h, k) => {
+        const cur = turn && state.turn[1] === k;
+        const hand = el("div", "hand" + (cur ? " cur" : "") + (state.phase === "turns" && h.done ? " done" : ""));
+        hand.append(cardsEl(h.cards, cw, `${state.round}:${i}:${k}`), totEl(h.cards, h.blackjack, h.done || state.phase === "done"));
+        if (h.result) hand.append(resEl(h));
+        hs.append(hand);
+      });
+      seat.append(hs);
+    }
+    stage.append(seat);
+  });
+  // итог раунда у меня
+  if (state.phase === "done") {
+    const r = myNet();
+    if (r) {
+      const t = el("div", "toast" + (r.net > 0 ? "" : r.net < 0 ? " lose" : " even"));
+      if (r.net) { const v = el("span"); if (r.net < 0) v.append("−"); v.append(D(Math.abs(r.net), r.net > 0)); t.append(v); } else t.append("Push");
+      if (r.hands > 1) t.append(el("small", "", `${r.hands} hands`));
+      stage.append(t);
+    }
+  }
+}
+
+// ---------- панель ----------
+const betting = () => state && ["idle", "betting"].includes(state.phase) && (state.can.bet || []).length > 0;
+function pickSeat() {
+  const can = state.can.bet || [];
+  if (!can.includes(selSeat)) selSeat = can.find((i) => !state.seats[i].bet) ?? can[0] ?? null;
+  return selSeat;
+}
+function myBetsTotal(except) {
+  return (state.mine || []).reduce((x, i) => x + (i === except ? 0 : state.seats[i].bet || 0), 0);
+}
+function sendRepeat() {
+  for (const i of state.mine || []) {
+    const s = state.seats[i];
+    if (s.last_bet && !s.bet) send({ type: "bet", seat: i, amount: s.last_bet });
+  }
+}
+function info(k, v, s) {
+  const box = el("div", "info");
+  box.append(el("span", "k", k));
+  if (v != null) { const n = el("span", "v"); n.append(v); box.append(n); }
+  if (s != null) { const n = el("span", "s"); n.append(...[].concat(s)); box.append(n); }
+  return box;
+}
+function standUp() {
+  const b = el("button", "btn", "Stand up");
+  b.type = "button";
+  b.onclick = () => send({ type: "leave" });
+  return b;
+}
+function renderDock() {
+  const dock = $("dock");
+  if (!state) return;
+  const mine = state.mine || [];
+  const ph = state.phase;
+  const mid = el("div", "mid"), right = el("div", "right");
+  let left;
+  if (!mine.length) {
+    left = info("Blackjack", null, null);
+    mid.append(el("span", "note", state.can.sit ? "Click a free seat to play." : "The table is full — you are watching."));
+  } else if (ph === "paused") {
+    left = info("Blackjack", null, null);
+    mid.append(el("span", "note", "The table is stopped. Try again later."));
+  } else if (ph === "shuffle") {
+    left = info("New shoe", "Shuffling…", "your seed goes into the shoe");
+  } else if (betting()) {
+    const i = pickSeat(), s = state.seats[i];
+    const amount = draft[i] != null ? draft[i] : s.bet || s.last_bet || 0;
+    const after = (balance || 0) - myBetsTotal(i) - amount;
+    left = info(mine.length > 1 ? `Your bet · seat ${i + 1}` : "Your bet", D(amount), ["Balance after:", D(Math.max(0, after))]);
+    for (const [n, c] of CHIPS) {
+      const b = el("button", "chipbtn " + c, n >= 1000 ? `${n / 1000}k` : String(n));
+      b.type = "button";
+      b.disabled = amount + n > state.max || amount + n > (balance || 0) - myBetsTotal(i);
+      b.onclick = () => { draft[i] = amount + n; renderDock(); };
+      mid.append(b);
+    }
+    const f = el("div", "field hidephone"); f.append(Dw.dmEl(), fmt(amount)); mid.append(f);
+    const clear = el("button", "btn hidephone wide-only", "Clear");
+    clear.onclick = () => { draft[i] = 0; if (s.bet) send({ type: "bet", seat: i, amount: 0 }); renderDock(); };
+    const rep = mine.map((j) => state.seats[j].last_bet || 0).reduce((x, y) => x + y, 0);
+    if (rep && mine.some((j) => !state.seats[j].bet && state.seats[j].last_bet)) {
+      const rb = el("button", "btn hidephone", `Repeat ${fmt(rep)}`);
+      rb.onclick = sendRepeat;
+      right.append(rb);
+    }
+    const go = el("button", "btn gold", s.bet && draft[i] == null ? "Bet placed" : "Place bet");
+    go.disabled = !amount || amount < state.min || (s.bet === amount && draft[i] == null);
+    go.onclick = () => {
+      send({ type: "bet", seat: i, amount });
+      delete draft[i];
+      const next = (state.can.bet || []).find((j) => j !== i && !state.seats[j].bet);
+      if (next != null) selSeat = next;
+    };
+    right.prepend(clear);
+    right.append(go);
+    // ещё одно место — кликом по «Sit here» на столе (до 3 мест)
+    if (ph === "betting") right.append(ring(false));
+    else right.append(el("span", "rl hidephone", "The round starts when everyone has bet"));
+    right.append(standUp());
+  } else if (ph === "insurance") {
+    const can = state.can.insurance || [];
+    if (can.length) {
+      const i = can[0], cost = state.seats[i].hands[0].bet / 2;
+      const q = el("span", "q", "Dealer shows an Ace");
+      q.append(el("small", "", "Pays 2 to 1 if the dealer has Blackjack"));
+      left = info(mine.length > 1 ? `Insurance? · seat ${i + 1}` : "Insurance?", q, null);
+      const yes = el("button", "btn gold act");
+      yes.append("Insure"); const ys = el("small"); ys.append(D(cost)); yes.append(ys);
+      yes.onclick = () => send({ type: "insurance", seat: i, value: true });
+      const no = el("button", "btn act no", "No thanks");
+      no.onclick = () => send({ type: "insurance", seat: i, value: false });
+      mid.append(yes, no);
+      right.append(ring(true), el("span", "rl hidephone", "No answer = no insurance"));
+    } else {
+      left = info("Insurance", null, null);
+      mid.append(el("span", "note", "Waiting for the other players…"));
+    }
+  } else if (ph === "turns" && state.turn && mine.includes(state.turn[0])) {
+    const [i, k] = state.turn, h = state.seats[i].hands[k];
+    const sum = h.cards.map((c) => (c[0] === "T" ? "10" : c[0])).join(" + ") + ` = ${h.value}`;
+    const up = state.dealer.cards[0];
+    left = info(mine.length > 1 || state.seats[i].hands.length > 1 ? `Your turn · seat ${i + 1}${state.seats[i].hands.length > 1 ? ` · hand ${k + 1}` : ""}` : "Your turn",
+      sum, `Dealer shows ${!up ? "?" : up[0] === "A" ? "A" : value([up]).t}`);
+    const can = state.can;
+    const mk = (cls, label, key, kind, price) => {
+      const b = el("button", "btn act " + cls);
+      b.type = "button";
+      b.append(label);
+      b.dataset.notr = "";                         // Hit / Stand / Double / Split — по-английски и на русском сайте
+      if (price) { const x = el("small"); x.append("+", D(price)); b.append(x); }
+      b.append(el("kbd", "", key));
+      b.onclick = () => send({ type: kind, n: state.n });
+      b.dataset.kind = kind;
+      return b;
+    };
+    if (can.hit) mid.append(mk("hit", "Hit", "H", "hit"));
+    if (can.stand) mid.append(mk("stand", "Stand", "S", "stand"));
+    if (can.double) mid.append(mk("dbl", "Double", "D", "double", h.bet));
+    if (can.split) mid.append(mk("split", "Split", "P", "split", h.bet));
+    right.append(ring(false), el("span", "rl hidephone", "Time's up = Stand"));
+  } else if (ph === "turns") {
+    const i = state.turn ? state.turn[0] : null, who = i != null && state.seats[i] ? state.seats[i].name : "";
+    left = info("Round " + state.round, null, null);
+    const n = el("span", "note", "Waiting for ");
+    const b = el("b", "", who); b.dataset.notr = "";
+    n.append(b, "…");
+    mid.append(n);
+  } else if (ph === "dealer") {
+    left = info("Round " + state.round, null, null);
+    mid.append(el("span", "note", "Dealer plays…"));
+  } else if (ph === "done") {
+    const r = myNet();
+    const v = r ? el("span", "big" + (r.net > 0 ? " win" : r.net < 0 ? " lose" : "")) : null;
+    if (v) { if (r.net < 0) v.append("−"); v.append(r.net ? D(Math.abs(r.net), r.net > 0) : "Push"); }
+    left = info(`Round ${state.round} · result`, v, r && r.hands > 1 ? `${r.hands} hands` : null);
+    const chk = el("label", "chk");
+    const box = el("input"); box.type = "checkbox"; box.checked = load(KEY_REPEAT) === "1";
+    box.onchange = () => save(KEY_REPEAT, box.checked ? "1" : "");
+    chk.append(box, "Repeat my bet");
+    mid.append(chk);
+    right.append(el("span", "rl", "Next round soon"), standUp());
+  } else {
+    left = info("Blackjack", null, null);
+  }
+  dock.replaceChildren(left, mid, right);
+  tickTimers();
+}
+
+// ---------- всё вместе ----------
+function render() {
+  if (!state) return;
+  if (state.round !== lastRound) { lastRound = state.round; for (const k of Object.keys(draft)) delete draft[k]; }
+  // «Repeat my bet»: новый приём ставок — повторить прошлые ставки на всех моих местах (один раз за раунд)
+  if (betting() && load(KEY_REPEAT) === "1" && repeatSent !== state.round) { repeatSent = state.round; sendRepeat(); }
+  renderTop();
+  renderStage();
+  renderDock();
+}
+// клавиши: H S D P — ход, когда он мой
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  const kind = { h: "hit", s: "stand", d: "double", p: "split" }[e.key.toLowerCase()];
+  const b = kind && document.querySelector(`.btn.act[data-kind="${kind}"]`);
+  if (b) { e.preventDefault(); b.click(); }
+});
+// масштаб сцены под окно; телефон вертикально — просим повернуть (можно играть и так)
+function fit() {
+  const w = $("wrap"), s = $("stage");
+  const k = Math.min(w.clientWidth / 1200, w.clientHeight / 640);
+  s.style.transform = `translateX(-50%) scale(${k})`;
+  $("rotate").hidden = !(innerHeight > innerWidth && innerWidth < 700) || load("poker-bj-upright") === "1";
+}
+$("rotatekeep").onclick = () => { save("poker-bj-upright", "1"); fit(); };
+addEventListener("resize", () => { fit(); if (state) renderStage(); });
+fit();
+connect();

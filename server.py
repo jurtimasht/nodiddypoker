@@ -311,12 +311,13 @@ async def api_casino_proof(request):
     return web.json_response(proof, headers={"Cache-Control": "private, no-store"})
 
 
-def casino_lobby():
-    """Столы казино для лобби (None — казино выключено)."""
+def casino_lobby(pid=None):
+    """Столы казино для лобби (None — казино выключено): кто сидит, идёт ли раунд и какой, сижу ли я там."""
     if not CASINO_ON:
         return None
     return [{"id": t.code, "name": t.name, "min": t.min_bet, "max": t.max_bet, "seats": len(t.seats),
-             "seated": [{"name": s.name, "avatar": s.avatar} for s in t.players()], "round": t.busy()}
+             "seated": [{"name": s.name, "avatar": s.avatar} for s in t.players()], "playing": t.busy(),
+             "round": t.round_no, "here": bool(pid is not None and t.seats_of(pid))}
             for t in CASINO.values()]
 
 
@@ -1451,7 +1452,7 @@ def lobby_data(request):
         "update": update_status() if is_owner(request) else None,   # обновления с GitHub — только хозяину
         "leaders": profiles.leaderboard(),          # рейтинг Diddy
         "wallet": wallet_view(me["id"]),            # баланс Đ (None — выключен)
-        "casino": casino_lobby(),                   # столы блэкджека (None — казино выключено)
+        "casino": casino_lobby(me["id"]),           # столы блэкджека (None — казино выключено)
         "richest": profiles.wallet_richest() if WALLET_ON else None,   # вкладка Richest
         "since": profiles.diddy_since(),
         "news": profiles.news_list(),
