@@ -75,11 +75,74 @@ const Fair = (() => {
     return out;
   }
 
+  // ---------- башмак блэкджека: 6 колод, 312 карт (fair.py ShoeShuffle) ----------
+  const SHOE = Array.from({ length: 6 }, () => CARDS).flat();      // башмак до перемешки: номер -> карта
+  async function shoeOrder(serverSeed, combined) {
+    const key = await H("ndp/bj-shoe", serverSeed, combined);
+    let buffer = [], counter = 0;
+    const below = async (n) => {
+      const limit = 2 ** 32 - (2 ** 32 % n);
+      for (;;) {
+        if (!buffer.length) {
+          const view = new DataView((await H("ndp/stream", key, be32(counter++))).buffer);
+          buffer = [0, 4, 8, 12, 16, 20, 24, 28].map((i) => view.getUint32(i));
+        }
+        const x = buffer.shift();
+        if (x < limit) return x % n;
+      }
+    };
+    const order = Array.from({ length: SHOE.length }, (_, i) => i);
+    for (let i = SHOE.length - 1; i > 0; i--) {
+      const j = await below(i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    return order;
+  }
+  const shoeCombine = (p) => H("ndp/bj-combine", unhex(p.id), p.table, p.shoe, unhex(p.lock),
+    ...p.seeds.flatMap((s) => [s.seat, unhex(s.seed)]));
+
+  // Проверка башмака после его конца: замок, секреты, каждая сданная карта
+  async function verifyShoe(p, rec) {
+    const out = [];
+    const add = (key, good, n = null) => out.push({ key, ok: good, n });
+    if (!Array.isArray(p.seeds) || !Array.isArray(p.dealt)) return [{ key: "format", ok: false, n: null }];
+    const bySeat = Object.fromEntries(p.seeds.map((s) => [s.seat, s]));
+    if (!rec) add("lock", null);
+    else {
+      const listed = !rec.hashes || (Object.keys(rec.hashes).length === p.seeds.length
+        && p.seeds.every((s) => rec.hashes[s.seat] && rec.hashes[s.seat].hash === s.hash && rec.hashes[s.seat].by === s.by));
+      add("lock", rec.root === p.lock && listed);
+    }
+    add("server", hex(await H("ndp/bj-lock", unhex(p.id), unhex(p.server_seed))) === p.lock);
+    const mine = rec && rec.used;
+    if (!mine) add("mine", null);
+    else {
+      const s = bySeat[mine.seat];
+      const seed = hex(await makeSeed(mine.phrase, unhex(mine.nonce)));
+      add("mine", Boolean(s) && s.by === "player" && s.seed === seed);
+    }
+    let seeds = p.seeds.every((s, i) => !i || p.seeds[i - 1].seat < s.seat);
+    for (const s of p.seeds) seeds = seeds && (await seedHash(p.id, p.lock, s.seat, unhex(s.seed))) === s.hash;
+    add("seeds", seeds);
+    const people = p.seeds.filter((s) => s.by === "player").length;
+    add("people", people ? true : null, people);
+    const combined = await shoeCombine(p);
+    const order = await shoeOrder(unhex(p.server_seed), combined);
+    add("pick", hex(combined).slice(0, 8) === p.fp);
+    const spots = p.dealt.map((d) => d[0]);
+    let cards = new Set(spots).size === spots.length
+      && p.dealt.every(([pos, card]) => Number.isInteger(pos) && pos >= 0 && pos < SHOE.length && SHOE[order[pos]] === card);
+    add("cards", cards, p.dealt.length);
+    add("retries", p.aborted && p.aborted.length ? null : true, (p.aborted || []).length);
+    return out;
+  }
+
   // ---------- проверка раздачи ----------
   // Возвращает [{key, ok: true | false | null, n}]: null — проверить нельзя (например, этого не видел)
   async function verify(p, rec) {
     const out = [];
     const add = (key, good, n = null) => out.push({ key, ok: good, n });
+    if (p && p.v === 1 && p.kind === "bj-shoe") return verifyShoe(p, rec);
     if (!p || p.v !== 1 || !Array.isArray(p.seeds) || p.decks.length !== 4) return [{ key: "format", ok: false, n: null }];
     const bySeat = Object.fromEntries(p.seeds.map((s) => [s.seat, s]));
 
@@ -193,6 +256,7 @@ const Fair = (() => {
     }
   }
 
-  return { ok, hex, unhex, H, hmac, permute, combine, seedHash, makeSeed, positions, verify, record, phrase, onNote };
+  return { ok, hex, unhex, H, hmac, permute, combine, seedHash, makeSeed, positions, verify, record, phrase, onNote,
+    shoeOrder, shoeCombine };
 })();
 if (typeof module !== "undefined") module.exports = Fair;       // для проверки в Node (test_fair.py)

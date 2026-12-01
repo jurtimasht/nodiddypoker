@@ -527,6 +527,139 @@ def check_browser(proof, bad, edit):
     assert all(out["cases"].values()), [k for k, v in out["cases"].items() if not v]
 
 
+# Образцы башмака блэкджека: те же числа у fair.py, verify_hand.py и static/fair.js
+SHOE_VECTOR = {
+    "lock": "f18dac1c43176d79d83ebab7c093d12df991598b56f3a5a1405e7af3dd89676b",
+    "combined": "0d3449f6d4d892e07879dc28ab0f1a5d84080c77316a8d20fa40b8de6b16e032",
+    "order": [163, 194, 46, 99, 213, 105, 161, 73],
+}
+
+
+def shoe_vector():
+    seed = fair.H("ndp/phrase", "lucky", bytes(32))
+    lock = fair.shoe_lock(bytes(16), bytes(32))
+    h = fair.seed_hash(bytes(16), lock, 2, seed)
+    combined = fair.shoe_combine(bytes(16), "bj1", 1, lock, {2: seed, 5: h})
+    return lock, combined, fair.shoe_order(bytes(32), combined)
+
+
+def shoe_proof(n=3, rounds=40):
+    """Готовый башмак: игроки прислали секреты, раздали rounds × 10 карт подряд (первая сожжена)."""
+    s = fair.ShoeShuffle("bj1", 7, people(n), 0.0, rand=counter_bytes(f"shoe{n}"))
+    complete(s)
+    cards = s.cards()
+    dealt = [(i, cards[i]) for i in range(min(len(cards), 1 + rounds * 10))]
+    return s, s.proof(dealt)
+
+
+def check_shoe():
+    """Башмак блэкджека: образцы, 6 колод по 52 карты, обмен секретами, server_seed открывается только в доказательстве,
+    подмена ловится всегда (Python, verify_hand.py и static/fair.js)."""
+    lock, combined, order = shoe_vector()
+    assert (lock.hex(), combined.hex(), order[:8]) == (SHOE_VECTOR["lock"], SHOE_VECTOR["combined"], SHOE_VECTOR["order"])
+    assert verify_hand.shoe_from(bytes(32), combined) == order and sorted(order) == list(range(fair.SHOE_SIZE))
+    s, proof = shoe_proof()
+    assert s.phase == "ready" and sorted(s.cards()) == sorted(fair.CARDS * 6)
+    note = s.note()
+    assert note["kind"] == "bj-shoe" and note["root"] == s.root.hex()
+    assert s.server_seed.hex() not in json.dumps(note), "зерно сервера не уходит до конца башмака"
+    # кто молчит — за него секрет делает сервер; не раскрыл обещанный — перемешка отменяется
+    q = fair.ShoeShuffle("bj1", 8, people(2), 0.0, rand=counter_bytes("q"))
+    assert q.step(fair.COMMIT_TIME + 0.1) == "reveal" and q.step(fair.COMMIT_TIME + 0.2) == "ready"
+    assert all(v == "server" for v in q.by.values()) and len(q.cards()) == 312
+    q = fair.ShoeShuffle("bj1", 9, people(2), 0.0, rand=counter_bytes("q2"))
+    b = Browser(0, "tok0")
+    assert q.commit(0, "tok0", b.commit(q.note()))
+    assert q.step(fair.COMMIT_TIME + 0.1) == "reveal"
+    assert q.step(fair.COMMIT_TIME + fair.REVEAL_TIME + 0.2) == "aborted" and q.silent() == [0]
+    # полный башмак: все проверки сходятся
+    proof["witness"] = {"lock": proof["lock"], "hashes": {str(x["seat"]): x["hash"] for x in proof["seeds"]}}
+    good, res = passed(proof)
+    assert good and not any(ok is None for _, ok, _ in res), res
+    flip = lambda h: ("0" if h[0] != "0" else "1") + h[1:]      # noqa: E731
+
+    def edit(f):
+        p = copy.deepcopy(proof)
+        f(p)
+        return p
+    bad = {
+        "lock": lambda p: p.update(lock=flip(p["lock"])),
+        "server seed": lambda p: p.update(server_seed=flip(p["server_seed"])),
+        "id": lambda p: p.update(id=flip(p["id"])),
+        "table": lambda p: p.update(table="bj2"),
+        "shoe": lambda p: p.update(shoe=8),
+        "fp": lambda p: p.update(fp=flip(p["fp"])),
+        "seed": lambda p: p["seeds"][0].update(seed=flip(p["seeds"][0]["seed"])),
+        "hash": lambda p: p["seeds"][0].update(hash=flip(p["seeds"][0]["hash"])),
+        "seed dropped": lambda p: p["seeds"].pop(),
+        "seats swapped": lambda p: (p["seeds"][0].update(seat=1), p["seeds"][1].update(seat=0)),
+        "card swapped": lambda p: (p["dealt"][5].__setitem__(1, p["dealt"][6][1]) if p["dealt"][5][1] != p["dealt"][6][1]
+                                   else p["dealt"][5].__setitem__(1, "2c" if p["dealt"][5][1] != "2c" else "3c")),
+        "card moved": lambda p: p["dealt"][7].__setitem__(0, 311),
+        "card twice": lambda p: p["dealt"].append(list(p["dealt"][3])),
+        "position off": lambda p: p["dealt"][2].__setitem__(0, 312),
+        "witness lock": lambda p: p["witness"].update(lock=flip(p["witness"]["lock"])),
+        "witness hash": lambda p: p["witness"]["hashes"].update({"0": flip(p["witness"]["hashes"]["0"])}),
+    }
+    for name, f in bad.items():
+        assert not passed(edit(f))[0], name
+    # сервер подсунул другой порядок (своя «удачная» карта на место 1): ловится каждый раз, не 3 из 4
+    for i in range(20):
+        r, pr = shoe_proof(2 + i % 4, rounds=3)
+        pos, card = pr["dealt"][1]
+        other = next(c for c in fair.CARDS if c != card)
+        pr["dealt"][1] = [pos, other]
+        assert not passed(pr)[0], i
+    # карты распределены ровно: ранг карты на месте 1 по 2 000 башмаков (хи-квадрат, 12 степеней свободы)
+    counts = {}
+    for i in range(2000):
+        o = fair.shoe_order(i.to_bytes(32, "big"), b"x" * 32)
+        r = fair.SHOE_CARDS[o[1]][0]
+        counts[r] = counts.get(r, 0) + 1
+    want = 2000 / 13
+    chi = sum((counts.get(r, 0) - want) ** 2 / want for r in fair.RANKS)
+    assert chi < 32.9, (chi, counts)               # p = 0.001
+    check_shoe_browser(proof, bad, edit, combined)
+    print(f"башмак блэкджека: образцы, 312 карт, подмены замечены все {len(bad)}, ровное распределение (χ² = {chi:.1f}): OK")
+
+
+NODE_SHOE = r"""
+const Fair = require(process.argv[1]);
+const lines = require("fs").readFileSync(0, "utf8");
+(async () => {
+  const { combined, cases } = JSON.parse(lines);
+  const out = { order: await Fair.shoeOrder(new Uint8Array(32), Fair.unhex(combined)), cases: {} };
+  for (const [name, c] of Object.entries(cases)) {
+    let bad;
+    try { bad = (await Fair.verify(c.proof, c.rec)).some((x) => x.ok === false); } catch (e) { bad = true; }
+    out.cases[name] = bad;
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def check_shoe_browser(proof, bad, edit, combined):
+    """static/fair.js проверяет башмак так же (если на компьютере есть Node)."""
+    node = shutil.which("node")
+    if not node:
+        print("  (Node не найден — башмак в static/fair.js здесь не проверен)")
+        return
+
+    def case(p):
+        w = p.pop("witness")
+        return {"proof": p, "rec": {"root": w["lock"], "hashes": {
+            s: {"hash": h, "by": next((x["by"] for x in p["seeds"] if str(x["seat"]) == s), "player")} for s, h in w["hashes"].items()}}}
+    cases = {"good": case(copy.deepcopy(proof))} | {name: case(edit(f)) for name, f in bad.items()}
+    run = subprocess.run([node, "-e", NODE_SHOE, os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "fair.js")],
+                         input=json.dumps({"combined": combined.hex(), "cases": cases}).encode(), capture_output=True, timeout=120)
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    out = json.loads(run.stdout)
+    assert out["order"] == fair.shoe_order(bytes(32), combined)
+    assert not out["cases"].pop("good")
+    assert all(out["cases"].values()), [k for k, v in out["cases"].items() if not v]
+
+
 def check_vector():
     """Протокол не поменялся нечаянно: старые скачанные доказательства должны сходиться и потом."""
     seed = fair.H("ndp/phrase", "lucky", bytes(32))
@@ -588,6 +721,7 @@ def main():
         check_silent_reseat()
         check_tampering()
         check_rabbit()
+        check_shoe()
     finally:
         engine.STREET_PAUSE = pause
         engine.TIMEBANK_PRE, engine.TIMEBANK_POST = banks

@@ -1,6 +1,7 @@
 """Check a hand yourself:  python verify_hand.py proof.json
 
 The file comes from the site: History -> a hand -> Fair shuffle -> Download proof.
+A blackjack shoe proof ("kind": "bj-shoe") is checked too: the whole 312-card shoe and every card dealt from it.
 Written separately from the site's own code (fair.py, static/fair.js) on purpose and needs nothing but Python.
 The protocol is described in README.md, "Provably fair shuffle"."""
 import hashlib
@@ -59,8 +60,72 @@ def expected_positions(seen):
     return out
 
 
+def shoe_from(server_seed, combined):
+    """Blackjack: the server seed + the combined seed -> the shoe order (position -> card number 0..311)."""
+    buffer, counter, key = [], 0, digest("ndp/bj-shoe", server_seed, combined)
+
+    def pick(n):
+        nonlocal buffer, counter
+        while True:
+            if not buffer:
+                block = digest("ndp/stream", key, counter.to_bytes(4, "big"))
+                counter += 1
+                buffer = [int.from_bytes(block[i:i + 4], "big") for i in range(0, 32, 4)]
+            x = buffer.pop(0)
+            if x < (1 << 32) // n * n:
+                return x % n
+    order = list(range(312))
+    for i in range(311, 0, -1):
+        j = pick(i + 1)
+        order[i], order[j] = order[j], order[i]
+    return order
+
+
+def verify_shoe(proof):
+    """A blackjack shoe: 6 decks, the order locked by the server before the players' seeds, every dealt card checked."""
+    sid, lock, server_seed = bytes.fromhex(proof["id"]), bytes.fromhex(proof["lock"]), bytes.fromhex(proof["server_seed"])
+    results = []
+    witness = proof.get("witness")
+    if witness:
+        same = witness["lock"] == proof["lock"]
+        listed = {str(s["seat"]): s["hash"] for s in proof["seeds"]}
+        if witness.get("hashes"):
+            same = same and witness["hashes"] == listed
+        results.append(("locked before the deal", same, "the browser saw this lock before any seed was revealed"))
+    else:
+        results.append(("locked before the deal", None, "this browser was not at the table when the shoe was shuffled"))
+    results.append(("the server seed fits the lock", digest("ndp/bj-lock", sid, server_seed) == lock, ""))
+
+    seats = [s["seat"] for s in proof["seeds"]]
+    ok = seats == sorted(set(seats)) and all(
+        digest("ndp/seed", sid, lock, s["seat"], bytes.fromhex(s["seed"])).hex() == s["hash"] for s in proof["seeds"])
+    people = sum(s["by"] == "player" for s in proof["seeds"])
+    results.append(("seeds match their hashes", ok, f"{people} from players, {len(seats) - people} from the server"))
+    results.append(("somebody else's seed is in", True if people else None,
+                    "" if people else "every seed was made by the server: this shoe proves nothing"))
+
+    parts = []
+    for s in proof["seeds"]:
+        parts += [s["seat"], bytes.fromhex(s["seed"])]
+    combined = digest("ndp/bj-combine", sid, proof["table"], proof["shoe"], lock, *parts)
+    order = shoe_from(server_seed, combined)
+    results.append(("the seeds give this shoe", combined.hex()[:8] == proof["fp"], f"6 decks, {len(order)} cards"))
+
+    canon = [rank + suit for rank in "23456789TJQKA" for suit in "shdc"] * 6    # the shoe before shuffling
+    dealt = proof["dealt"]
+    spots = [d[0] for d in dealt]
+    ok = len(spots) == len(set(spots)) and all(isinstance(p, int) and 0 <= p < 312 for p in spots)
+    ok = ok and all(canon[order[p]] == card for p, card in dealt)
+    results.append(("every card dealt matches", ok, f"{len(dealt)} cards"))
+    retries = proof.get("aborted", [])
+    results.append(("no reshuffles", True if not retries else None, "; ".join(a["reason"] for a in retries)))
+    return results
+
+
 def verify(proof):
     """List of (what was checked, True / False / None if it can't be checked, details)."""
+    if proof.get("v") == 1 and proof.get("kind") == "bj-shoe":
+        return verify_shoe(proof)
     if proof.get("v") != 1:
         return [("format", False, "unknown proof version")]
     sid, root = bytes.fromhex(proof["id"]), bytes.fromhex(proof["root"])

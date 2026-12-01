@@ -216,3 +216,90 @@ class Shuffle:
             "open": [{"pos": p, "card": self.decks[self.deck][self.order[p]],
                       "salt": card_salt(self.keys[self.deck], self.order[p]).hex()} for p in sorted(positions)],
         }
+
+
+# ---------- башмак блэкджека (6 колод, 312 карт) ----------
+# В блэкджеке все карты открытые, а после конца башмака открыть его целиком никому не вредит. Поэтому схема
+# проще покерной и ловит подмену всегда:
+# 1. Сервер придумывает своё зерно (server_seed) и до зёрен игроков показывает всем только замок:
+#    lock = H("ndp/bj-lock", id, server_seed). Поменять зерно после этого нельзя.
+# 2. Игроки присылают отпечатки своих секретов, потом сами секреты — точно как в покере (seed_hash, где вместо
+#    root — lock; поэтому браузер участвует тем же кодом static/fair.js).
+# 3. Порядок 312 карт = Фишер–Йейтс по потоку из H("ndp/bj-shoe", server_seed, combined).
+# 4. Когда башмак кончился, сервер открывает server_seed: любой пересчитывает весь порядок и сверяет каждую
+#    карту каждого раунда (verify_hand.py, static/fair.js).
+SHOE_DECKS = 6
+SHOE_SIZE = 52 * SHOE_DECKS
+SHOE_CARDS = CARDS * SHOE_DECKS        # номер карты в башмаке до перемешки -> карта
+
+
+def shoe_lock(sid, server_seed):
+    return H("ndp/bj-lock", sid, server_seed)
+
+
+def shoe_combine(sid, table, shoe, lock, seeds):
+    parts = []
+    for seat in sorted(seeds):
+        parts += [seat, seeds[seat]]
+    return H("ndp/bj-combine", sid, table, shoe, lock, *parts)
+
+
+def shoe_order(server_seed, combined):
+    """Порядок башмака: order[место в башмаке] = номер карты (0..311) до перемешки."""
+    stream = words(H("ndp/bj-shoe", server_seed, combined))
+    order = list(range(SHOE_SIZE))
+    for i in range(SHOE_SIZE - 1, 0, -1):
+        j = below(stream, i + 1)
+        order[i], order[j] = order[j], order[i]
+    return order
+
+
+class ShoeShuffle(Shuffle):
+    """Перемешка башмака: commit -> reveal -> ready (или aborted). Обмен секретами — как у Shuffle.
+    shoe — номер башмака за этим столом (1, 2, 3 …), им же подписаны секреты (как hand в покере)."""
+
+    def __init__(self, table, shoe, people, now, rand=secrets.token_bytes, excluded=()):
+        self.table, self.hand, self.rand = table, shoe, rand
+        self.id = rand(16)
+        self.people = people
+        self.waiting = {seat for seat, p in people.items() if p["online"] and p["token"] not in excluded}
+        self.server_seed = rand(32)
+        self.root = shoe_lock(self.id, self.server_seed)      # «root» — чтобы обмен секретами шёл тем же кодом
+        self.hashes, self.seeds, self.by = {}, {}, {}
+        self.phase = "commit"
+        self.deadline = now + COMMIT_TIME
+        self.combined = self.order = None
+        self.deck = None
+
+    @property
+    def shoe(self):
+        return self.hand
+
+    def step(self, now):
+        """Как у Shuffle, только порядок считается по-своему (башмак, а не колода)."""
+        if self.phase == "reveal" and set(self.seeds) == set(self.people):
+            self.combined = shoe_combine(self.id, self.table, self.hand, self.root, self.seeds)
+            self.order = shoe_order(self.server_seed, self.combined)
+            self.phase = "ready"
+            return "ready"
+        return super().step(now)
+
+    def cards(self):
+        """Башмак в порядке раздачи (место 0 — первая карта, её сжигают)."""
+        return [SHOE_CARDS[i] for i in self.order]
+
+    def note(self):
+        data = super().note()
+        data["kind"] = "bj-shoe"
+        return data
+
+    def proof(self, dealt):
+        """Доказательство после конца башмака. dealt — [(место в башмаке, карта)] всего, что раздали (и сожгли).
+        server_seed открывается здесь: вызывать только когда башмак закрыт."""
+        return {
+            "v": 1, "kind": "bj-shoe", "id": self.id.hex(), "table": self.table, "shoe": self.hand,
+            "lock": self.root.hex(), "server_seed": self.server_seed.hex(),
+            "seeds": [{"seat": s, "name": self.people[s]["name"], "by": self.by[s], "hash": self.hashes[s].hex(),
+                       "seed": self.seeds[s].hex()} for s in sorted(self.people)],
+            "fp": self.fingerprint(), "dealt": [[p, c] for p, c in dealt],
+        }
