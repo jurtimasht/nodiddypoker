@@ -190,6 +190,8 @@
     "You can't split this hand.": "Эту руку нельзя разделить.", "Choose your seat.": "Выбери своё место.",
     "You are not at this seat.": "Ты не на этом месте.", "You are already at another blackjack table.": "Ты уже за другим столом блэкджека.",
     "The table is being built. Come back soon.": "Стол ещё строится. Загляни позже.",
+    "The table is stopped. Try again later.": "Стол остановлен. Попробуй позже.",
+    "Something went wrong — the round was cancelled and bets returned.": "Что-то сломалось — раунд отменён, ставки вернулись.",
     // окно «Rebuy?» по центру стола турнира и плашка «ребай из лобби» (2026-12-01)
     "Leave · rebuy later from the lobby": "Уйти · ребай можно позже из лобби", "Rebuy is still open in the lobby": "Ребай ещё открыт в лобби",
     "Rebuy window at the table, seconds": "Окно ребая за столом, секунд",

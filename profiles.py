@@ -1047,7 +1047,8 @@ def _wallet_open(pid, now):
 
 def _move(pid, delta, reason, ref, now):
     """Одно движение без commit. Минус невозможен дважды: условие в UPDATE и CHECK в базе."""
-    assert reason in WALLET_REASONS, reason
+    if reason not in WALLET_REASONS:
+        raise ValueError(f"unknown wallet reason: {reason}")
     delta = int(delta)
     _wallet_open(pid, now)
     cur = db.execute("UPDATE wallet SET balance = balance + ? WHERE pid = ? AND balance + ? >= 0", (delta, pid, delta))
@@ -1243,14 +1244,16 @@ def bj_open_round(ref, moves, info):
         db.execute("INSERT INTO bj_rounds (ref, tbl, no, shoe_id, t, status) VALUES (?, ?, ?, ?, ?, 'open')",
                    (ref, info["table"], int(info["round"]), info.get("shoe_id") or "", now))
         for pid, delta, reason in moves:
-            assert reason == "bj_bet" and delta < 0, (reason, delta)
+            if reason != "bj_bet" or delta >= 0:
+                raise ValueError(f"bad casino bet move: {reason} {delta}")
             _move(pid, delta, reason, ref, now)
     _bj_tx(work)
 
 
 def bj_charge(ref, pid, amount, reason):
     """Доплата посреди раунда (double, split, страховка). Только пока раунд open."""
-    assert reason in ("bj_double", "bj_split", "bj_insurance") and amount > 0, (reason, amount)
+    if reason not in ("bj_double", "bj_split", "bj_insurance") or not isinstance(amount, int) or amount <= 0:
+        raise ValueError(f"bad casino charge: {reason} {amount}")
     now = time.time()
 
     def work():
@@ -1271,7 +1274,8 @@ def bj_close_round(ref, moves, result):
         if cur.rowcount != 1:
             raise ValueError(f"round {ref} is not open")
         for pid, delta, reason in moves:
-            assert reason == "bj_win" and delta > 0, (reason, delta)
+            if reason != "bj_win" or delta <= 0:
+                raise ValueError(f"bad casino payout: {reason} {delta}")
             if by_id(pid) is None:
                 print(f"bj {ref}: player {pid} is gone, payout {delta} skipped", flush=True)
                 continue
@@ -1290,7 +1294,9 @@ def bj_void_round(ref):
         cur = db.execute("UPDATE bj_rounds SET status = 'void' WHERE ref = ? AND status = 'open'", (ref,))
         if cur.rowcount != 1:
             return 0
-        rows = db.execute("SELECT pid, SUM(delta) AS d FROM chip_moves WHERE ref = ? GROUP BY pid", (ref,)).fetchall()
+        rows = db.execute(f"""SELECT pid, SUM(delta) AS d FROM chip_moves WHERE ref = ?
+                                AND reason IN ({','.join('?' * len(CASINO_REASONS))}) GROUP BY pid""",
+                          (ref, *CASINO_REASONS)).fetchall()       # только движения казино (ref покера сюда не попадёт)
         n = 0
         for r in rows:
             if r["d"] < 0 and by_id(r["pid"]) is not None:

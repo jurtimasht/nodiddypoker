@@ -149,9 +149,15 @@ def rigged(t, cards):
     t.shoe = bj.Shoe(["Xx"] + h(" ".join(cards)) + FILL, 1)
 
 
+def loud(where, exc):
+    """В тестах сбой стола — ошибка теста (иначе стол тихо отменил бы раунд и баг бы спрятался)."""
+    raise AssertionError(f"{where}: {exc!r}") from exc
+
+
 def table(n=1, balance=100_000, cards=None):
     bank = Bank({pid: balance for pid in range(1, n + 1)})
     t = bj.Table("bj1", bank)
+    t.on_error = loud
     for pid in range(1, n + 1):
         assert t.sit(pid, f"P{pid}") == (pid - 1, None)
     if cards is not None:
@@ -410,6 +416,68 @@ def check_multi_seat():
     print(f"стол: один игрок — до {bj.MAX_SEATS} мест, у каждого своя ставка, страховка и ход, общий баланс без минуса: OK")
 
 
+def check_faults():
+    """Сбой посреди раунда (база упала, кончились карты, ошибка в коде): раунд отменён с возвратом, стол работает
+    дальше; не удалась даже отмена — стол на паузе, ничего не делает и не падает каждый такт."""
+    errors = []
+    t, bank = table(2, cards=["Ts", "9s", "7d", "8s", "8d", "Th"])
+    t.on_error = lambda where, exc: errors.append((where, type(exc).__name__))
+    deal(t, {1: 1000, 2: 1000})
+    real = bank.close_round
+
+    def broken(*a):
+        raise RuntimeError("database is locked")
+    bank.close_round = broken
+    act(t, 1, "stand")
+    act(t, 2, "stand")
+    for k in range(5):
+        t.tick(10 + k)
+    assert bank.rounds["bj1:1"] == "void" and bank.bal == {1: 100_000, 2: 100_000}, "сбой выплаты — ставки вернулись"
+    assert t.phase == "betting" and not t.paused and errors == [("blackjack bj1 tick", "RuntimeError")]
+    bank.close_round = real
+    rigged(t, ["Ts", "7d", "9s", "Th"])
+    deal(t, {1: 100}, 100)
+    finish(t, 200)
+    assert bank.rounds["bj1:2"] == "done", "после сбоя стол играет дальше"
+    # кончились карты на hit — раунд отменён, деньги вернулись
+    t, bank = table(cards=[])
+    t.shoe = bj.Shoe(["Xx", "Ts", "6d", "6s", "Th"], 1)
+    deal(t, {1: 1000})
+    assert t.phase == "turns"
+    assert act(t, 1, "hit") == "Something went wrong — the round was cancelled and bets returned."
+    assert bank.rounds["bj1:1"] == "void" and bank.bal[1] == 100_000 and t.shoe is None
+    # ошибка в коде посреди хода (здесь — у банка на double) — то же самое
+    t, bank = table(cards=["5s", "9d", "6d", "7h", "Ks", "Th"])
+    errors.clear()
+    t.on_error = lambda where, exc: errors.append(where)
+    deal(t, {1: 1000})
+    bank.charge = lambda *a: (_ for _ in ()).throw(KeyError("boom"))
+    assert act(t, 1, "double").startswith("Something went wrong") and bank.rounds["bj1:1"] == "void" and errors == ["blackjack bj1 act"]
+    # не удалась и отмена — стол на паузе: тики ничего не делают, действия — понятный отказ
+    t, bank = table(cards=["Ts", "9s", "7d", "8s", "8d", "Th"])
+    errors.clear()
+    t.on_error = lambda where, exc: errors.append(where)
+    deal(t, {1: 1000})
+    bank.close_round = broken
+    bank.void_round = broken
+    act(t, 1, "stand")
+    for k in range(20):
+        t.tick(10 + k)
+    assert t.paused and t.phase == "paused" and errors == ["blackjack bj1 tick", "blackjack bj1 void"], errors
+    assert t.act(1, {"type": "bet", "amount": 100}, 50) == "The table is stopped. Try again later."
+    assert bank.rounds["bj1:1"] == "open" and bank.bal[1] == 99_000, "деньги — у раунда open: вернёт bj_recover при запуске"
+    # номер места — только int (1.0 == 1 в Python)
+    t, bank = table(2)
+    t.sit(1, "P1", seat=4)
+    for bad in (1.0, 0.0, 4.0, "4", True, None, -1, 99, [4]):
+        assert t.act(1, {"type": "bet", "amount": 100, "seat": bad}, 0) == "Choose your seat.", bad
+    for bad in (1.0, 0.0, 4.0, "4", True, -1, 99):
+        assert t.leave(1, 0, seat=bad) == "You are not at this seat.", bad
+    assert t.seats_of(1) == [0, 4]
+    print("стол: сбой выплаты / хода / нехватка карт — раунд отменён с возвратом, стол играет дальше; "
+          "не удалась отмена — пауза; место — только целое число: OK")
+
+
 def check_void():
     """Сбой посреди раунда: всё, что списано с этим ref, вернулось ровно один раз."""
     t, bank = table(2, cards=["8s", "6d", "As", "8c", "Th", "5h", "3c", "2s", "Ks"])
@@ -515,6 +583,7 @@ def check_fuzz(rounds=20_000, seed=7):
     start = {pid: rnd.choice([0, 300, 5_000, 100_000, 1_000_000]) for pid in pids}
     bank = Bank(start)
     t = bj.Table("bj1", bank, rand=rand)
+    t.on_error = loud
     shoes, seen, voided, checked_proofs = {}, set(), 0, 0
     now, net_sum, collected = 0.0, 0, 0
     multi_seen, multi_rounds = False, 0
@@ -609,6 +678,7 @@ def main():
     check_money_guards()
     check_timers_and_seats()
     check_multi_seat()
+    check_faults()
     check_void()
     check_shuffle()
     check_fuzz()
