@@ -181,6 +181,15 @@
     "🏆 Tournament stats": "🏆 Турниры", "💵 Cash stats": "💵 Кэш", "· You": "· Ты", "Goes to showdown": "Доходит до вскрытия",
     "Wins at showdown": "Выигрывает вскрытие", "Your note": "Твоя заметка", "🔒 only you see it": "🔒 только тебе", "No hands yet": "Ещё нет раздач",
     "e.g. bluffs a lot on the river": "например: часто блефует на ривере", "Note saved — only you see it.": "Заметка сохранена — её видишь только ты.",
+    // казино: блэкджек (сообщения сервера; кнопки Hit / Stand / Double / Split / Insure — по-английски и в RU)
+    "Not enough balance.": "Не хватает баланса.", "This seat is taken.": "Это место занято.", "No such seat.": "Нет такого места.",
+    "The table is full.": "Стол заполнен.", "You are not at this table.": "Ты не за этим столом.", "Bad request.": "Неверный запрос.",
+    "Wait for the next round.": "Дождись следующего раунда.", "You are leaving this table.": "Ты уходишь из-за этого стола.",
+    "Enter the bet as a whole number.": "Ставка — целым числом.", "Insurance is not offered now.": "Страховку сейчас не предлагают.",
+    "You can't take a card.": "Карту взять нельзя.", "You can double only on two cards.": "Double — только на двух картах.",
+    "You can't split this hand.": "Эту руку нельзя разделить.", "Choose your seat.": "Выбери своё место.",
+    "You are not at this seat.": "Ты не на этом месте.", "You are already at another blackjack table.": "Ты уже за другим столом блэкджека.",
+    "The table is being built. Come back soon.": "Стол ещё строится. Загляни позже.",
     // окно «Rebuy?» по центру стола турнира и плашка «ребай из лобби» (2026-12-01)
     "Leave · rebuy later from the lobby": "Уйти · ребай можно позже из лобби", "Rebuy is still open in the lobby": "Ребай ещё открыт в лобби",
     "Rebuy window at the table, seconds": "Окно ребая за столом, секунд",
@@ -491,6 +500,9 @@
     return `${n} ${k > 10 && k < 20 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many}`;
   };
   const PATTERNS = [
+    [/^You can take at most (\d+) seats\.$/, (m) => `Можно занять не больше ${m[1]} мест.`],
+    [/^Bet ([\d,]+) … ([\d,]+)\.$/, (m) => `Ставка ${m[1]} … ${m[2]}.`],
+    [/^The bet must be a multiple of ([\d,]+)\.$/, (m) => `Ставка должна быть кратна ${m[1]}.`],
     [/^You're out · (\d+)(?:st|nd|rd|th)$/, (m) => `Ты вылетел · ${m[1]}-й`],
     [/^· ([\d,]+) chips$/, (m) => `· ${m[1]} фишек`],
     [/^Rebuy ([€$][\d.,]+)$/, (m) => `Ребай ${m[1]}`],

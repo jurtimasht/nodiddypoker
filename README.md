@@ -15,7 +15,7 @@ works from any device). Creating an account needs an invite code; the owner sets
 | `profiles.py` | Accounts (nickname + password, logins per device, invite code), profile photos, all-time statistics (SQLite in `data/`) |
 | `fair.py` | Provably fair shuffle: locked decks, seeds from players, proofs (see below) |
 | `verify_hand.py` | Checks a downloaded proof of a hand or of a blackjack shoe. Written separately from the site's code |
-| `blackjack.py` | Blackjack (casino): rules, payouts and the shared table. No network or database inside. Not connected to the server yet |
+| `blackjack.py` | Blackjack (casino): rules, payouts and the shared table. No network or database inside. The server runs it at `/casino` and `/ws/casino` only with `"casino": {"enabled": true}` and the wallet on (off by default) |
 | `test_blackjack.py` | Blackjack tests: exact cases and a fuzz of 20,000 rounds with bots (also run from `test_engine.py`) |
 | `tournament.py` | Tournaments (MTT): the "tournament director" — seating, blind levels, busts and places, moving players between tables, bots for test tournaments. No network or database inside, so it is fully tested |
 | `test_mtt.py` | Tournament tests: whole tournaments of bots, start to finish (also run at the end of `test_engine.py`) |
