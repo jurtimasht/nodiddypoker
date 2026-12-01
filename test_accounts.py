@@ -620,7 +620,11 @@ async def multi_tables():
         assert server.featured_mtt().find(pid=pid).status == "playing" and server.slots(pid) == N
         holds_ok("турнир + N-1 кэшей")
         # вылетел — слот свободен; ребай снова занимает (при N занятых — нельзя)
-        e = server.featured_mtt().find(pid=pid)
+        d = server.featured_mtt()
+        e = d.find(pid=pid)
+        # в турнире всего двое: пока Ann «вылетела», фоновый такт сервера (раз в 0.25 с) закончил бы турнир
+        # (один живой = победитель), и отмена в конце получила бы 409. Замораживаем такт этого турнира.
+        d.tick = lambda now: False
         e.status = "out"
         assert server.slots(pid) == N - 1
         _, m = await sit(cash[N - 1])
@@ -628,6 +632,7 @@ async def multi_tables():
         st, r = await player("rebuy")
         assert st == 409 and f"at most {N}" in r["error"], r
         e.status = "playing"
+        del d.tick                      # такт снова настоящий
         assert (await c.post("/api/mtt/admin", json={"action": "cancel", "id": tid}, headers=OWNER)).status == 200
         for ws in tabs:
             await ws.close()
