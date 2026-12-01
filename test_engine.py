@@ -1773,6 +1773,8 @@ if __name__ == "__main__":
     check_frontend()
     import test_fair                             # честная перемешка: секреты игроков и доказательства
     test_fair.main()
+    import test_blackjack                        # казино: блэкджек (правила, стол, деньги)
+    test_blackjack.main()
     import test_mtt                              # турниры: турниры ботов от начала до конца
     test_mtt.main()
     import test_accounts                         # аккаунты: вход, пароли, код приглашения
