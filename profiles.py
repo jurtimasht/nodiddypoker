@@ -26,6 +26,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+import blackjack
 from engine import BADBEAT_EQUITY
 
 DATA = Path(os.environ.get("POKER_DATA") or Path(__file__).resolve().parent / "data")
@@ -163,6 +164,38 @@ CREATE TABLE IF NOT EXISTS chip_moves (           -- журнал баланса
     balance_after INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chip_moves_pid ON chip_moves (pid, id);
+CREATE INDEX IF NOT EXISTS chip_moves_ref ON chip_moves (ref);
+CREATE TABLE IF NOT EXISTS bj_shoes (             -- башмаки блэкджека: зерно сервера под замком, пока башмак не закрыт
+    id          TEXT PRIMARY KEY,          -- id перемешки (hex)
+    tbl         TEXT NOT NULL,
+    no          INTEGER NOT NULL,
+    record      TEXT NOT NULL,             -- JSON: lock, server_seed, секреты игроков (blackjack.Shoe.record)
+    status      TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    opened      REAL NOT NULL,
+    closed      REAL,
+    proof       TEXT                       -- JSON доказательства, когда закрыт (его можно отдать всем)
+);
+CREATE TABLE IF NOT EXISTS bj_rounds (            -- раунды блэкджека: open — ставки списаны, выплат ещё нет
+    ref         TEXT PRIMARY KEY,          -- "bj1:17": им же подписаны движения в chip_moves
+    tbl         TEXT NOT NULL,
+    no          INTEGER NOT NULL,
+    shoe_id     TEXT NOT NULL DEFAULT '',
+    t           REAL NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN ('open', 'done', 'void')),
+    result      TEXT                       -- JSON итога (карты, руки, выплаты) — для истории и сверки
+);
+CREATE TABLE IF NOT EXISTS bj_bets (              -- кто сколько поставил и получил в раунде (для своих цифр)
+    ref         TEXT NOT NULL,
+    pid         INTEGER NOT NULL,
+    seat        INTEGER NOT NULL,
+    bet         INTEGER NOT NULL,          -- начальная ставка
+    extra       INTEGER NOT NULL,          -- доплаты: double, split, страховка
+    payout      INTEGER NOT NULL,          -- сколько вернулось на баланс
+    net         INTEGER NOT NULL,          -- payout − bet − extra
+    t           REAL NOT NULL,
+    PRIMARY KEY (ref, pid)
+);
+CREATE INDEX IF NOT EXISTS bj_bets_pid ON bj_bets (pid, t);
 """
 
 AVATARS.mkdir(parents=True, exist_ok=True)   # у разработчика папки data ещё нет — создаём
@@ -954,12 +987,19 @@ def mtt_leaderboard():
 # падения сервера в базе либо всё старое, либо всё новое — фишки не пропадают и не двоятся. Турниры — отдельно.
 # Настройки (старт, сколько и как часто забирать) задаёт server.py из config.json: wallet_setup().
 WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "offload", "restore", "owner_grant", "owner_set", "owner_reset",
-                  "rescale")         # rescale — разовая смена масштаба балансов (rescale_balances.py)
+                  "rescale",         # rescale — разовая смена масштаба балансов (rescale_balances.py)
+                  # казино (блэкджек): ставка, доплаты за double / split / страховку, выплата, возврат отменённого раунда
+                  "bj_bet", "bj_double", "bj_split", "bj_insurance", "bj_win", "bj_refund")
+CASINO_REASONS = tuple(r for r in WALLET_REASONS if r.startswith("bj_"))
 WALLET = {"start": 100_000, "claim": 50_000, "period": 3600}     # по умолчанию; на сервере — из config.json
 
 
 class WalletShort(Exception):
     """Не хватает баланса (или такого игрока нет): движение не записано, вся транзакция отменена."""
+
+    def __init__(self, text="", pid=None):
+        super().__init__(text)
+        self.pid = pid
 
 
 def wallet_setup(start=None, claim=None, hours=None):
@@ -991,7 +1031,7 @@ def _move(pid, delta, reason, ref, now):
     _wallet_open(pid, now)
     cur = db.execute("UPDATE wallet SET balance = balance + ? WHERE pid = ? AND balance + ? >= 0", (delta, pid, delta))
     if cur.rowcount != 1:
-        raise WalletShort(f"wallet {pid}: not enough for {delta}")
+        raise WalletShort(f"wallet {pid}: not enough for {delta}", pid)
     bal = _wallet_row(pid)["balance"]
     db.execute("INSERT INTO chip_moves (pid, t, delta, reason, ref, balance_after) VALUES (?, ?, ?, ?, ?, ?)",
                (pid, now, delta, reason, str(ref or ""), bal))
@@ -1130,12 +1170,207 @@ def wallet_owner(action, who, pid=None, amount=0):
 
 def wallet_audit(at_tables=0):
     """Проверка сходимости. journal: сумма журнала по каждому игроку = его баланс. issued: всё выданное
-    (start, claim, хозяин) = балансы + фишки игроков с баланса за столами (at_tables, считает server.py).
-    Ничего не чинит — только говорит, сходится ли."""
+    (start, claim, хозяин) = балансы + фишки игроков с баланса за столами (at_tables, считает server.py) − итог казино.
+    casino — чистый результат блэкджека для игроков (казино — «банк»: фишки в нём появляются и исчезают по правилам;
+    честность самих раундов проверяет bj_audit). Ничего не чинит — только говорит, сходится ли."""
     bad = db.execute("""SELECT w.pid, w.balance, COALESCE(SUM(m.delta), 0) AS j FROM wallet w
                         LEFT JOIN chip_moves m ON m.pid = w.pid GROUP BY w.pid HAVING j != w.balance""").fetchall()
     balances = db.execute("SELECT COALESCE(SUM(balance), 0) FROM wallet").fetchone()[0]
     issued = db.execute("""SELECT COALESCE(SUM(delta), 0) FROM chip_moves
                            WHERE reason IN ('start', 'claim', 'owner_grant', 'owner_set', 'owner_reset', 'rescale')""").fetchone()[0]
+    casino = db.execute(f"""SELECT COALESCE(SUM(delta), 0) FROM chip_moves
+                            WHERE reason IN ({','.join('?' * len(CASINO_REASONS))})""", CASINO_REASONS).fetchone()[0]
     return {"journal_ok": not bad, "bad_pids": [r["pid"] for r in bad], "balances": balances,
-            "at_tables": at_tables, "issued": issued, "drift": balances + at_tables - issued}
+            "at_tables": at_tables, "issued": issued, "casino": casino, "drift": balances + at_tables - issued - casino}
+
+
+# ---------- казино: блэкджек (план architect_casino-blackjack_2026-12-01) ----------
+# Каждое движение денег казино пишется СРАЗУ, своей транзакцией, ДО того как стол поменяется (стол зовёт BjBank).
+# Раунд в базе: open (ставки списаны) → done (выплаты записаны той же транзакцией) или void (всё списанное вернули).
+# Сервер упал посреди раунда — при запуске bj_recover() отменяет все open-раунды с возвратом (решение Саши).
+def _bj_round_open(ref):
+    row = db.execute("SELECT status FROM bj_rounds WHERE ref = ?", (ref,)).fetchone()
+    return row is not None and row["status"] == "open"
+
+
+def _bj_tx(work):
+    """Одна транзакция: всё или ничего. Не хватило фишек — blackjack.Short(pid), в базе ничего не поменялось."""
+    try:
+        out = work()
+        db.commit()
+        return out
+    except WalletShort as e:
+        db.rollback()
+        raise blackjack.Short(e.pid) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+def bj_last(table):
+    """Последний номер раунда и башмака стола: после перезапуска счёт продолжается (ref не повторяется)."""
+    r = db.execute("SELECT COALESCE(MAX(no), 0) FROM bj_rounds WHERE tbl = ?", (table,)).fetchone()[0]
+    s = db.execute("SELECT COALESCE(MAX(no), 0) FROM bj_shoes WHERE tbl = ?", (table,)).fetchone()[0]
+    return r, s
+
+
+def bj_open_round(ref, moves, info):
+    """Ставки раунда одной транзакцией + строка раунда со статусом open. moves: [(pid, −ставка, "bj_bet")]."""
+    now = time.time()
+
+    def work():
+        db.execute("INSERT INTO bj_rounds (ref, tbl, no, shoe_id, t, status) VALUES (?, ?, ?, ?, ?, 'open')",
+                   (ref, info["table"], int(info["round"]), info.get("shoe_id") or "", now))
+        for pid, delta, reason in moves:
+            assert reason == "bj_bet" and delta < 0, (reason, delta)
+            _move(pid, delta, reason, ref, now)
+    _bj_tx(work)
+
+
+def bj_charge(ref, pid, amount, reason):
+    """Доплата посреди раунда (double, split, страховка). Только пока раунд open."""
+    assert reason in ("bj_double", "bj_split", "bj_insurance") and amount > 0, (reason, amount)
+    now = time.time()
+
+    def work():
+        if not _bj_round_open(ref):
+            raise ValueError(f"round {ref} is not open")
+        _move(pid, -int(amount), reason, ref, now)
+    _bj_tx(work)
+
+
+def bj_close_round(ref, moves, result):
+    """Выплаты + строки bj_bets + итог раунда + status done — одной транзакцией. Дважды закрыть нельзя.
+    Профиль удалили посреди раунда — его выплату пропускаем (пишем в журнал сервера), остальные платим."""
+    now = time.time()
+
+    def work():
+        cur = db.execute("UPDATE bj_rounds SET status = 'done', result = ? WHERE ref = ? AND status = 'open'",
+                         (json.dumps(result), ref))
+        if cur.rowcount != 1:
+            raise ValueError(f"round {ref} is not open")
+        for pid, delta, reason in moves:
+            assert reason == "bj_win" and delta > 0, (reason, delta)
+            if by_id(pid) is None:
+                print(f"bj {ref}: player {pid} is gone, payout {delta} skipped", flush=True)
+                continue
+            _move(pid, delta, reason, ref, now)
+        db.executemany("INSERT INTO bj_bets (ref, pid, seat, bet, extra, payout, net, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       [(ref, st["pid"], st["seat"], st["bet"], st["charged"] - st["bet"], st["paid"], st["net"], now)
+                        for st in result["seats"]])
+    _bj_tx(work)
+
+
+def bj_void_round(ref):
+    """Раунд отменён: каждому вернуть всё, что списано с этим ref (bj_refund), status void. Повтор ничего не делает."""
+    now = time.time()
+
+    def work():
+        cur = db.execute("UPDATE bj_rounds SET status = 'void' WHERE ref = ? AND status = 'open'", (ref,))
+        if cur.rowcount != 1:
+            return 0
+        rows = db.execute("SELECT pid, SUM(delta) AS d FROM chip_moves WHERE ref = ? GROUP BY pid", (ref,)).fetchall()
+        n = 0
+        for r in rows:
+            if r["d"] < 0 and by_id(r["pid"]) is not None:
+                _move(r["pid"], -r["d"], "bj_refund", ref, now)
+                n += 1
+        return n
+    return _bj_tx(work)
+
+
+def bj_shoe_open(record):
+    """Башмак начат: замок, зерно сервера и секреты — в базу (зерно никому не показываем, пока башмак открыт)."""
+    db.execute("INSERT INTO bj_shoes (id, tbl, no, record, status, opened) VALUES (?, ?, ?, ?, 'open', ?)",
+               (record["id"], record["table"], int(record["no"]), json.dumps(record), time.time()))
+    db.commit()
+
+
+def bj_shoe_close(proof):
+    db.execute("UPDATE bj_shoes SET status = 'closed', closed = ?, proof = ? WHERE id = ? AND status = 'open'",
+               (time.time(), json.dumps(proof), proof["id"]))
+    db.commit()
+
+
+def bj_shoe_proof(shoe_id):
+    """Доказательство закрытого башмака (или None: такого нет или он ещё идёт — зерно сервера не отдаём)."""
+    row = db.execute("SELECT proof FROM bj_shoes WHERE id = ? AND status = 'closed'", (shoe_id,)).fetchone()
+    return json.loads(row["proof"]) if row and row["proof"] else None
+
+
+def bj_recover():
+    """Запуск сервера: раунды open (сервер упал посреди) — отменить с возвратом; башмаки open — закрыть, собрав
+    доказательство из записи башмака и карт сыгранных раундов. Возвращает (сколько раундов, сколько башмаков)."""
+    refs = [r["ref"] for r in db.execute("SELECT ref FROM bj_rounds WHERE status = 'open' ORDER BY t").fetchall()]
+    for ref in refs:
+        bj_void_round(ref)
+    shoes = db.execute("SELECT id, record FROM bj_shoes WHERE status = 'open'").fetchall()
+    for row in shoes:
+        rec = json.loads(row["record"])
+        dealt = {}
+        for r in db.execute("SELECT result FROM bj_rounds WHERE shoe_id = ? AND status = 'done'", (row["id"],)).fetchall():
+            for pos, card in json.loads(r["result"]).get("cards", []):
+                dealt[pos] = card
+        proof = {"v": 1, "kind": "bj-shoe", "id": rec["id"], "table": rec["table"], "shoe": rec["no"], "lock": rec["lock"],
+                 "server_seed": rec["server_seed"], "seeds": rec["seeds"], "fp": rec["fp"],
+                 "dealt": [[p, c] for p, c in sorted(dealt.items())], "aborted": rec.get("aborted", []), "recovered": True}
+        bj_shoe_close(proof)
+    return len(refs), len(shoes)
+
+
+def bj_audit():
+    """Сверка казино: в каждом закрытом раунде движения игрока с этим ref = его выплаты − списания, пересчитанные
+    заново из записанных карт (blackjack.payout); в отменённом — ровно 0. Удалённых игроков пропускаем (их выплату
+    не платили, строки журнала остались). Ничего не чинит."""
+    sums = {}
+    for r in db.execute(f"""SELECT ref, pid, SUM(delta) AS d FROM chip_moves
+                            WHERE reason IN ({','.join('?' * len(CASINO_REASONS))}) GROUP BY ref, pid""", CASINO_REASONS):
+        sums[(r["ref"], r["pid"])] = r["d"]
+    bad, n = [], 0
+    for r in db.execute("SELECT ref, status, result FROM bj_rounds WHERE status != 'open'").fetchall():
+        n += 1
+        want = {}
+        if r["status"] == "done":
+            res = json.loads(r["result"])
+            for st in res["seats"]:
+                paid = sum(blackjack.payout(h["cards"], h["bet"], res["dealer"], h["split"]) for h in st["hands"])
+                paid += blackjack.insurance_payout(st["insurance"], res["dealer"])
+                want[st["pid"]] = paid - sum(h["bet"] for h in st["hands"]) - st["insurance"]
+        pids = set(want) | {pid for ref, pid in sums if ref == r["ref"]}
+        if any(by_id(pid) is not None and sums.get((r["ref"], pid), 0) != want.get(pid, 0) for pid in pids):
+            bad.append(r["ref"])
+    open_ = [r["ref"] for r in db.execute("SELECT ref FROM bj_rounds WHERE status = 'open'").fetchall()]
+    return {"rounds": n, "bad": bad, "open": open_}
+
+
+def bj_my_stats(pid):
+    """Свои цифры казино: раундов, поставлено, итог."""
+    r = db.execute("""SELECT COUNT(*) AS rounds, COALESCE(SUM(bet + extra), 0) AS wagered, COALESCE(SUM(net), 0) AS net
+                      FROM bj_bets WHERE pid = ?""", (pid,)).fetchone()
+    return {"rounds": r["rounds"], "wagered": r["wagered"], "net": r["net"]}
+
+
+class BjBank:
+    """Банк для blackjack.Table: каждое движение — сразу в базу (см. «Стол» в blackjack.py)."""
+
+    def available(self, pid):
+        w = wallet_get(pid)
+        return w["balance"] if w else 0
+
+    def open_round(self, ref, moves, info):
+        bj_open_round(ref, moves, info)
+
+    def charge(self, ref, pid, amount, reason):
+        bj_charge(ref, pid, amount, reason)
+
+    def close_round(self, ref, moves, result):
+        bj_close_round(ref, moves, result)
+
+    def void_round(self, ref):
+        bj_void_round(ref)
+
+    def shoe_open(self, record):
+        bj_shoe_open(record)
+
+    def shoe_close(self, proof):
+        bj_shoe_close(proof)

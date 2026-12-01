@@ -2751,6 +2751,128 @@ async def mtt_edit_and_currency():
     print("пульт: правка названия и валюты (и у законченного), итоги не меняются; новые турниры в евро: OK")
 
 
+def casino_store():
+    """Казино в базе: ставки, доплаты и выплаты блэкджека пишутся сразу (BjBank), сверка сходится; сбой посреди
+    раунда — при запуске возврат ровно один раз; нехватка — ничего не записано; номер раунда после перезапуска
+    продолжается; зерно сервера не отдаётся, пока башмак открыт; удалённый посреди раунда — без выплаты, без сбоя."""
+    import random
+    import blackjack
+    import verify_hand
+    P = server.profiles
+    pids = []
+    for n in ("BjA", "BjB", "BjC"):
+        P.db.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, 'x', ?)", (n, n.casefold(), time.time()))
+        pids.append(P.by_name(n)["id"])
+    P.db.commit()
+    base = P.wallet_audit()["drift"]
+    bank = P.BjBank()
+    rnd = random.Random(5)
+    now = [1000.0]
+
+    def table():
+        t = blackjack.Table("bjt", bank)
+        t.round_no, t.shoe_no = P.bj_last("bjt")
+        for pid in pids:
+            if P.by_id(pid) is not None:
+                t.sit(pid, f"P{pid}")      # секретов башмака не присылают — за них их делает сервер
+        return t
+
+    def play(t, rounds, stop_in_middle=False):
+        done = 0
+        for _ in range(rounds * 50):
+            now[0] += rnd.choice([0.5, 2.0, 16.0])
+            if t.phase in ("idle", "betting"):
+                for s in t.players():
+                    if P.by_id(s.pid) is not None and bank.available(s.pid) < 100_000:
+                        P.wallet_owner("grant", "test", s.pid, 300_000)       # проигрались — хозяин выдал ещё
+                    t.act(s.pid, {"type": "bet", "amount": rnd.choice([100, 1000, 25_000, 100_000])}, now[0])
+            elif t.phase == "insurance":
+                for s in t.players():
+                    t.act(s.pid, {"type": "insurance", "value": rnd.random() < 0.4}, now[0])
+            elif t.phase == "turns":
+                if stop_in_middle:
+                    return t
+                pid = t.seats[t.turn[0]].pid
+                t.act(pid, {"type": rnd.choice(["hit", "stand", "double", "split"]), "n": t.n}, now[0])
+            before = t.phase
+            t.tick(now[0])
+            done += before == "done" and t.phase != "done"
+            if done >= rounds and not stop_in_middle:
+                return t
+        raise AssertionError("стол встал")
+
+    t = play(table(), 300)
+    a = P.wallet_audit()
+    assert a["journal_ok"] and a["drift"] == base and a["casino"] != 0, a
+    audit = P.bj_audit()
+    assert audit["rounds"] >= 300 and not audit["bad"] and not audit["open"], audit
+    reasons = {r["reason"] for r in P.db.execute("SELECT DISTINCT reason FROM chip_moves WHERE ref LIKE 'bjt:%'")}
+    assert {"bj_bet", "bj_win", "bj_double", "bj_split", "bj_insurance"} <= reasons, reasons
+    # своя статистика = сумма журнала казино
+    for pid in pids:
+        mine = P.db.execute("SELECT COALESCE(SUM(delta), 0) FROM chip_moves WHERE pid = ? AND reason LIKE 'bj_%'", (pid,)).fetchone()[0]
+        assert P.bj_my_stats(pid)["net"] == mine
+    # закрытый башмак: доказательство сходится; открытый — зерна сервера не отдаём
+    closed = P.db.execute("SELECT id FROM bj_shoes WHERE status = 'closed'").fetchall()
+    assert closed and t.shoe is not None
+    res = verify_hand.verify(P.bj_shoe_proof(closed[0]["id"]))
+    assert not any(ok is False for _, ok, _ in res), res
+    assert P.bj_shoe_proof(t.shoe.shuffle.id.hex()) is None
+    # нехватка: ничего не записано (ни строки раунда, ни движения)
+    n_moves = P.db.execute("SELECT COUNT(*) FROM chip_moves").fetchone()[0]
+    try:
+        P.bj_open_round("bjt:x", [(pids[0], -100, "bj_bet"), (pids[1], -10**15, "bj_bet")], {"table": "bjt", "round": 0})
+        raise AssertionError("Short")
+    except blackjack.Short as e:
+        assert e.pid == pids[1]
+    assert P.db.execute("SELECT COUNT(*) FROM chip_moves").fetchone()[0] == n_moves
+    assert P.db.execute("SELECT COUNT(*) FROM bj_rounds WHERE ref = 'bjt:x'").fetchone()[0] == 0
+    try:
+        P.bj_charge("bjt:1", pids[0], 100, "bj_double")
+        raise AssertionError("доплата в закрытый раунд")
+    except ValueError:
+        pass
+    # «сбой»: раунд посреди хода (ставки и доплаты списаны), сервер упал — стол пропал вместе с памятью
+    t = play(t, 50, stop_in_middle=True)
+    while t.phase != "turns":
+        t = play(t, 1)
+        t = play(t, 50, stop_in_middle=True)
+    ref = t.ref
+    pid = t.seats[t.turn[0]].pid
+    t.act(pid, {"type": "double", "n": t.n}, now[0])
+    balances = {pid: P.wallet_get(pid)["balance"] - P.db.execute(
+        "SELECT COALESCE(SUM(delta), 0) FROM chip_moves WHERE ref = ? AND pid = ?", (ref, pid)).fetchone()[0] for pid in pids}
+    shoe_id = t.shoe.shuffle.id.hex()
+    del t
+    assert P.bj_audit()["open"] == [ref]
+    assert P.bj_recover() == (1, 1)
+    assert {pid: P.wallet_get(pid)["balance"] for pid in pids} == balances, "вернули ровно списанное"
+    assert P.bj_recover() == (0, 0) and {pid: P.wallet_get(pid)["balance"] for pid in pids} == balances, "второй раз — ничего"
+    proof = P.bj_shoe_proof(shoe_id)
+    assert proof["recovered"] and not any(ok is False for _, ok, _ in verify_hand.verify(proof))
+    # после перезапуска номера продолжаются, ref не повторяется
+    t = table()
+    assert t.round_no >= 300 and t.shoe_no >= 2
+    t = play(t, 20)
+    # удалили профиль посреди раунда: его выплаты нет, остальным платим, сверки сходятся
+    t = play(t, 50, stop_in_middle=True)
+    while t.phase != "turns":
+        t = play(t, 1)
+        t = play(t, 50, stop_in_middle=True)
+    gone = next(s.pid for s in t.players() if s.playing)
+    P.delete_profile(gone)
+    for _ in range(30):
+        now[0] += 16
+        t.tick(now[0])
+    a, audit = P.wallet_audit(), P.bj_audit()
+    assert a["journal_ok"] and a["drift"] == base and not audit["bad"] and not audit["open"], (a, audit)
+    for pid in pids:
+        if P.by_id(pid) is not None:
+            P.delete_profile(pid)
+    print("казино в базе: ставки и выплаты сразу, сверка по картам, сбой = возврат один раз, нехватка = ничего, "
+          "номера после перезапуска, зерно сервера скрыто до конца башмака: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -2791,6 +2913,7 @@ def main():
     asyncio.run(lobby_sit())
     asyncio.run(wallet_offload())
     rescale_script()
+    casino_store()
     asyncio.run(mtt_admin_role())
     asyncio.run(mtt_edit_and_currency())
     print("accounts ok")
