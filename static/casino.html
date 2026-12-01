@@ -19,10 +19,17 @@
     <span class="ttl" id="ttl"></span>
     <span class="sp"></span>
     <span class="bal" id="bal" title="Your balance"></span>
+    <button type="button" class="ib" id="histbtn" title="Round history" aria-label="Round history" aria-expanded="false">📜</button>
   </header>
   <div class="stagewrap" id="wrap"><div class="stage" id="stage"></div></div>
   <div class="dock" id="dock"></div>
 </div>
+<!-- История раундов (последние 50) и проверка башмака: доказательство закрытого башмака проверяет сам браузер (fair.js) -->
+<aside class="hist" id="hist" aria-label="Round history" hidden>
+  <div class="hist-head"><h2>Round history</h2><button type="button" class="hist-x" id="histclose" aria-label="Close">✕</button></div>
+  <div class="hist-me" id="histme"></div>
+  <div class="hist-list" id="histlist"></div>
+</aside>
 <div class="toastmsg" id="toast" role="status" aria-live="polite" hidden></div>
 <!-- телефон вертикально: стол сделан для телефона боком -->
 <div class="rotate" id="rotate" hidden>

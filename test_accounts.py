@@ -1787,7 +1787,8 @@ async def stats_api():
         r = await c.get(f"/api/player/{ann}/stats?kind=cash", headers=H)
         d = await r.json()
         assert r.status == 200 and d["hands"] == 3 and d["stats"]["vpip"] == [2, 3] and d["stats"]["wtsd"] == [0, 0], d
-        assert set(d) == {"id", "name", "avatar", "kind", "period", "since", "hands", "stats"}, set(d)   # ни раздач, ни карт
+        assert set(d) == {"id", "name", "avatar", "kind", "period", "since", "hands", "stats", "casino"}, set(d)   # ни раздач, ни карт
+        assert d["casino"] is None or set(d["casino"]) == {"rounds", "wagered", "net"}       # казино: только итог за всё время
         r = await c.get(f"/api/player/{ann}/stats?kind=mtt&period=7d", headers=H)
         d = await r.json()
         assert d["hands"] == 1 and d["stats"]["pfr"] == [1, 1] and d["stats"]["wsd"] == [1, 1], d
@@ -3020,6 +3021,23 @@ async def casino_server():
             res = t.history[-1]
             assert P.wallet_get(pid)["balance"] == start + sum(st["net"] for st in res["seats"])
             assert not P.bj_audit()["bad"] and P.wallet_audit()["journal_ok"], (P.bj_audit(), P.wallet_audit())
+            # шаг 7: история стола (карты и итоги — всем за столом), свои цифры, «My tables», итоги в окне игрока, журнал хозяина
+            await ws.send_json({"type": "history"})
+            h = await until(lambda m: m and m.get("type") == "casino_history", "нет истории")
+            top = h["items"][0]
+            assert top["no"] == res["no"] and top["dealer"] == res["dealer"] and not top["proof"], "башмак ещё идёт — проверки нет"
+            assert [x["me"] for x in top["seats"]] == [True, True] and sum(x["net"] for x in top["seats"]) == sum(st["net"] for st in res["seats"])
+            assert h["mine"]["rounds"] == 2 and h["mine"]["net"] == sum(st["net"] for st in res["seats"])
+            assert "pid" not in json.dumps(h), "номера игроков в историю не уходят"
+            lob = await (await c.get("/api/lobby", headers={"X-Profile": tok})).json()
+            row = next(x for x in lob["my"] if x.get("casino"))
+            assert row["code"] == "bj1" and row["seats"] == 2 and not row["my_turn"]
+            ps = await (await c.get(f"/api/player/{pid}/stats", headers={"X-Profile": tok})).json()
+            assert ps["casino"] == P.bj_my_stats(pid) and ps["casino"]["rounds"] == 2
+            assert any(m["reason"].startswith("bj_") for m in P.wallet_moves(pid, 50))
+            assert not any(m["reason"].startswith("bj_") for m in P.wallet_moves(pid, 50, casino=False))
+            adm = await (await c.get("/api/wallet/admin?casino=0", headers=OWNER)).json()
+            assert adm["casino"] and not adm["bj_audit"]["bad"] and not any(m["reason"].startswith("bj_") for m in adm["moves"])
             # второй раунд — сервер останавливается посреди него: ставка вернулась сразу
             await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("betting", "idle"), "нет приёма ставок", 10)
             before = P.wallet_get(pid)["balance"]
@@ -3038,6 +3056,9 @@ async def casino_server():
             server.casino_online(t, time.time())
             assert all(t.seats[i].grace == server.CASINO_GRACE_DROP for i in t.seats_of(pid))
         assert P.db.execute("SELECT status FROM bj_rounds WHERE ref = ?", (ref,)).fetchone()[0] == "void"
+        server.casino_setup()                                 # «перезапуск»: история стола — из базы
+        hist = list(server.CASINO["bj1"].history)
+        assert hist[-1].get("void") and any(r.get("no") == res["no"] and r.get("dealer") == res["dealer"] for r in hist)
         assert P.wallet_get(pid)["balance"] == before, "остановка посреди раунда — ставки вернулись"
         assert P.wallet_audit()["journal_ok"] and not P.bj_audit()["bad"]
     finally:

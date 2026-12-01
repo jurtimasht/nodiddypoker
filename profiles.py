@@ -1130,14 +1130,20 @@ def wallet_commit(moves, states=None, drop_tables=()):
     return after
 
 
-def wallet_moves(pid=None, limit=100):
-    """Журнал (для хозяина): последние движения, всех или одного игрока."""
+def wallet_moves(pid=None, limit=100, casino=True):
+    """Журнал (для хозяина): последние движения, всех или одного игрока. casino=False — без строк казино (bj_*):
+    иначе последние 100 строк быстро становятся одним блэкджеком."""
     q = """SELECT m.id, m.pid, p.name, m.t, m.delta, m.reason, m.ref, m.balance_after
            FROM chip_moves m LEFT JOIN profiles p ON p.id = m.pid"""
-    args = ()
+    where, args = [], []
     if pid is not None:
-        q += " WHERE m.pid = ?"
-        args = (pid,)
+        where.append("m.pid = ?")
+        args.append(pid)
+    if not casino:
+        where.append(f"m.reason NOT IN ({','.join('?' * len(CASINO_REASONS))})")
+        args += CASINO_REASONS
+    if where:
+        q += " WHERE " + " AND ".join(where)
     rows = db.execute(q + " ORDER BY m.id DESC LIMIT ?", (*args, int(limit))).fetchall()
     return [dict(r) for r in rows]
 
@@ -1368,6 +1374,28 @@ def bj_audit():
             bad.append(r["ref"])
     open_ = [r["ref"] for r in db.execute("SELECT ref FROM bj_rounds WHERE status = 'open'").fetchall()]
     return {"rounds": n, "bad": bad, "open": open_}
+
+
+def bj_recent(table, limit=50):
+    """Последние раунды стола (для истории после перезапуска): итоги сыгранных и отметки отменённых, старые первыми."""
+    rows = db.execute("SELECT ref, no, t, status, shoe_id, result FROM bj_rounds WHERE tbl = ? AND status != 'open' "
+                      "ORDER BY no DESC LIMIT ?", (table, int(limit))).fetchall()
+    out = []
+    for r in reversed(rows):
+        if r["status"] == "done" and r["result"]:
+            out.append(json.loads(r["result"]))
+        else:
+            out.append({"ref": r["ref"], "no": r["no"], "t": r["t"], "void": "cancelled", "shoe_id": r["shoe_id"]})
+    return out
+
+
+def bj_closed_shoes(ids):
+    """Какие из этих башмаков уже закрыты (их доказательство можно скачать)."""
+    ids = [i for i in set(ids) if i]
+    if not ids:
+        return set()
+    rows = db.execute(f"SELECT id FROM bj_shoes WHERE status = 'closed' AND id IN ({','.join('?' * len(ids))})", ids).fetchall()
+    return {r["id"] for r in rows}
 
 
 def bj_my_stats(pid):
