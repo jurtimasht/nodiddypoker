@@ -148,6 +148,9 @@ def casino_view(conn):
     t = conn.casino
     pid = conn.profile["id"] if conn.profile else None
     data = {"type": "casino", **t.view(pid)}
+    # от какого моего места сервер ждёт секрет башмака (браузер подписывает им свой секрет)
+    sh = t.shuffle
+    data["seed_seat"] = next((i for i in t.seats_of(pid) if sh and i in sh.people), None) if pid is not None else None
     data["balance"] = t.bank.available(pid) if pid is not None else None
     return data
 
@@ -167,11 +170,11 @@ async def casino_after(t):
         return
     old = casino_sent.get(t.code)
     casino_sent[t.code] = key
+    await casino_broadcast(t)               # сначала стол (в нём seed_seat), потом шаг перемешки
     if sh is not None and (old is None or old[1] != key[1]):
         for conn in list(connections):
             if conn.casino is t and conn.profile is not None:
                 await send(conn, sh.note())
-    await casino_broadcast(t)
     for pid in {s.pid for s in t.players()}:
         bal = t.bank.available(pid)
         if casino_bal.get(pid) != bal:
@@ -326,6 +329,8 @@ async def casino_page(_request):
 
 async def api_casino_proof(request):
     """Доказательство закрытого башмака (для проверки: verify_hand.py). Открытый башмак — нет (зерно сервера тайное)."""
+    if not CASINO_ON:
+        raise web.HTTPNotFound()
     if me_from(request) is None:
         raise web.HTTPUnauthorized()
     proof = profiles.bj_shoe_proof(request.match_info["sid"])
@@ -1538,7 +1543,8 @@ async def api_health(request):
     if not from_this_server(request):
         raise web.HTTPNotFound()
     seated = sum(len(t.players()) for t in all_tables(active_only=True))   # и участники идущего турнира
-    seated += sum(t.seated() for t in CASINO.values() if t.busy())          # казино: идёт раунд с деньгами — ждать
+    # казино: идёт раунд с деньгами — ждать (стол на паузе после сбоя не ждём: его раунд вернёт bj_recover при запуске)
+    seated += sum(t.seated() for t in CASINO.values() if t.busy() and not t.paused)
     return web.json_response({"ok": True, "seated": seated}, headers={"Cache-Control": "no-store"})
 
 
@@ -1712,7 +1718,17 @@ def wallet_admin_view(pid=None, casino=True):
     return {"on": WALLET_ON, "start": profiles.WALLET["start"], "claim": profiles.WALLET["claim"],
             "hours": profiles.WALLET["period"] / 3600, "players": players,
             "moves": profiles.wallet_moves(pid, 100, casino), "audit": profiles.wallet_audit(at_tables=paid),
-            "casino": CASINO_ON, "bj_audit": profiles.bj_audit() if CASINO_ON else None}
+            "casino": CASINO_ON, "bj_audit": bj_audit_cached() if CASINO_ON else None}
+
+
+_bj_audit_cache = [0.0, None]
+
+
+def bj_audit_cached():
+    """Пересчёт всех раундов казино — не чаще раза в минуту (страница хозяина обновляется часто, а раундов много)."""
+    if _bj_audit_cache[1] is None or time.time() - _bj_audit_cache[0] > 60:
+        _bj_audit_cache[:] = [time.time(), profiles.bj_audit()]
+    return _bj_audit_cache[1]
 
 
 async def api_wallet_admin(request):
@@ -2325,8 +2341,12 @@ def make_app():
     if not MTTS:
         mtt_load()                     # турнир, который шёл до перезапуска
     restore_cash()                     # кэш-столы, за которыми сидели до перезапуска
-    profiles.bj_recover()              # казино: раунды, прерванные сбоем, — отменить с возвратом (и при выключенном казино)
-    casino_setup()
+    try:                               # битая запись казино не должна мешать покеру запуститься
+        profiles.bj_recover()          # казино: раунды, прерванные сбоем, — отменить с возвратом (и при выключенном казино)
+        casino_setup()
+    except Exception as exc:
+        log_error("casino start", exc)
+        CASINO.clear()
     app = web.Application(client_max_size=profiles.MAX_UPLOAD + 1024)
     app.add_routes([
         web.get("/", lobby_page),

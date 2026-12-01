@@ -2942,6 +2942,7 @@ async def casino_server():
             tok = (await r.json())["token"]
             assert (await c.get("/casino")).status == 404
             assert (await c.get("/ws/casino?c=bj1")).status == 404
+            assert (await c.get("/api/casino/proof/" + "ab" * 16, headers={"X-Profile": tok})).status == 404
             assert (await (await c.get("/api/lobby", headers={"X-Profile": tok})).json())["casino"] is None
         server.CASINO_ON, server.WALLET_ON = True, True
         server.CASINO_CFG = {"enabled": True, "tables": [{"id": "bj1", "name": "Blackjack"}, {"id": "Bad id!"}]}
@@ -3007,6 +3008,11 @@ async def casino_server():
             assert (await c.get(f"/api/casino/proof/{t.shoe.shuffle.id.hex()}", headers={"X-Profile": tok})).status == 404
             health = await (await c.get("/api/health")).json()
             assert health["seated"] >= 2 or t.phase == "done", health
+            if t.busy():                                      # стол на паузе после сбоя обновление сайта не держит
+                t.paused = True
+                assert (await (await c.get("/api/health")).json())["seated"] == health["seated"] - 2
+                t.paused = False
+            assert m.get("seed_seat") in (None, 2)
             for _ in range(40):
                 v = last[0]
                 if v["phase"] == "insurance":

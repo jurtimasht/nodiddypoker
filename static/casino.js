@@ -60,7 +60,8 @@ addEventListener("pagehide", () => send({ type: "bye" }));
 function onFair(msg) {
   if (typeof Fair === "undefined" || !state) return;      // fair.js объявляет const Fair — это не window.Fair
   const mine = state.mine || [];
-  Fair.onNote(msg, { seat: mine.length ? mine[0] : null, send, warn: toast });
+  const seat = state.seed_seat != null ? state.seed_seat : mine.length ? mine[0] : null;    // место — от сервера
+  Fair.onNote(msg, { seat, send, warn: toast });
 }
 
 let toastTimer = null;
@@ -229,7 +230,8 @@ function renderStage() {
     const spot = el("div", "spot" + (!amount ? " empty" : "") + (s && !s.hands.length && s.bet ? " pending" : ""));
     spot.dataset.n = i + 1;
     // после сплита итог места — на круге ставки вместо суммы ставки (зелёный / красный), а не ярлыком над руками
-    const splitDone = s && s.hands.length > 1 && s.hands.every((h) => h.result);
+    // телефон — так у всех мест: летающие ярлыки итога там налезали на соседние руки (проверка дизайнера)
+    const splitDone = s && (s.hands.length > 1 || phone()) && s.hands.length > 0 && s.hands.every((h) => h.result);
     if (splitDone) {
       const net = s.hands.reduce((sum, h) => sum + h.paid - h.bet, 0);
       const st = el("div", "stack");
@@ -256,7 +258,8 @@ function renderStage() {
       const note = seatNote(s, i);
       if (turn) {
         const st = el("div", "st");
-        st.append(isMe ? "your turn · " : "", el("span", "", ""));
+        if (isMe) st.append(el("span", "yt", "your turn ·"), " ");      // на телефоне — только секунды (не влезало)
+        st.append(el("span", "", ""));
         st.lastChild.dataset.timer = "secs";
         pl.append(st, timebar());
       } else if (note) pl.append(el("div", "st", note));
@@ -281,7 +284,7 @@ function renderStage() {
       // после сплита (проверка дизайнера 2026-12-01): руки сеткой по 2 в ряд (3-я и 4-я — рядом выше), итог руки —
       // цветом её суммы, а сумма денег — одним ярлыком над всеми руками места. У мест справа руки — к центру стола
       const x = POS[i][0];
-      const hs = el("div", "hands" + (split ? " split" + (x > 640 ? " toleft" : x < 560 ? " toright" : "") : ""));
+      const hs = el("div", "hands" + (split ? " split" + (x > 640 ? " toleft" : x < 560 ? " toright" : "") + (x < 300 || x > 900 ? " edge" + (n > 2 ? " tall" : "") : "") : ""));
       const big = isMe ? (phone() ? 84 : 64) : (phone() ? 68 : 54);
       const cw = split ? Math.round(big * (n > 2 ? (phone() ? 0.6 : 0.68) : 0.8)) : big;
       const short = phone();                       // телефон: в ярлыке только сумма (крупный итог — в панели справа)
@@ -290,9 +293,9 @@ function renderStage() {
         const hand = el("div", "hand" + (cur ? " cur" : "") + (state.phase === "turns" && h.done ? " done" : ""));
         if (split) { hand.style.gridRow = n > 2 && k < 2 ? 2 : 1; hand.style.gridColumn = (x > 640 ? 1 - (k % 2) : k % 2) + 1; }
         const tot = totEl(h.cards, h.blackjack, h.done || state.phase === "done");
-        if (split && h.result) tot.classList.add("r-" + h.result);
+        if ((split || phone()) && h.result) tot.classList.add("r-" + h.result);
         hand.append(cardsEl(h.cards, cw, `${state.round}:${i}:${k}`), tot);
-        if (h.result && !split) hand.append(resEl(h, short));
+        if (h.result && !split && !phone()) hand.append(resEl(h, short));
         hs.append(hand);
       });
       seat.append(hs);
@@ -458,6 +461,7 @@ function renderDock() {
     left = info("Blackjack", null, null);
   }
   dock.replaceChildren(left, mid, right);
+  document.documentElement.style.setProperty("--dockh", `${dock.offsetHeight}px`);   // история не закрывает панель ставок
   tickTimers();
 }
 
@@ -503,7 +507,8 @@ function renderHistory(msg) {
     if (r.void) row.append(el("div", "hr-void", "Cancelled — bets returned"));
     for (const st of r.seats || []) {
       const ln = el("div", "hr-line" + (st.me ? " me" : ""));
-      const who = el("span", "who", st.me ? "You" : st.name);
+      const many = (r.seats || []).filter((x) => x.me).length > 1;
+      const who = el("span", "who", st.me ? (many ? `You · ${st.seat + 1}` : "You") : st.name);
       if (!st.me) who.dataset.notr = "";
       const cs = el("span", "cs", st.hands.map((h) => h.cards.map(CS).join(" ") + (h.doubled ? " ×2" : "")).join("  |  ")
         + (st.insurance ? "  · INS" : ""));
@@ -547,7 +552,8 @@ async function verifyShoe(id, row, btn) {
       for (const x of out) {
         const n = x.n != null && x.key === "cards" ? ` (${x.n})` : x.n != null && x.key === "people" ? ` (${x.n})` : "";
         const line = el("div", x.ok === true ? "ok" : x.ok === false ? "bad" : "na");      // значок отдельно — подпись переводится
-        line.append(el("span", "", x.ok === true ? "✓ " : x.ok === false ? "✗ " : "— "), el("span", "", VF[x.key] || x.key), n);
+        const label = x.key === "mine" && x.ok == null ? "Your seed: checked only in the browser that sent it" : VF[x.key] || x.key;
+        line.append(el("span", "", x.ok === true ? "✓ " : x.ok === false ? "✗ " : "— "), el("span", "", label), n);
         box.append(line);
       }
     }

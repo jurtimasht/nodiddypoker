@@ -216,7 +216,7 @@
     "Round history": "История раундов", "You, all time:": "Ты, за всё время:", "hands · bet": "рук · ставки", "· result": "· итог",
     "You haven't played here yet.": "Ты ещё не играл здесь.", "Cancelled — bets returned": "Отменён — ставки вернулись",
     "Verify shoe": "Проверить башмак", "· can be checked when the shoe is finished": "· проверить можно, когда башмак кончится",
-    "Download proof": "Скачать доказательство", "No rounds yet.": "Раундов ещё не было.",
+    "Download proof": "Скачать доказательство", "Your seed: checked only in the browser that sent it": "Твой секрет: проверяется только в браузере, который его отправил", "No rounds yet.": "Раундов ещё не было.",
     "Locked before the seeds": "Запечатан до секретов", "Server seed fits the lock": "Секрет сервера подходит к замку",
     "Your seed is in the shoe": "Твой секрет в башмаке", "Seeds match their hashes": "Секреты сходятся с отпечатками",
     "A player's seed is in": "Есть секрет игрока", "The seeds give this shoe": "Из секретов выходит этот башмак",
