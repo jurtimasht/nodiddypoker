@@ -400,10 +400,13 @@ async def slow_check(password, stored):
 
 def next_pid():
     """Номер нового игрока — больше всех, что когда-либо были. SQLite сам дал бы номер удалённого последним игрока
-    (MAX(id) + 1), и тогда его старые строки журнала баланса (chip_moves) и казино (bj_bets) достались бы новому:
-    журнал нового «не сходился» бы с балансом. Удалённые номера не используются снова."""
-    row = db.execute("""SELECT MAX(m) FROM (SELECT MAX(id) AS m FROM profiles UNION ALL SELECT MAX(pid) FROM chip_moves
-                        UNION ALL SELECT MAX(pid) FROM bj_bets)""").fetchone()
+    (MAX(id) + 1), и тогда его старые строки журнала баланса (chip_moves; в казино — bj_bets) достались бы новому:
+    журнал нового «не сходился» бы с балансом. Удалённые номера не используются снова.
+    (AUTOINCREMENT не взяли: таблицу profiles на живой базе пришлось бы пересобирать, а счёт он начал бы с нынешнего
+    MAX(id) — номер игрока, удалённого раньше, всё равно мог бы повториться. Журналы помнят все номера.)"""
+    tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('chip_moves', 'bj_bets')")]
+    parts = ["SELECT MAX(id) AS m FROM profiles"] + [f"SELECT MAX(pid) FROM {t}" for t in sorted(tables)]
+    row = db.execute(f"SELECT MAX(m) FROM ({' UNION ALL '.join(parts)})").fetchone()
     return (row[0] or 0) + 1
 
 
