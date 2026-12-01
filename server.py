@@ -223,7 +223,7 @@ def casino_handle(conn, data):
         if seat is not None and (not isinstance(seat, int) or isinstance(seat, bool)):
             return "No such seat.", None
         return t.leave(pid, now, seat=seat), None
-    if kind in ("bet", "insurance", "hit", "stand", "double", "split"):
+    if kind in ("bet", "bets", "insurance", "hit", "stand", "double", "split"):
         return t.act(pid, data, now), None
     if kind == "history":
         return None, casino_history(t, pid)

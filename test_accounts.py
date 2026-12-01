@@ -2997,8 +2997,10 @@ async def casino_server():
             lob = await (await c.get("/api/lobby", headers={"X-Profile": tok})).json()
             assert lob["casino"][0]["here"] is True and len(lob["casino"][0]["seated"]) == 2
             start = P.wallet_get(pid)["balance"]
-            await ws.send_json({"type": "bet", "amount": 1000, "seat": 2})
-            await ws.send_json({"type": "bet", "amount": 2000, "seat": 5})
+            await ws.send_json({"type": "bets", "bets": {"2": 1000, "5": 10**9}})        # пачка: не хватает — ничего
+            await until(lambda m: m and m.get("type") == "error" and m["text"] == "Not enough balance.", "нет отказа пачке")
+            assert t.seats[2].bet == 0 and t.seats[5].bet == 0
+            await ws.send_json({"type": "bets", "bets": {"2": 1000, "5": 2000}})         # все мои места — одним сообщением
             # обмен секретами башмака, раздача; ходы — Stand, пока раунд не кончится
             m = await until(lambda m: m and m.get("type") == "casino" and m["phase"] in ("insurance", "turns", "dealer", "done"),
                             "раунд не начался")

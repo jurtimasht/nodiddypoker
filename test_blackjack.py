@@ -375,6 +375,32 @@ def check_no_limit():
     print("стол: без верхнего предела — только баланс, double на огромной ставке, минимум и шаг 100, стол с max: OK")
 
 
+def check_batch_bets():
+    """Все мои ставки одним сообщением (Саша: разложить фишки по кругам и ОДИН раз нажать Place bet): всё или ничего."""
+    t, bank = table(2, balance=10_000)
+    t.sit(1, "P1", seat=2)
+    t.sit(1, "P1", seat=4)
+    bets = lambda b, who=1: t.act(who, {"type": "bets", "bets": b}, 0)
+    assert bets({"0": 3000, "2": 3000, "4": 3000}) is None, "ключи-строки из JSON"
+    assert [t.seats[i].bet for i in (0, 2, 4)] == [3000, 3000, 3000] and t.phase == "betting"
+    before = [t.seats[i].bet for i in (0, 2, 4)]
+    assert bets({0: 5000, 2: 5000}) == "Not enough balance.", "5k + 5k + 3k (место 4) > 10k"
+    assert [t.seats[i].bet for i in (0, 2, 4)] == before, "ни одна ставка не поменялась"
+    assert bets({0: 5000, 2: 150}) == "The bet must be a multiple of 100." and [t.seats[i].bet for i in (0, 2, 4)] == before
+    assert bets({0: 1000, 1: 1000}) == "Choose your seat.", "место 1 — чужое" and t.seats[1].bet == 0
+    for bad in (None, [], {}, "x", {"a": 100}, {"0": True}, {"0": 1.5}, {0: 100, 2: -100}, {str(i): 100 for i in range(9)}):
+        assert bets(bad) is not None, bad
+    assert [t.seats[i].bet for i in (0, 2, 4)] == before
+    assert bets({0: 4000, 2: 0, 4: 6000}) is None and [t.seats[i].bet for i in (0, 2, 4)] == [4000, 0, 6000]
+    # раздача: списано ровно 10 000 одной записью раунда, баланс 0
+    rigged(t, ["Ts", "7d", "9s", "Th", "8s", "7c", "9d"] * 3)
+    assert bets({}, 2) == "Bad request." and t.act(2, {"type": "bet", "amount": 100}, 0) is None
+    t.tick(bj.BET_TIME + 1)                           # место 2 без ставки — раздача по таймеру ставок
+    assert t.phase in ("turns", "dealer", "insurance", "done") and bank.bal[1] == 0, (t.phase, bank.bal)
+    assert sum(1 for m in bank.moves if m[0] == 1 and m[2] == "bj_bet") == 2
+    print("стол: все ставки одним сообщением — всё или ничего, баланс на сумму, чужое место и мусор — отказ: OK")
+
+
 def check_multi_seat():
     """Один игрок — до MAX_SEATS мест: у каждого места своя ставка, рука, страховка и ход; все ставки — из одного
     баланса (в минус нельзя); пропуск ставки на одном месте его не отнимает."""
@@ -638,7 +664,10 @@ def check_fuzz(rounds=20_000, seed=7):
             elif t.phase in ("idle", "betting", "done") and r < 0.5:
                 amount = rnd.choice([100, 200, 1000, 5000, 25_000, 100_000, rnd.randrange(1, 1001) * 100,
                                      500_000, 1_000_000, (bank.bal.get(pid, 0) // 100) * 100])     # и «Max» — весь баланс
-                t.act(pid, {"type": "bet", "amount": amount, "seat": seat}, now)
+                if rnd.random() < 0.3:                       # пачкой на все мои места (как Place bet в браузере)
+                    t.act(pid, {"type": "bets", "bets": {str(j): rnd.choice([0, 100, 1000, amount]) for j in t.seats_of(pid)}}, now)
+                else:
+                    t.act(pid, {"type": "bet", "amount": amount, "seat": seat}, now)
             elif t.phase == "insurance" and r < 0.6:
                 t.act(pid, {"type": "insurance", "value": rnd.random() < 0.3, "seat": seat}, now)
             elif t.phase == "turns" and t.turn and t.seats[t.turn[0]] and t.seats[t.turn[0]].pid == pid and r < 0.8:
@@ -722,6 +751,7 @@ def run_all():
     check_money_guards()
     check_timers_and_seats()
     check_no_limit()
+    check_batch_bets()
     check_multi_seat()
     check_faults()
     check_void()

@@ -281,3 +281,15 @@ button { font: inherit; color: inherit; }
   .chipbtn { width: 52px; height: 52px; font-size: 13px; }
   .field { min-width: 120px; width: 130px; }
 }
+
+/* перетаскивание фишек (мышь и палец): фишка — за пальцем, круг под ней подсвечен; ✕ на стопке — очистить этот круг */
+.chipbtn, .seat.me .spot { touch-action: none; }
+.dragchip { z-index: 70; transform: scale(1.1); box-shadow: 0 10px 24px #000c, 0 0 0 3px #ffffff55; }
+.seat.drop .spot { border-color: var(--teal); box-shadow: 0 0 0 5px #4ee0c244, 0 0 26px #4ee0c299; }
+.spotx { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid #ffffff33; background: #1a1226;
+  color: var(--muted); font-size: 11px; line-height: 1; padding: 0; cursor: pointer; z-index: 2; }
+.spotx:hover { color: #fff; border-color: var(--lose); }
+@media (max-height: 500px) { .spotx { width: 52px; height: 52px; top: -22px; right: -22px; font-size: 20px; } }
+/* стол — не текст: перетаскивание фишек не выделяет надписи (поле суммы — можно) */
+.app, .hist { -webkit-user-select: none; user-select: none; }
+.app input { -webkit-user-select: text; user-select: text; }

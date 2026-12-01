@@ -343,6 +343,8 @@ class Table:
         mine = self.seats_of(pid)
         if not mine:
             return "Take a seat first."
+        if kind == "bets":                                  # все мои ставки одним сообщением: {"bets": {место: сумма}}
+            return self._bets(pid, msg.get("bets"), now)
         if kind in ("hit", "stand", "double", "split"):
             # ход — за то место, чья сейчас очередь (если оно моё)
             if self.phase != "turns" or not self.turn or self.turn[0] not in mine:
@@ -359,7 +361,8 @@ class Table:
             return self._insurance(s, msg.get("value"), now)
         return "Unknown action."
 
-    def _bet(self, s, amount, now):
+    def _bet_problem(self, s, amount):
+        """Можно ли поставить amount на место s (без проверки баланса). Ошибка или None."""
         if self.phase not in ("idle", "betting", "done"):
             return "Wait for the next round."
         if s.leaving:
@@ -367,18 +370,41 @@ class Table:
         if not isinstance(amount, int) or isinstance(amount, bool):
             return "Enter the bet as a whole number."
         if amount == 0:
-            s.bet = 0
-            self.version += 1
-            return None
+            return None                                 # 0 — убрать ставку с места
         if amount < self.min_bet or amount > (self.max_bet or BET_CAP):
             return f"Bet {self.min_bet:,} … {self.max_bet:,}." if self.max_bet else f"The bet starts at {self.min_bet:,}."
         if amount % self.step:
             return f"The bet must be a multiple of {self.step}."
-        others = sum(x.bet for x in self.players() if x.pid == s.pid and x is not s)   # ставки на других моих местах
-        if self.bank.available(s.pid) < amount + others:
+        return None
+
+    def _bet(self, s, amount, now):
+        return self._bets(s.pid, {self.seats.index(s): amount}, now)
+
+    def _bets(self, pid, wanted, now):
+        """Ставки сразу на несколько моих мест (Саша: разложить фишки по кругам и нажать Place bet ОДИН раз).
+        Всё или ничего: одна ошибка или не хватает баланса на все ставки вместе — не меняется ни одна.
+        Деньги ещё не списываются (это при раздаче, одной записью раунда), но сумма всех моих ставок ≤ баланса."""
+        mine = self.seats_of(pid)
+        if not isinstance(wanted, dict) or not wanted or len(wanted) > len(self.seats):
+            return "Bad request."
+        clean = {}
+        for key, amount in wanted.items():
+            try:
+                seat = int(key) if isinstance(key, str) and key.isdigit() else key
+            except ValueError:
+                return "Choose your seat."
+            if not isinstance(seat, int) or isinstance(seat, bool) or seat not in mine:
+                return "Choose your seat."
+            error = self._bet_problem(self.seats[seat], amount)
+            if error:
+                return error
+            clean[seat] = amount
+        total = sum(clean.get(i, self.seats[i].bet) for i in mine)
+        if total and self.bank.available(pid) < total:
             return "Not enough balance."
-        s.bet = amount
-        if self.phase == "idle":
+        for seat, amount in clean.items():
+            self.seats[seat].bet = amount
+        if self.phase == "idle" and any(clean.values()):
             self.phase, self.deadline = "betting", now + BET_TIME
         self.version += 1
         return None

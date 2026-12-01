@@ -299,6 +299,18 @@ function renderStage() {
       spot.append(st);
     } else if (amount) spot.append(betEl(amount));
     if (s && s.insurance) spot.append(el("span", "tag ins", "INS"));
+    if (isMe && betting() && (state.can.bet || []).includes(i)) {
+      spotDrag(spot, i);                              // фишку с круга можно утащить обратно в лоток
+      if (amount) {                                   // ✕ на стопке — очистить только этот круг
+        const x = el("button", "spotx", "✕");
+        x.type = "button";
+        x.title = "Clear this circle";
+        x.setAttribute("aria-label", "Clear this circle");
+        x.onpointerdown = (e) => e.stopPropagation();
+        x.onclick = (e) => { e.stopPropagation(); clearSeats([i]); };
+        spot.append(x);
+      }
+    }
     const pl = el("div", "plate");
     if (!s) {
       pl.append(el("div", "nm", state.can.sit ? "Sit here" : `seat ${i + 1}`));
@@ -402,11 +414,121 @@ function pickSeat() {
 function myBetsTotal(except) {
   return (state.mine || []).reduce((x, i) => x + (i === except ? 0 : state.seats[i].bet || 0), 0);
 }
+// ---------- ставки: черновик по местам, одна кнопка Place bet на все, перетаскивание фишек ----------
+let sending = false;                // Place bet отправлен, ждём ответ стола (кнопка неактивна)
+const amountOf = (i) => (draft[i] != null ? draft[i] : (state.seats[i] && state.seats[i].bet) || 0);
+function addDraft(i, n) {
+  if (!state || !(state.can.bet || []).includes(i)) return;
+  draft[i] = Math.max(0, amountOf(i) + n);
+  selSeat = i;
+  renderStage(); renderDock();
+}
+function placeAll() {
+  // все изменённые круги — одним сообщением: сервер ставит всё или ничего (не хватает на все — ни одной)
+  const bets = {};
+  for (const j of state.can.bet || []) if (draft[j] != null && draft[j] !== (state.seats[j].bet || 0)) bets[j] = draft[j];
+  if (!Object.keys(bets).length) return;
+  sending = true;
+  send({ type: "bets", bets });
+  setTimeout(() => { sending = false; renderDock(); }, 1500);
+  renderDock();
+}
+function clearSeats(list) {
+  const tray = document.querySelector(".chipbtn");
+  const zero = {};
+  for (const j of list) {
+    if (amountOf(j)) flyChip("ch3", spotOf(j), tray, null);         // фишки улетают обратно в лоток
+    draft[j] = 0;
+    if (state.seats[j].bet) zero[j] = 0;
+  }
+  if (Object.keys(zero).length) send({ type: "bets", bets: zero });
+  renderStage(); renderDock();
+}
+// верхняя фишка стопки (самая мелкая из разложенных по номиналу) — её снимает перетаскивание обратно в лоток
+function topChip(amount) {
+  let left = amount, last = null;
+  for (const [v, c] of DEN) while (left >= v) { last = [v, c]; left -= v; }
+  return last;
+}
+// Перетаскивание мышью и пальцем: фишка из лотка — на любой мой круг; фишка с круга — обратно в лоток.
+// Короткое нажатие без движения — как клик: фишка летит в выбранный круг.
+function dragGhost(cls, x, y) {
+  const g = el("div", "flychip dragchip " + cls);
+  g.style.left = `${x - 17}px`; g.style.top = `${y - 17}px`; g.style.transition = "none";
+  document.body.append(g);
+  return g;
+}
+function dropSeat(x, y) {
+  const hit = document.elementFromPoint(x, y);
+  const seat = hit && hit.closest(".seat.me");
+  const i = seat ? Number(seat.dataset.i) : null;
+  return i != null && (state.can.bet || []).includes(i) ? i : null;
+}
+// Слежение за перетаскиванием — через окно, а не кнопку: панель перерисовывается (пришло новое состояние стола),
+// кнопка исчезает, а палец ещё на экране. Один перенос за раз; «призрак» убирается всегда.
+let dragging = null;
+function startDrag(e, cls, onTap, onDrop, target) {
+  e.preventDefault();
+  if (dragging) dragging.end(null);
+  const x0 = e.clientX, y0 = e.clientY;
+  const st = { ghost: null, over: null };
+  const mark = (i) => {
+    document.querySelectorAll(".seat.drop").forEach((n) => n.classList.remove("drop"));
+    if (i != null) { const n = document.querySelector(`.seat[data-i="${i}"]`); if (n) n.classList.add("drop"); }
+  };
+  const move = (ev) => {
+    if (!st.ghost && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+    if (!st.ghost) st.ghost = dragGhost(cls, ev.clientX, ev.clientY);
+    st.ghost.style.left = `${ev.clientX - 17}px`; st.ghost.style.top = `${ev.clientY - 17}px`;
+    st.over = target ? target(ev.clientX, ev.clientY) : null;
+    mark(st.over);
+  };
+  const end = (ev) => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", end);
+    removeEventListener("pointercancel", end);
+    mark(null);
+    dragging = null;
+    if (!st.ghost) { if (ev && ev.type === "pointerup") onTap(); return; }
+    st.ghost.remove();
+    if (ev && ev.type === "pointerup" && betting()) onDrop(ev.clientX, ev.clientY, st.over);
+  };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", end);
+  addEventListener("pointercancel", end);
+  dragging = { end };
+}
+function chipDrag(b, cls, value) {
+  b.onclick = (e) => { if (e.detail === 0) flyChip(cls, b, spotOf(pickSeat()), () => addDraft(pickSeat(), value)); };   // клавиатура
+  b.onpointerdown = (e) => {
+    if (b.disabled || e.button > 0) return;
+    startDrag(e, cls,
+      () => { const i = pickSeat(); flyChip(cls, b, spotOf(i), () => addDraft(i, value)); },   // нажатие — в выбранный круг
+      (x, y, over) => { if (over != null) addDraft(over, value); },                            // бросил на мой круг
+      dropSeat);
+  };
+}
+// фишка с моего круга — обратно в лоток (в панель): убирается верхняя фишка стопки
+function spotDrag(spot, i) {
+  spot.onpointerdown = (e) => {
+    if (!betting() || e.button > 0 || !amountOf(i)) return;
+    const top = topChip(amountOf(i));
+    if (!top) return;
+    startDrag(e, top[1],
+      () => { selSeat = i; renderStage(); renderDock(); },                                    // нажатие — выбрать круг
+      (x, y) => { const hit = document.elementFromPoint(x, y); if (hit && hit.closest("#dock")) addDraft(i, -top[0]); },
+      null);
+  };
+}
+
 function sendRepeat() {
+  // «Repeat my bet»: прошлые ставки на всех моих местах — одним сообщением (всё или ничего)
+  const bets = {};
   for (const i of state.mine || []) {
     const s = state.seats[i];
-    if (s.last_bet && !s.bet) send({ type: "bet", seat: i, amount: s.last_bet });
+    if (s.last_bet && !s.bet) bets[i] = s.last_bet;
   }
+  if (Object.keys(bets).length) send({ type: "bets", bets });
 }
 function info(k, v, s) {
   const box = el("div", "info");
@@ -437,63 +559,60 @@ function renderDock() {
   } else if (ph === "shuffle") {
     left = info("New shoe", "Shuffling…", "your seed goes into the shoe");
   } else if (betting()) {
+    // Ставки раскладываю фишками по всем своим кругам (клик — в выбранный, перетаскивание — в любой), потом ОДНА
+    // кнопка Place bet ставит всё сразу (Саша: «I DONT WANT TO PRESS place bet for every hand»)
     const i = pickSeat(), s = state.seats[i];
-    // ставку набираю фишками: каждая улетает в мой круг на столе (Саша: «my bet on the table»), поле — для точной суммы
-    const amount = draft[i] != null ? draft[i] : s.bet || 0;
-    const room = Math.max(0, (balance || 0) - myBetsTotal(i));        // сколько ещё можно поставить на это место
-    const cap = state.max ? Math.min(state.max, room) : room;           // верхнего предела нет — только баланс
-    const after = (balance || 0) - myBetsTotal(i) - amount;
-    left = info(mine.length > 1 ? `Your bet · seat ${i + 1}` : "Your bet", D(amount), ["Balance after:", D(Math.max(0, after))]);
-    const setDraft = (v) => { draft[i] = v; renderStage(); renderDock(); };
+    const seatsB = state.can.bet || [];
+    const total = seatsB.reduce((x, j) => x + amountOf(j), 0) + mine.filter((j) => !seatsB.includes(j)).reduce((x, j) => x + (state.seats[j].bet || 0), 0);
+    const free = Math.max(0, (balance || 0) - total);                  // сколько ещё можно разложить
+    const amount = amountOf(i);
+    const cap = state.max ? Math.min(state.max, amount + free) : amount + free;   // на это место — до баланса
+    left = info(seatsB.length > 1 ? "Your bets" : "Your bet", D(total), ["Balance after:", D(free)]);
     for (const [n, c] of CHIPS) {
       const b = el("button", "chipbtn " + c, chipLabel(n));
       b.type = "button";
-      b.disabled = amount + n > cap;
-      // сумма — в момент, когда фишка долетела (две быстрые фишки подряд не теряются)
-      b.onclick = () => flyChip(c, b, spotOf(i), () => setDraft(Math.min(cap, (draft[i] != null ? draft[i] : s.bet || 0) + n)));
+      b.disabled = n > free || (state.max && amount + n > state.max && seatsB.length < 2);
+      b.dataset.value = n;
+      chipDrag(b, c, n);
       mid.append(b);
     }
     const mx = el("button", "btn maxbtn", "Max");
     mx.type = "button";
     mx.title = "Everything you can bet on this seat";
-    mx.disabled = Math.floor(cap / 100) * 100 < state.min || Math.floor(cap / 100) * 100 === amount;
-    mx.onclick = () => flyChip("ch8", mx, spotOf(i), () => setDraft(Math.floor(cap / 100) * 100));
+    const maxv = Math.floor(cap / 100) * 100;
+    mx.disabled = maxv < state.min || maxv === amount;
+    mx.onclick = () => flyChip("ch8", mx, spotOf(i), () => addDraft(i, maxv - amountOf(i)));
     mid.append(mx);
     const f = el("label", "field hidephone");
     const inp = el("input");
     inp.inputMode = "numeric";
     inp.value = fmt(amount);
     inp.setAttribute("aria-label", "Bet amount");
+    inp.title = mine.length > 1 ? `Seat ${i + 1}` : "";
     inp.onchange = () => {
       const v = Math.floor(Number(inp.value.replace(/[^0-9]/g, "")) / 100) * 100;       // шаг 100
-      setDraft(Math.min(v, Math.floor(cap / 100) * 100));
+      addDraft(i, Math.min(v, maxv) - amountOf(i));
     };
     f.append(Dw.dmEl(), inp);
     mid.append(f);
     const clear = el("button", "btn wide-only", "Clear");
-    clear.disabled = !amount;
-    clear.onclick = () => {
-      const target = document.querySelector(".chipbtn");
-      flyChip("ch3", spotOf(i), target, null);                         // фишки улетают обратно
-      draft[i] = 0;
-      if (s.bet) send({ type: "bet", seat: i, amount: 0 });
-      renderStage(); renderDock();
-    };
-    const rep = mine.map((j) => state.seats[j].last_bet || 0).reduce((x, y) => x + y, 0);
-    if (rep && mine.some((j) => !state.seats[j].bet && state.seats[j].last_bet)) {
+    clear.disabled = !total;
+    clear.onclick = () => clearSeats(seatsB);                          // все мои круги
+    const rep = {};
+    for (const j of seatsB) if (state.seats[j].last_bet) rep[j] = state.seats[j].last_bet;
+    if (Object.keys(rep).length && seatsB.some((j) => amountOf(j) !== (rep[j] || 0))) {
+      const sum = Object.values(rep).reduce((x, y) => x + y, 0);
       const rb = el("button", "btn", "Repeat");
-      rb.title = `Repeat ${fmt(rep)}`;
-      rb.onclick = sendRepeat;
+      rb.title = `Repeat ${fmt(sum)}`;
+      rb.disabled = sum > (balance || 0);
+      rb.onclick = () => { for (const j of seatsB) draft[j] = rep[j] || 0; placeAll(); };      // все места разом
       right.append(rb);
     }
-    const go = el("button", "btn gold", s.bet && draft[i] == null ? "Bet placed" : "Place bet");
-    go.disabled = !amount || amount < state.min || (s.bet === amount && draft[i] == null);
-    go.onclick = () => {
-      send({ type: "bet", seat: i, amount });
-      delete draft[i];
-      const next = (state.can.bet || []).find((j) => j !== i && !state.seats[j].bet);
-      if (next != null) selSeat = next;
-    };
+    const changed = seatsB.filter((j) => draft[j] != null && draft[j] !== (state.seats[j].bet || 0));
+    const placed = seatsB.some((j) => state.seats[j].bet);
+    const go = el("button", "btn gold", !changed.length && placed ? "Bets placed" : "Place bet");
+    go.disabled = !changed.length || changed.some((j) => draft[j] && draft[j] < state.min) || sending;
+    go.onclick = placeAll;
     right.prepend(clear);
     right.append(go);
     // ещё одно место — кликом по «Sit here» на столе (до 3 мест)
@@ -518,6 +637,9 @@ function renderDock() {
       left = info("Insurance", null, null);
       mid.append(el("span", "note", "Waiting for the other players…"));
     }
+  } else if (["turns", "insurance"].includes(ph) && !calm()) {      // карты ещё летят — сумму и кнопки покажем, когда лягут
+    left = info("Round " + state.round, null, null);
+    mid.append(el("span", "note", "Dealing…"));
   } else if (ph === "turns" && state.turn && mine.includes(state.turn[0])) {
     const [i, k] = state.turn, h = state.seats[i].hands[k];
     const sum = h.cards.map((c) => (c[0] === "T" ? "10" : c[0])).join(" + ") + ` = ${h.value}`;
@@ -577,6 +699,8 @@ function renderDock() {
 function render() {
   if (!state) return;
   scheduleNew(state);
+  for (const j of state.mine || []) if (draft[j] != null && state.seats[j] && draft[j] === (state.seats[j].bet || 0)) delete draft[j];   // стол принял
+  if (state.mine && state.mine.every((j) => draft[j] == null)) sending = false;
   if (state.round !== lastRound) { lastRound = state.round; for (const k of Object.keys(draft)) delete draft[k]; }
   // «Repeat my bet»: новый приём ставок — повторить прошлые ставки на всех моих местах (один раз за раунд)
   if (betting() && load(KEY_REPEAT) === "1" && repeatSent !== state.round) { repeatSent = state.round; sendRepeat(); }
