@@ -36,7 +36,7 @@
         <a class="sub sub-vip" href="#cash/vip" data-sub="vip"><span class="stt">VIP</span><span class="sn" hidden></span></a>
       </div>
       <a href="#aof" data-view="aof" class="nav-aof"><span class="nic" data-ic="aof" aria-hidden="true"></span><span class="nl"><span class="nl-long">All-in or Fold</span><span class="nl-short">AoF</span></span> <span class="n aofn" id="aofcount" title="players at All-in or Fold tables" hidden></span></a>
-      <!-- NDP Originals (казино): пункт есть, только когда казино включено (данные лобби: casino != null) -->
+      <!-- NDP Originals (казино): пункт есть, когда включено казино или Diddy Rush (данные лобби: casino / rush != null) -->
       <a href="#originals" data-view="originals" class="nav-casino" id="navcasino" hidden><span class="nic" data-ic="originals" aria-hidden="true"></span><span class="nl"><span class="nl-long">NDP Originals</span><span class="nl-short">Originals</span></span> <span class="n csnn" id="casinocount" title="players in NDP Originals" hidden></span></a>
     </nav>
     <span class="spacer"></span>
@@ -282,6 +282,7 @@
   <script src="static/dialog.js"></script>
   <script src="static/wallet.js"></script>
   <script src="static/lobby.js"></script>
+  <script src="static/diddy.js"></script>
   <script src="static/originals.js"></script>
   <script src="static/mttinfo.js"></script>
 </body>

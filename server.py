@@ -29,6 +29,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 import blackjack
+import rush
 import profiles
 import tournament
 import engine
@@ -347,6 +348,107 @@ def casino_lobby(pid=None):
              "seated": [{"name": s.name, "avatar": s.avatar} for s in t.players()], "playing": t.busy(),
              "round": t.round_no, "here": bool(pid is not None and t.seats_of(pid))}
             for t in CASINO.values()]
+
+
+# ---------- казино: Diddy Rush (rush.py, деньги — profiles.rush_*; решения Саши 2026-12-02) ----------
+# Выключатель "rush": {"enabled": false, "max_win": null}. Работает только вместе с балансом Đ (wallet).
+# Игра на одного: обычные запросы, без сокета. Всё решает сервер: браузер присылает только «ставка», «прыжок»,
+# «забрать». Незаконченный раунд ждёт игрока (закрыл сайт, перезапуск сервера) — его отдаёт GET /api/rush.
+RUSH_CFG = cfg.get("rush") if isinstance(cfg.get("rush"), dict) else {}
+RUSH_ON = RUSH_CFG.get("enabled") is True and WALLET_ON
+RUSH_PLAYING_SECS = 120          # «играют сейчас» на плитке лобби: кто делал ход за последние 2 минуты
+
+
+def rush_max_win():
+    v = RUSH_CFG.get("max_win")
+    return int(v) if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
+def rush_round_view(r):
+    """Раунд для браузера. Пока он идёт — без зерна сервера и без полосы машины (их видно только после конца)."""
+    if r is None:
+        return None
+    out = {"ref": r["ref"], "mode": r["mode"], "bet": r["bet"], "step": r["step"], "status": r["status"],
+           "payout": r["payout"], "lock": r["lock"], "client_seed": r["client_seed"],
+           "cashout": rush.payout(r["bet"], r["mode"], r["step"], rush_max_win()) if r["status"] == "open" else 0}
+    if r["status"] != "open":
+        out["proof"] = rush.proof(r)
+    return out
+
+
+def rush_lobby():
+    """Diddy Rush для лобби (None — выключено): сколько людей играли за последние 2 минуты."""
+    if not RUSH_ON:
+        return None
+    return {"min": rush.MIN_BET, "playing": profiles.rush_playing(time.time() - RUSH_PLAYING_SECS)}
+
+
+async def rush_page(_request):
+    if not RUSH_ON:
+        raise web.HTTPNotFound()
+    return page("rush.html")
+
+
+def rush_me(request):
+    """Кто играет (или ответ-ошибка). Выключено — 404, не вошёл — 401."""
+    if not RUSH_ON:
+        raise web.HTTPNotFound()
+    me = me_from(request)
+    if me is None:
+        raise web.HTTPUnauthorized()
+    return me
+
+
+def rush_state(pid):
+    return {"modes": {m: {"lanes": n, "chance": k * 4, "table": rush.table(m)} for m, (k, n) in rush.MODES.items()},
+            "rtp": 98, "min": rush.MIN_BET, "max_win": rush_max_win(), "lock": profiles.rush_lock(pid),
+            "round": rush_round_view(profiles.rush_open(pid)), "wallet": wallet_view(pid),
+            "history": profiles.rush_history(pid), "mine": profiles.rush_my_stats(pid)}
+
+
+async def api_rush(request):
+    """Всё для страницы игры: режимы и множители, отпечаток зерна следующего раунда, мой незаконченный раунд."""
+    me = rush_me(request)
+    return web.json_response(rush_state(me["id"]), headers={"Cache-Control": "private, no-store"})
+
+
+async def api_rush_action(request):
+    """start {mode, bet, client_seed, lock} · step · cashout. Ответ: раунд, баланс, отпечаток следующего зерна."""
+    data = await json_body(request)
+    me = rush_me(request)
+    pid, action = me["id"], request.match_info["action"]
+    key = f"rush:{pid}"
+    if too_many(key, limit=3000):                 # прыжков много, но не бесконечно (3000 за 10 минут)
+        return err(SLOW_DOWN, 429)
+    failed(key)
+    try:
+        if action == "start":
+            r = profiles.rush_start(pid, data.get("mode"), data.get("bet"), data.get("client_seed"), data.get("lock"))
+        elif action == "step":
+            r = profiles.rush_step(pid, rush_max_win())
+        elif action == "cashout":
+            r = profiles.rush_cashout(pid, rush_max_win())
+        else:
+            raise web.HTTPNotFound()
+    except profiles.RushError as e:
+        return web.json_response({"error": str(e), **rush_state(pid)}, status=409)
+    except profiles.WalletShort:
+        return web.json_response({"error": "Not enough chips on your balance.", **rush_state(pid)}, status=409)
+    wallet_notes.append((pid, {}))                # лобби и другие вкладки — новый баланс
+    await send_wallet_notes()
+    out = {"round": rush_round_view(r), "wallet": wallet_view(pid), "lock": profiles.rush_lock(pid)}
+    if r["status"] != "open":
+        out["mine"] = profiles.rush_my_stats(pid)
+    return web.json_response(out, headers={"Cache-Control": "private, no-store"})
+
+
+async def api_rush_proof(request):
+    """Доказательство законченного раунда (для проверки: verify_hand.py). Идущий раунд — нет (зерно тайное)."""
+    rush_me(request)
+    proof = profiles.rush_proof("rush:" + request.match_info["no"])
+    if proof is None:
+        raise web.HTTPNotFound()
+    return web.json_response(proof, headers={"Cache-Control": "private, no-store"})
 
 
 # ---------- турниры (MTT): каждым управляет свой директор (tournament.py) ----------
@@ -1487,6 +1589,7 @@ def lobby_data(request):
         "leaders": profiles.leaderboard(),          # рейтинг Diddy
         "wallet": wallet_view(me["id"]),            # баланс Đ (None — выключен)
         "casino": casino_lobby(me["id"]),           # столы блэкджека (None — казино выключено)
+        "rush": rush_lobby(),                       # Diddy Rush (None — выключен)
         "richest": profiles.wallet_richest() if WALLET_ON else None,   # вкладка Richest
         "since": profiles.diddy_since(),
         "news": profiles.news_list(),
@@ -1635,7 +1738,8 @@ async def api_player_stats(request):
     return web.json_response({"id": pid, "name": pub["name"], "avatar": pub["avatar"], "kind": kind, "period": period,
                               "since": profiles.hands_since(), **profiles.player_stats_cached(pid, kind, period, since),
                               # казино: итоги видят все (решение Саши 2026-12-01), за всё время
-                              "casino": profiles.bj_my_stats(pid) if CASINO_ON else None},
+                              "casino": profiles.bj_my_stats(pid) if CASINO_ON else None,
+                              "rush": profiles.rush_my_stats(pid) if RUSH_ON else None},
                              headers={"Cache-Control": "private, no-store"})
 
 
@@ -1718,7 +1822,8 @@ def wallet_admin_view(pid=None, casino=True):
     return {"on": WALLET_ON, "start": profiles.WALLET["start"], "claim": profiles.WALLET["claim"],
             "hours": profiles.WALLET["period"] / 3600, "players": players,
             "moves": profiles.wallet_moves(pid, 100, casino), "audit": profiles.wallet_audit(at_tables=paid),
-            "casino": CASINO_ON, "bj_audit": bj_audit_cached() if CASINO_ON else None}
+            "casino": CASINO_ON, "bj_audit": bj_audit_cached() if CASINO_ON else None,
+            "rush_audit": profiles.rush_audit() if RUSH_ON else None}
 
 
 _bj_audit_cache = [0.0, None]
@@ -2383,6 +2488,10 @@ def make_app():
         web.get("/ws/casino", casino_ws_handler),
         web.get("/casino", casino_page),
         web.get(r"/api/casino/proof/{sid:[0-9a-f]{32}}", api_casino_proof),
+        web.get("/rush", rush_page),
+        web.get("/api/rush", api_rush),
+        web.post("/api/rush/{action}", api_rush_action),
+        web.get(r"/api/rush/proof/{no:\d{1,12}}", api_rush_proof),
         web.get("/static/{name}", static_file),
     ])
     app.cleanup_ctx.append(ticker)

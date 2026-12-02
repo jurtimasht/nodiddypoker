@@ -1792,7 +1792,7 @@ async def stats_api():
         r = await c.get(f"/api/player/{ann}/stats?kind=cash", headers=H)
         d = await r.json()
         assert r.status == 200 and d["hands"] == 3 and d["stats"]["vpip"] == [2, 3] and d["stats"]["wtsd"] == [0, 0], d
-        assert set(d) == {"id", "name", "avatar", "kind", "period", "since", "hands", "stats", "casino"}, set(d)   # ни раздач, ни карт
+        assert set(d) == {"id", "name", "avatar", "kind", "period", "since", "hands", "stats", "casino", "rush"}, set(d)   # ни раздач, ни карт
         assert d["casino"] is None or set(d["casino"]) == {"rounds", "wagered", "net"}       # казино: только итог за всё время
         r = await c.get(f"/api/player/{ann}/stats?kind=mtt&period=7d", headers=H)
         d = await r.json()
@@ -3087,6 +3087,196 @@ async def casino_server():
           "деньги сходятся, остановка = возврат, офлайн 60 с / 3 мин: OK")
 
 
+def rush_store():
+    """Diddy Rush в базе: ставка списана и раунд открыт одной транзакцией; плохие ставки и чужой отпечаток зерна —
+    ничего не записано; не хватает фишек — ничего; один открытый раунд на игрока; машина — проигрыш на её полосе;
+    последняя полоса — выигрыш сам; забрать дважды нельзя; сверки сходятся; удалённый посреди раунда — без сбоя."""
+    import random
+    import rush
+    P = server.profiles
+    pids = []
+    for n in ("RushA", "RushB"):
+        P.db.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, 'x', ?)", (n, n.casefold(), time.time()))
+        pids.append(P.by_name(n)["id"])
+    P.db.commit()
+    a, b = pids
+    base = P.wallet_audit()["drift"]
+    seed = lambda: os.urandom(32).hex()          # noqa: E731
+    lock = P.rush_lock(a)
+    assert lock == P.rush_lock(a) and len(lock) == 64, "отпечаток не меняется, пока не сыграли"
+    start_bal = P.wallet_get(a)["balance"] if P.wallet_get(a) else None
+    for bad in [("nope", 100), ("easy", 99), ("easy", True), ("easy", "100"), ("easy", 100.0), ("easy", -5)]:
+        try:
+            P.rush_start(a, bad[0], bad[1], seed(), lock)
+            raise AssertionError(f"ставка {bad} прошла")
+        except P.RushError:
+            pass
+    for cs, lk in [("zz" * 32, lock), (seed()[:62], lock), (seed(), "ab" * 32), (seed(), None)]:
+        try:
+            P.rush_start(a, "easy", 100, cs, lk)
+            raise AssertionError("плохой секрет или чужой отпечаток прошли")
+        except P.RushError:
+            pass
+    assert P.rush_open(a) is None and P.db.execute("SELECT COUNT(*) FROM rush_rounds").fetchone()[0] == 0
+    bal = P.wallet_get(a)["balance"]
+    assert start_bal in (None, bal)
+    try:
+        P.rush_start(a, "easy", bal + 1, seed(), lock)
+        raise AssertionError("ставка больше баланса прошла")
+    except P.WalletShort:
+        pass
+    assert P.wallet_get(a)["balance"] == bal and P.rush_lock(a) == lock and P.rush_open(a) is None, "нехватка — ничего не записано"
+
+    r = P.rush_start(a, "medium", 1000, seed(), lock)
+    assert r["status"] == "open" and r["step"] == 0 and P.wallet_get(a)["balance"] == bal - 1000
+    assert P.rush_lock(a) != lock, "после ставки — новое зерно"
+    try:
+        P.rush_start(a, "easy", 100, seed(), P.rush_lock(a))
+        raise AssertionError("второй раунд при открытом")
+    except P.RushError:
+        pass
+    try:
+        P.rush_cashout(a)
+        raise AssertionError("забрать до первого прыжка")
+    except P.RushError:
+        pass
+    assert P.rush_proof(r["ref"]) is None, "зерно идущего раунда не отдаём"
+
+    rnd = random.Random(11)
+    played = {"won": 0, "lost": 0, "top": 0}
+    for i in range(160):
+        pid = pids[i % 2]
+        if P.rush_open(pid) is None:
+            mode = rnd.choice(list(rush.MODES)) if i % 5 else "easy"
+            P.rush_start(pid, mode, rnd.choice([100, 150, 999, 5000]), seed(), P.rush_lock(pid))
+        r = P.rush_open(pid)
+        want = rush.lanes(r["mode"]) + 5 if r["mode"] == "easy" and i % 5 == 0 else rnd.randint(1, 6)   # easy: до конца
+        while r["status"] == "open" and r["step"] < want:
+            before = r["step"]
+            r = P.rush_step(pid)
+            assert r["step"] == before + 1
+        if r["status"] == "open":
+            r = P.rush_cashout(pid)
+            assert r["payout"] == rush.payout(r["bet"], r["mode"], r["step"])
+        played[r["status"]] += 1
+        if r["status"] == "lost":
+            assert r["step"] == r["crash"] and r["payout"] == 0
+        elif r["step"] == rush.lanes(r["mode"]):
+            played["top"] += 1                    # последняя полоса: выигрыш забран сам
+        try:
+            P.rush_step(pid)
+            raise AssertionError("прыжок после конца раунда")
+        except P.RushError:
+            pass
+        try:
+            P._rush_finish(r, "won", r["step"], 10 ** 9, time.time())
+            raise AssertionError("раунд закончили дважды")
+        except P.RushError:
+            pass
+        assert rush.check(P.rush_proof(r["ref"])) == []
+    assert played["won"] and played["lost"] and played["top"], played
+    for pid in pids:
+        moves = P.db.execute("SELECT COALESCE(SUM(delta), 0) FROM chip_moves WHERE pid = ? AND reason LIKE 'rush_%'", (pid,)).fetchone()[0]
+        st = P.rush_my_stats(pid)
+        assert st["net"] == moves, (st, moves)
+        assert all(rush.check(p) == [] for p in P.rush_history(pid))
+    assert P.wallet_audit()["journal_ok"] and P.wallet_audit()["drift"] == base, P.wallet_audit()
+    assert not P.rush_audit()["bad"]
+    # подделка в базе ловится сверкой
+    rid = P.db.execute("SELECT id FROM rush_rounds WHERE status = 'won' LIMIT 1").fetchone()[0]
+    P.db.execute("UPDATE rush_rounds SET payout = payout + 1 WHERE id = ?", (rid,))
+    assert P.rush_audit()["bad"]
+    P.db.execute("UPDATE rush_rounds SET payout = payout - 1 WHERE id = ?", (rid,))
+    P.db.commit()
+    assert not P.rush_audit()["bad"]
+    # удалили игрока посреди раунда: сверки без сбоя, его зерна больше нет
+    if P.rush_open(b) is None:
+        P.rush_start(b, "easy", 100, seed(), P.rush_lock(b))
+    P.delete_profile(b)
+    assert not P.rush_audit()["bad"] and P.wallet_audit()["journal_ok"]
+    assert P.db.execute("SELECT COUNT(*) FROM rush_next WHERE pid = ?", (b,)).fetchone()[0] == 0
+    print(f"Diddy Rush в базе: ставка/прыжок/забрать, нехватка и плохие ставки без записи, {played} — сверки сходятся: OK")
+
+
+async def rush_server():
+    """Diddy Rush на сервере: выключен — 404 и в лобби None; включён — страница, состояние, ставка с отпечатком зерна,
+    зерно и полоса машины не видны, пока раунд идёт; пять «забрать» сразу — платят один раз; после «перезапуска»
+    раунд ждёт игрока на той же полосе; доказательство законченного раунда проверяется."""
+    import rush
+    P = server.profiles
+    keep = server.RUSH_ON, server.RUSH_CFG, server.WALLET_ON
+    server.fails.clear()
+    try:
+        server.RUSH_ON = False
+        async with TestClient(TestServer(server.make_app())) as c:
+            r = await c.post("/api/register", json={"name": "RushOff", "password": "secret12", "invite": "Royal Flush"})
+            H = {"X-Profile": (await r.json())["token"]}
+            assert (await c.get("/rush")).status == 404
+            assert (await c.get("/api/rush", headers=H)).status == 404
+            assert (await c.post("/api/rush/start", json={}, headers=H)).status == 404
+            assert (await (await c.get("/api/lobby", headers=H)).json())["rush"] is None
+        server.RUSH_ON, server.WALLET_ON, server.RUSH_CFG = True, True, {"enabled": True}
+        async with TestClient(TestServer(server.make_app())) as c:
+            r = await c.post("/api/register", json={"name": "RushOn", "password": "secret12", "invite": "Royal Flush"})
+            H = {"X-Profile": (await r.json())["token"]}
+            pid = P.by_name("RushOn")["id"]
+            assert (await c.get("/rush")).status == 200
+            assert (await c.get("/api/rush")).status == 401
+            st = await (await c.get("/api/rush", headers=H)).json()
+            assert st["rtp"] == 98 and st["min"] == 100 and st["round"] is None and st["modes"]["hard"]["lanes"] == 20
+            assert st["modes"]["medium"]["table"][0] == 111 and st["modes"]["diddy"]["chance"] == 40
+            bal = st["wallet"]["balance"]
+            assert (await c.post("/api/rush/start", data="{}", headers=H)).status == 400, "только JSON"
+            assert (await c.post("/api/rush/nope", json={}, headers=H)).status == 404
+            body = {"mode": "medium", "bet": 1000, "client_seed": os.urandom(32).hex(), "lock": "ab" * 32}
+            r = await c.post("/api/rush/start", json=body, headers=H)
+            assert r.status == 409 and "seed changed" in (await r.json())["error"]
+            r = await c.post("/api/rush/start", json={**body, "bet": bal + 1, "lock": st["lock"]}, headers=H)
+            assert r.status == 409 and "Not enough" in (await r.json())["error"]
+
+            async def run_to_step_one():
+                """Ставки, пока первый прыжок не окажется удачным (на medium машина на 1-й полосе — 12%)."""
+                for _ in range(40):
+                    st = await (await c.get("/api/rush", headers=H)).json()
+                    r = await c.post("/api/rush/start", json={**body, "lock": st["lock"], "client_seed": os.urandom(32).hex()}, headers=H)
+                    assert r.status == 200, await r.text()
+                    j = await r.json()
+                    assert "server_seed" not in json.dumps(j) and "crash" not in j["round"], "зерно и полоса тайные, пока раунд идёт"
+                    assert j["round"]["status"] == "open" and j["wallet"]["balance"] == P.wallet_get(pid)["balance"]
+                    r = await c.post("/api/rush/step", json={}, headers=H)
+                    j = await r.json()
+                    if j["round"]["status"] == "open":
+                        assert j["round"]["cashout"] == 1110
+                        return j["round"]
+                    assert j["round"]["status"] == "lost" and rush.check(j["round"]["proof"]) == []
+                raise AssertionError("40 раз подряд сбили на первой полосе")
+            rd = await run_to_step_one()
+            lob = await (await c.get("/api/lobby", headers=H)).json()
+            assert lob["rush"]["playing"] >= 1
+            no = rd["ref"].split(":")[1]
+            assert (await c.get(f"/api/rush/proof/{no}", headers=H)).status == 404, "идущий раунд — без доказательства"
+            before = P.wallet_get(pid)["balance"]
+            rs = await asyncio.gather(*[c.post("/api/rush/cashout", json={}, headers=H) for _ in range(5)])
+            assert sorted(x.status for x in rs) == [200, 409, 409, 409, 409]
+            assert P.wallet_get(pid)["balance"] == before + 1110, "забрали один раз"
+            proof = await (await c.get(f"/api/rush/proof/{no}", headers=H)).json()
+            assert proof["status"] == "won" and rush.check(proof) == []
+            rd = await run_to_step_one()                     # раунд, который «переживёт перезапуск»
+        async with TestClient(TestServer(server.make_app())) as c:     # «перезапуск»: раунд ждёт на той же полосе
+            st = await (await c.get("/api/rush", headers=H)).json()
+            assert st["round"] and st["round"]["ref"] == rd["ref"] and st["round"]["step"] == 1 and st["round"]["status"] == "open"
+            assert any(p["status"] == "won" for p in st["history"]) and st["mine"]["rounds"] >= 1
+            r = await c.post("/api/rush/cashout", json={}, headers=H)
+            assert r.status == 200 and (await r.json())["round"]["payout"] == 1110
+            stats = await (await c.get(f"/api/player/{pid}/stats?kind=cash", headers=H)).json()
+            assert stats["rush"]["rounds"] == st["mine"]["rounds"] + 1
+        assert P.wallet_audit()["journal_ok"] and not P.rush_audit()["bad"]
+    finally:
+        server.RUSH_ON, server.RUSH_CFG, server.WALLET_ON = keep
+    print("Diddy Rush на сервере: выключен — 404; ставка с отпечатком, тайное зерно, пять «забрать» — один раз, "
+          "раунд ждёт после перезапуска, доказательство: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -3130,6 +3320,8 @@ def main():
     asyncio.run(pid_not_reused())
     casino_store()
     asyncio.run(casino_server())
+    rush_store()
+    asyncio.run(rush_server())
     asyncio.run(mtt_admin_role())
     asyncio.run(mtt_edit_and_currency())
     print("accounts ok")

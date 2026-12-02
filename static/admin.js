@@ -239,7 +239,9 @@ function renderWallet() {
     + (a.casino ? `, casino result for players ${a.casino > 0 ? "+" : ""}${fmt(a.casino)}` : "")
     + (a.drift === 0 ? " — adds up." : ` — difference ${fmt(a.drift)}.`)
     + (wal.bj_audit ? (wal.bj_audit.bad.length ? ` ⚠ Blackjack rounds that don't add up: ${wal.bj_audit.bad.join(", ")}.`
-      : ` ✓ All ${fmt(wal.bj_audit.rounds)} blackjack rounds recomputed from their cards add up.`) : "");
+      : ` ✓ All ${fmt(wal.bj_audit.rounds)} blackjack rounds recomputed from their cards add up.`) : "")
+    + (wal.rush_audit ? (wal.rush_audit.bad.length ? ` ⚠ Diddy Rush runs that don't add up: ${wal.rush_audit.bad.join(", ")}.`
+      : ` ✓ All ${fmt(wal.rush_audit.rounds)} Diddy Rush runs recomputed from their seeds add up.`) : "");
   $("walcasino").hidden = !wal.casino;
   $("walcasino").querySelector("input").checked = walCasino;
   const box = $("walplayers");

@@ -27,6 +27,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 import blackjack
+import rush
 from engine import BADBEAT_EQUITY
 
 DATA = Path(os.environ.get("POKER_DATA") or Path(__file__).resolve().parent / "data")
@@ -196,6 +197,28 @@ CREATE TABLE IF NOT EXISTS bj_bets (              -- кто сколько по�
     PRIMARY KEY (ref, seat)                -- один игрок может играть несколько мест (решение Саши 2026-12-01)
 );
 CREATE INDEX IF NOT EXISTS bj_bets_pid ON bj_bets (pid, t);
+CREATE TABLE IF NOT EXISTS rush_next (            -- Diddy Rush: зерно сервера для следующего раунда (игрок видит только отпечаток)
+    pid         INTEGER PRIMARY KEY,
+    server_seed TEXT NOT NULL              -- hex
+);
+CREATE TABLE IF NOT EXISTS rush_rounds (          -- Diddy Rush: open — ставка списана, игрок ещё на дороге; won / lost — конец
+    id          INTEGER PRIMARY KEY,
+    ref         TEXT NOT NULL UNIQUE,      -- "rush:17": им же подписаны движения в chip_moves
+    pid         INTEGER NOT NULL,
+    mode        TEXT NOT NULL,
+    bet         INTEGER NOT NULL,
+    server_seed TEXT NOT NULL,             -- hex; пока раунд open — никому не показываем
+    lock        TEXT NOT NULL,             -- hex отпечатка зерна: игрок видел его до ставки
+    client_seed TEXT NOT NULL,             -- hex секрета браузера
+    crash       INTEGER NOT NULL,          -- на какой полосе собьёт (полос + 1 — нигде); выводится из зёрен
+    step        INTEGER NOT NULL DEFAULT 0,   -- сколько полос перебежал (у lost — полоса, где сбили)
+    status      TEXT NOT NULL CHECK (status IN ('open', 'won', 'lost')),
+    payout      INTEGER NOT NULL DEFAULT 0,
+    t           REAL NOT NULL,
+    t_end       REAL
+);
+CREATE INDEX IF NOT EXISTS rush_rounds_pid ON rush_rounds (pid, id);
+CREATE UNIQUE INDEX IF NOT EXISTS rush_one_open ON rush_rounds (pid) WHERE status = 'open';   -- один открытый раунд на игрока
 """
 
 AVATARS.mkdir(parents=True, exist_ok=True)   # у разработчика папки data ещё нет — создаём
@@ -502,6 +525,7 @@ def delete_profile(pid):
         if w["balance"]:
             _move(pid, -w["balance"], "owner_reset", "deleted", time.time())
         db.execute("DELETE FROM wallet WHERE pid = ?", (pid,))
+    db.execute("DELETE FROM rush_next WHERE pid = ?", (pid,))       # Diddy Rush: неначатое зерно (сыгранные раунды остаются)
     db.execute("DELETE FROM lobby_chat WHERE pid = ?", (pid,))      # его сообщения в чате лобби — тоже
     db.execute("DELETE FROM news WHERE pid = ?", (pid,))            # и автособытия о нём
     db.execute("DELETE FROM hand_players WHERE pid = ?", (pid,))    # его флажки статистики (раздачи остаются, как места в турнирах)
@@ -1010,8 +1034,10 @@ def mtt_leaderboard():
 WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "offload", "restore", "owner_grant", "owner_set", "owner_reset",
                   "rescale",         # rescale — разовая смена масштаба балансов (rescale_balances.py)
                   # казино (блэкджек): ставка, доплаты за double / split / страховку, выплата, возврат отменённого раунда
-                  "bj_bet", "bj_double", "bj_split", "bj_insurance", "bj_win", "bj_refund")
-CASINO_REASONS = tuple(r for r in WALLET_REASONS if r.startswith("bj_"))
+                  "bj_bet", "bj_double", "bj_split", "bj_insurance", "bj_win", "bj_refund",
+                  # казино: Diddy Rush — ставка и выигрыш (раунды не отменяются: незаконченный ждёт игрока)
+                  "rush_bet", "rush_win")
+CASINO_REASONS = tuple(r for r in WALLET_REASONS if r.startswith(("bj_", "rush_")))
 WALLET = {"start": 100_000, "claim": 50_000, "period": 3600}     # по умолчанию; на сервере — из config.json
 
 
@@ -1429,3 +1455,154 @@ class BjBank:
 
     def shoe_close(self, proof):
         bj_shoe_close(proof)
+
+
+# ---------- казино: Diddy Rush (rush.py; решения Саши 2026-12-02) ----------
+# Раунд: rush_start — ставка списана и раунд open одной транзакцией; rush_step — следующая полоса; rush_cashout —
+# выигрыш на баланс и status won одной транзакцией; машина — status lost. Незаконченный раунд НЕ отменяется: игрок
+# закрыл сайт или сервер перезапустили — Дидди ждёт на той же полосе (решение Саши: «wait to come back»).
+class RushError(Exception):
+    """Ход нельзя сделать (нет раунда, уже есть раунд, зерно сменилось…): текст — для игрока."""
+
+
+def rush_lock(pid):
+    """Отпечаток зерна следующего раунда игрока (зерно создаём, если его ещё нет)."""
+    row = db.execute("SELECT server_seed FROM rush_next WHERE pid = ?", (pid,)).fetchone()
+    if row is None:
+        seed = rush.new_seed()
+        db.execute("INSERT INTO rush_next (pid, server_seed) VALUES (?, ?)", (pid, seed.hex()))
+        db.commit()
+    else:
+        seed = bytes.fromhex(row["server_seed"])
+    return rush.lock_of(seed).hex()
+
+
+def _rush_row(where, args):
+    row = db.execute(f"SELECT * FROM rush_rounds WHERE {where}", args).fetchone()
+    return dict(row) if row else None
+
+
+def rush_open(pid):
+    return _rush_row("pid = ? AND status = 'open'", (pid,))
+
+
+def rush_start(pid, mode, bet, client_seed, lock):
+    """Новый раунд. lock — отпечаток, который видел браузер: если зерно уже другое, ставки не будет.
+    Не хватило фишек — WalletShort, в базе ничего не поменялось."""
+    if mode not in rush.MODES:
+        raise RushError("Unknown mode.")
+    if not isinstance(bet, int) or isinstance(bet, bool) or bet < rush.MIN_BET:
+        raise RushError(f"The smallest bet is {rush.MIN_BET}.")
+    if not isinstance(client_seed, str) or not rush.SEED_RE.fullmatch(client_seed):
+        raise RushError("Bad client seed.")
+    if not isinstance(lock, str):
+        raise RushError("The server seed changed. Try again.")
+    now = time.time()
+    try:
+        if rush_open(pid) is not None:
+            raise RushError("Finish your current run first.")
+        row = db.execute("SELECT server_seed FROM rush_next WHERE pid = ?", (pid,)).fetchone()
+        if row is None or rush.lock_of(bytes.fromhex(row["server_seed"])).hex() != lock:
+            raise RushError("The server seed changed. Try again.")
+        seed = bytes.fromhex(row["server_seed"])
+        no = db.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM rush_rounds").fetchone()[0]
+        ref = f"rush:{no}"
+        crash = rush.crash_lane(seed, bytes.fromhex(client_seed), ref, mode)
+        _move(pid, -bet, "rush_bet", ref, now)
+        db.execute("""INSERT INTO rush_rounds (id, ref, pid, mode, bet, server_seed, lock, client_seed, crash, status, t)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)""",
+                   (no, ref, pid, mode, bet, seed.hex(), lock, client_seed, crash, now))
+        db.execute("UPDATE rush_next SET server_seed = ? WHERE pid = ?", (rush.new_seed().hex(), pid))   # следующее зерно
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return rush_open(pid)
+
+
+def _rush_finish(r, status, step, win, now):
+    """Конец раунда одной транзакцией: выигрыш (если есть) на баланс и новый статус. Дважды закончить нельзя."""
+    try:
+        cur = db.execute("UPDATE rush_rounds SET status = ?, step = ?, payout = ?, t_end = ? WHERE id = ? AND status = 'open'",
+                         (status, step, win, now, r["id"]))
+        if cur.rowcount != 1:
+            raise RushError("This run is already over.")
+        if win > 0:
+            _move(r["pid"], win, "rush_win", r["ref"], now)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return _rush_row("id = ?", (r["id"],))
+
+
+def rush_step(pid, max_win=None):
+    """Прыжок на следующую полосу. Машина — раунд проигран. Последняя полоса — выигрыш забирается сам."""
+    r = rush_open(pid)
+    if r is None:
+        raise RushError("Place a bet first.")
+    step, now = r["step"] + 1, time.time()
+    if step >= r["crash"]:
+        return _rush_finish(r, "lost", step, 0, now)
+    if step >= rush.lanes(r["mode"]):
+        return _rush_finish(r, "won", step, rush.payout(r["bet"], r["mode"], step, max_win), now)
+    cur = db.execute("UPDATE rush_rounds SET step = ? WHERE id = ? AND status = 'open' AND step = ?", (step, r["id"], r["step"]))
+    db.commit()
+    if cur.rowcount != 1:
+        raise RushError("This run is already over.")
+    return _rush_row("id = ?", (r["id"],))
+
+
+def rush_cashout(pid, max_win=None):
+    r = rush_open(pid)
+    if r is None:
+        raise RushError("Place a bet first.")
+    if r["step"] < 1:
+        raise RushError("Cross at least one lane first.")
+    return _rush_finish(r, "won", r["step"], rush.payout(r["bet"], r["mode"], r["step"], max_win), time.time())
+
+
+def rush_history(pid, limit=20):
+    """Свои законченные раунды, новые первыми (с открытым зерном — их можно проверить)."""
+    rows = db.execute("SELECT * FROM rush_rounds WHERE pid = ? AND status != 'open' ORDER BY id DESC LIMIT ?",
+                      (pid, int(limit))).fetchall()
+    return [rush.proof(dict(r)) | {"t": r["t_end"]} for r in rows]
+
+
+def rush_proof(ref):
+    """Доказательство законченного раунда (или None: такого нет или он ещё идёт — зерно не отдаём)."""
+    r = _rush_row("ref = ? AND status != 'open'", (ref,))
+    return rush.proof(r) if r else None
+
+
+def rush_my_stats(pid):
+    """Свои цифры Diddy Rush: раундов, поставлено, итог, лучший выигрыш."""
+    r = db.execute("""SELECT COUNT(*) AS rounds, COALESCE(SUM(bet), 0) AS wagered, COALESCE(SUM(payout - bet), 0) AS net,
+                      COALESCE(MAX(payout), 0) AS best FROM rush_rounds WHERE pid = ? AND status != 'open'""", (pid,)).fetchone()
+    return {"rounds": r["rounds"], "wagered": r["wagered"], "net": r["net"], "best": r["best"]}
+
+
+def rush_playing(since):
+    """Сколько разных игроков что-то делали в Diddy Rush после since (для плитки в лобби)."""
+    return db.execute("SELECT COUNT(DISTINCT pid) FROM rush_rounds WHERE COALESCE(t_end, t) >= ?", (since,)).fetchone()[0]
+
+
+def rush_audit():
+    """Сверка Diddy Rush: у каждого раунда движения с его ref = выплата − ставка (у open — ровно −ставка),
+    а полоса машины и выплата пересчитываются из зёрен заново (rush.check). Удалённых игроков пропускаем."""
+    sums = {r["ref"]: r["d"] for r in db.execute("""SELECT ref, SUM(delta) AS d FROM chip_moves
+                                                     WHERE reason IN ('rush_bet', 'rush_win') GROUP BY ref""")}
+    bad, n = [], 0
+    for r in db.execute("SELECT * FROM rush_rounds").fetchall():
+        r = dict(r)
+        n += 1
+        if by_id(r["pid"]) is None:
+            continue
+        wrong = sums.get(r["ref"], 0) != r["payout"] - r["bet"]
+        if r["status"] != "open":
+            wrong = wrong or bool(rush.check(rush.proof(r)))
+        elif r["payout"] or r["step"] >= r["crash"]:
+            wrong = True
+        if wrong:
+            bad.append(r["ref"])
+    return {"rounds": n, "bad": bad}

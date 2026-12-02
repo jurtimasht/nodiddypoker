@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Diddy Rush — NoDiddyPoker</title>
+  <link rel="icon" type="image/png" href="static/favicon.png">
+  <meta name="theme-color" content="#0b0812">
+  <link rel="stylesheet" href="static/fonts.css">
+  <link rel="stylesheet" href="static/rush.css">
+</head>
+<body>
+<!-- Diddy Rush (NDP Originals): слева панель ставки, как у онлайн-казино, справа дорога. На телефоне дорога сверху,
+     панель под ней. Всё решает сервер (/api/rush): браузер показывает и шлёт «ставка / прыжок / забрать». -->
+<div class="app">
+  <header class="top">
+    <a class="back" href="./#originals">← Lobby</a>
+    <span class="ttl"><span class="logo" id="logo" aria-hidden="true"></span><b data-notr>Diddy Rush</b><span class="org">NDP Originals</span></span>
+    <span class="sp"></span>
+    <span class="bal" id="bal" title="Your balance"></span>
+    <button type="button" class="ib" id="fairbtn" aria-haspopup="dialog">🛡 Fair</button>
+  </header>
+
+  <main class="game">
+    <section class="stage" id="stage">
+      <div class="road" id="road"><div class="track" id="track"></div></div>
+      <div class="hud" id="hud"></div>
+      <div class="banner" id="banner" role="status" aria-live="polite" hidden></div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <div class="lbl"><label for="bet">Bet amount</label><span class="lblr" id="betmin"></span></div>
+      <div class="betrow">
+        <span class="betdm" id="betdm" aria-hidden="true"></span>
+        <input id="bet" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Bet amount">
+        <button type="button" class="bx" id="half" title="Half the bet">½</button>
+        <button type="button" class="bx" id="dbl" title="Double the bet">2×</button>
+      </div>
+      <div class="lbl"><span>Difficulty</span><span class="lblr" id="modeinfo"></span></div>
+      <div class="modes" id="modes" role="radiogroup" aria-label="Difficulty"></div>
+      <button type="button" class="play" id="play">Bet</button>
+      <button type="button" class="cash" id="cash" hidden>Cash out</button>
+      <p class="keys">Space — bet / go · Enter — cash out</p>
+      <div class="facts">
+        <span class="rtp" title="Return to player: 98% of all bets come back as wins over time.">98% RTP</span>
+        <button type="button" class="pf" id="pfbtn">Provably fair</button>
+      </div>
+      <div class="mine" id="mine"></div>
+    </aside>
+  </main>
+
+  <section class="hist">
+    <h2>Your recent runs</h2>
+    <div class="hlist" id="hlist"></div>
+  </section>
+</div>
+
+<!-- Честность: отпечаток зерна следующего раунда, мой секрет, проверка законченных раундов -->
+<div class="ov" id="fair" hidden>
+  <section class="dlg" role="dialog" aria-modal="true" aria-labelledby="fairttl">
+    <button type="button" class="x" id="fairx" aria-label="Close">✕</button>
+    <h2 id="fairttl">Provably fair</h2>
+    <!-- текст одной строкой: словарь i18n.js ищет фразу целиком -->
+    <p class="muted">Before you bet, the server locks its secret seed and shows you only its fingerprint. Your browser adds its own secret. Together they decide on which lane a car comes — fixed before your first hop. After the run the server seed is revealed, and anyone can recompute it.</p>
+    <div class="kv"><span>Next server seed (fingerprint)</span><code id="fairlock" data-notr></code></div>
+    <div class="kv"><span>Your seed for the next run</span><code id="fairseed" data-notr></code></div>
+    <button type="button" class="sm" id="fairnew">New seed</button>
+    <div class="kv"><span>Last run</span><div id="fairlast" class="fairlast"></div></div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="static/i18n.js"></script>
+<script src="static/fair.js"></script>
+<script src="static/wallet.js"></script>
+<script src="static/diddy.js"></script>
+<script src="static/rush.js"></script>
+</body>
+</html>

@@ -14,9 +14,11 @@ works from any device). Creating an account needs an invite code; the owner sets
 | `engine.py` | All poker rules: dealing, betting (no limit / pot limit), side pots, bomb pot, double board, showdown, equity, timers, hand history |
 | `profiles.py` | Accounts (nickname + password, logins per device, invite code), profile photos, all-time statistics (SQLite in `data/`) |
 | `fair.py` | Provably fair shuffle: locked decks, seeds from players, proofs (see below) |
-| `verify_hand.py` | Checks a downloaded proof of a hand or of a blackjack shoe. Written separately from the site's code |
+| `verify_hand.py` | Checks a downloaded proof of a hand, a blackjack shoe or a Diddy Rush run. Written separately from the site's code |
 | `blackjack.py` | Blackjack (casino): rules, payouts and the shared table. No network or database inside. The server runs it at `/casino` and `/ws/casino` only with `"casino": {"enabled": true}` and the wallet on (off by default) |
 | `test_blackjack.py` | Blackjack tests: exact cases and a fuzz of 20,000 rounds with bots (also run from `test_engine.py`) |
+| `rush.py` | Diddy Rush (casino, NDP Originals): multipliers (98% return to player) and the provably fair car lane. No network or money inside. The server runs it at `/rush` and `/api/rush` only with `"rush": {"enabled": true}` and the wallet on (off by default). Optional `"max_win"` caps one payout |
+| `test_rush.py` | Diddy Rush tests: multipliers, car lane, proofs (also run from `test_engine.py`; money and API tests are in `test_accounts.py`) |
 | `tournament.py` | Tournaments (MTT): the "tournament director" — seating, blind levels, busts and places, moving players between tables, bots for test tournaments. No network or database inside, so it is fully tested |
 | `test_mtt.py` | Tournament tests: whole tournaments of bots, start to finish (also run at the end of `test_engine.py`) |
 | `test_engine.py` | Automatic tests for the rules (run them before every change) |
@@ -26,6 +28,8 @@ works from any device). Creating an account needs an invite code; the owner sets
 | `static/fair.js` | The browser's side of the fair shuffle: makes the player's seed, verifies a hand |
 | `static/throwables.js` | Things players throw at each other: drawings and animations |
 | `static/lobby.*` | The lobby page |
+| `static/originals.js` | The lobby's NDP Originals tab: casino games as tiles (Diddy Rush, Blackjack) |
+| `static/rush.*`, `static/diddy.js` | The Diddy Rush page and its drawings (the Diddy figure, cars, plates) |
 | `static/admin.*` | The owner's page `/admin` (tournaments, players, news, invite code, Update site). Others get "not found" |
 | `static/i18n.js` | English / Russian switch: dictionary and patterns for everything on screen |
 | `static/` (rest) | Fonts, logo, images |
@@ -76,6 +80,23 @@ All blackjack cards are open, so the whole 6-deck shoe (312 cards) can be shown 
 
 **What it does not prove.** The server knows the order of the shoe while it is played (it can peek, it can't steer). A shoe where all seeds came
 from the server proves nothing. Nothing can be checked in the middle of a shoe, only after it is closed.
+
+### Diddy Rush run (casino)
+
+One player, one run: Diddy hops lane by lane, the multiplier grows, a car ends the run.
+
+1. **Lock.** Each player always has a next `server_seed` waiting; the page shows only `lock = H("ndp/rush-lock", server_seed)`.
+2. **Bet.** The browser sends the bet, a random 32-byte `client_seed` and the `lock` it saw. If the lock is not the current one, there is no bet.
+3. **Car lane.** `combined = H("ndp/rush", server_seed, client_seed, ref, mode)`; words come from `H("ndp/stream", combined, counter)`
+   (as in the poker shuffle). For lane 1, 2, … take a number 0..24 (rejecting the uneven tail): below the mode's chance (easy 1, medium 3,
+   hard 5, diddy 10 out of 25) means the car is on that lane. No such lane: no car at all.
+4. **Payout.** After `i` lanes the multiplier is `98 × 25^i // (25 − chance)^i` hundredths, the payout `bet × that // 100` (rounded down).
+   For every lane, the chance to get there × the exact multiplier is exactly 98%.
+5. **Proof** (`"kind": "rush"`) after the run: both seeds, the lock, the car lane, the lanes crossed and the payout. The game's Fair window
+   checks it in the browser; `python verify_hand.py proof.json` checks it too (`GET /api/rush/proof/<n>` gives the file).
+
+**What it does not prove.** The server knows the car lane during the run (it can peek, it can't steer). An unfinished run waits for the
+player: closing the site or a server restart does not end it.
 
 ## Run it on your computer
 

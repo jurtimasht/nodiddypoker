@@ -193,6 +193,27 @@
     // казино: лобби и стол (слова — из таблицы дизайнера; Hit / Stand / Double / Split / Insure — без перевода)
     "Casino": "Казино", "Bets": "Ставки", "Waiting for players": "Ждём игроков", "Between rounds": "Между раундами",
     "6 decks · Blackjack pays 3:2 · Dealer stands on soft 17 · Insurance pays 2:1": "6 колод · блэкджек платит 3:2 · крупье стоит на мягких 17 · страховка 2:1",
+    // Diddy Rush (NDP Originals): страница игры. Bet — покерное слово, без перевода; название игры — тоже
+    "Diddy Rush is live — cross for a higher ×": "Diddy Rush уже здесь — беги за большим ×",
+    "🛡 Fair": "🛡 Честность", "Difficulty": "Сложность", "Cash out": "Забрать", "Go": "Вперёд", "hop first": "сначала прыгни",
+    "Easy": "Легко", "Medium": "Средне", "Hard": "Сложно", "Half the bet": "Половина ставки", "Double the bet": "Удвоить ставку",
+    "Space — bet / go · Enter — cash out": "Пробел — ставка / вперёд · Enter — забрать",
+    "Provably fair": "Честная игра", "Your recent runs": "Твои последние забеги", "No runs yet.": "Забегов пока нет.",
+    "Place a bet to start": "Сделай ставку, чтобы начать", "Hit!": "Сбили!", "Verify": "Проверить", "Verify this run": "Проверить этот забег",
+    "1 run": "1 забег", "· net": "· итог", "· best": "· лучший",
+    "Before you bet, the server locks its secret seed and shows you only its fingerprint. Your browser adds its own secret. Together they decide on which lane a car comes — fixed before your first hop. After the run the server seed is revealed, and anyone can recompute it.":
+      "До ставки сервер запечатывает свой секрет и показывает только его отпечаток. Твой браузер добавляет свой секрет. Вместе они решают, на какой полосе будет машина — ещё до первого прыжка. После забега секрет сервера открывается, и любой может всё пересчитать.",
+    "Next server seed (fingerprint)": "Секрет сервера для следующего забега (отпечаток)", "Your seed for the next run": "Твой секрет для следующего забега",
+    "New seed": "Новый секрет", "Last run": "Последний забег", "Server seed": "Секрет сервера", "Your seed": "Твой секрет", "Run": "Забег",
+    "Could not check this run.": "Не получилось проверить этот забег.", "Open the site over https to verify here.": "Чтобы проверить здесь, открой сайт по https.",
+    "✗ The server seed does not match the fingerprint shown before the bet.": "✗ Секрет сервера не совпадает с отпечатком, который был до ставки.",
+    "✗ You were hit on a different lane than the seeds say.": "✗ Тебя сбили не на той полосе, что выходит из секретов.",
+    "✗ The payout does not match the table.": "✗ Выплата не совпадает с таблицей.",
+    "Unknown mode.": "Нет такого режима.", "Bad client seed.": "Неверный секрет браузера.", "The server seed changed. Try again.": "Секрет сервера сменился. Попробуй ещё раз.",
+    "Finish your current run first.": "Сначала закончи текущий забег.", "Place a bet first.": "Сначала сделай ставку.",
+    "Cross at least one lane first.": "Сначала перебеги хотя бы одну полосу.", "This run is already over.": "Этот забег уже закончен.",
+    "Not enough chips on your balance.": "На балансе не хватает фишек.", "Diddy Rush is closed.": "Diddy Rush закрыт.",
+    "Slow down a little.": "Чуть помедленнее.", "Something went wrong. Try again.": "Что-то пошло не так. Попробуй ещё раз.",
     // NDP Originals — витрина игр казино (название вкладки и игр не переводим)
     "players in NDP Originals": "игроков в NDP Originals", "Diddy Rush is on the way": "Diddy Rush уже в пути", "New": "Новое",
     "Our own house games. Play chips only — the house is a bot, the bragging rights are real.":
@@ -231,7 +252,7 @@
     "✗ Something does not match": "✗ Что-то не сходится", "✓ Everything that can be checked matches": "✓ Всё, что можно проверить, сходится",
     "This browser can't check it (needs https). Download the proof and run verify_hand.py.": "Этот браузер не может проверить (нужен https). Скачай доказательство и запусти verify_hand.py.",
     "The shoe is still in play.": "Башмак ещё играет.", "Could not load the proof.": "Не удалось загрузить доказательство.",
-    "🃏 Blackjack": "🃏 Блэкджек", "Casino result, all time": "Итог в казино за всё время", "show blackjack": "показывать блэкджек", "Connection lost — reconnecting…": "Связь пропала — подключаемся…",
+    "🃏 Blackjack": "🃏 Блэкджек", "Casino result, all time": "Итог в казино за всё время", "show blackjack": "показывать блэкджек", "show casino games": "показывать игры казино", "Connection lost — reconnecting…": "Связь пропала — подключаемся…",
     "The table is stopped. Try again later.": "Стол остановлен. Попробуй позже.",
     "Something went wrong — the round was cancelled and bets returned.": "Что-то сломалось — раунд отменён, ставки вернулись.",
     // окно «Rebuy?» по центру стола турнира и плашка «ребай из лобби» (2026-12-01)
@@ -555,6 +576,7 @@
     [/^· Dealer (.+)$/, (m) => `· Крупье ${m[1]}`],
     [/^Shoe (\d*)$/, (m) => `Башмак ${m[1]}`],
     [/^([\d,]+) hands · bet Đ ([\d,]+)$/, (m) => `${m[1]} рук · ставки Đ ${m[2]}`],
+    [/^([\d,]+) runs · bet Đ ([\d,]+)$/, (m) => `${ruN(m[1], "забег", "забега", "забегов")} · ставки Đ ${m[2]}`],     // Diddy Rush
     [/^(\d+) seats · bets (.+)$/, (m) => `мест: ${m[1]} · ставки ${m[2]}`],
     [/^You · (\d+)$/, (m) => `Ты · ${m[1]}`],
     [/^Your (bet|turn) · seat (\d+)(?: · hand (\d+))?$/, (m) => `${m[1] === "bet" ? "Твоя ставка" : "Твой ход"} · место ${m[2]}${m[3] ? ` · рука ${m[3]}` : ""}`],
@@ -795,6 +817,23 @@
     [/^(.+) is waiting for an opponent$/, (m) => `${m[1]} ждёт соперника`],
     [/^(.+) is waiting — needs 1 more$/, (m) => `${m[1]} ждёт — нужен ещё 1`],
     [/^(\d+) playing$/, (m) => `${m[1]} играют`],
+    // Diddy Rush
+    [/^(\d+)% · (\d+) lanes$/, (m) => `${m[1]}% · ${ruN(m[2], "полоса", "полосы", "полос")}`],
+    [/^(\w+) · (\d+) lanes$/, (m) => `${T(m[1])} · ${ruN(m[2], "полоса", "полосы", "полос")}`],
+    [/^(\d+) lanes? · ([\d.]+×)$/, (m) => `${ruN(m[1], "полоса", "полосы", "полос")} · ${m[2]}`],
+    [/^up to ([\d.]+×)$/, (m) => `до ${m[1]}`],
+    [/^min ([\d,]+)$/, (m) => `мин. ${m[1]}`],
+    [/^next ([\d.]+×)$/, (m) => `дальше ${m[1]}`],
+    [/^Lane (\d+) \/ (\d+)$/, (m) => `Полоса ${m[1]} / ${m[2]}`],
+    [/^Lane (\d+)$/, (m) => `Полоса ${m[1]}`],
+    [/^hit on lane (\d+)$/, (m) => `сбили на полосе ${m[1]}`],
+    [/^(\d+) runs$/, (m) => ruN(m[1], "забег", "забега", "забегов")],
+    [/^The smallest bet is ([\d,]+)\.$/, (m) => `Самая маленькая ставка — ${m[1]}.`],
+    [/^Welcome back — you're on lane (\d+)\.$/, (m) => `С возвращением — ты на полосе ${m[1]}.`],
+    [/^✓ Fair: car on lane (\d+)\.$/, (m) => `✓ Честно: машина на полосе ${m[1]}.`],
+    [/^✓ Fair: no car on any lane\.$/, () => "✓ Честно: машины не было ни на одной полосе."],
+    [/^✗ The seeds give a car on lane (\d+), the server said (\d+)\.$/, (m) => `✗ По секретам машина на полосе ${m[1]}, а сервер сказал ${m[2]}.`],
+    [/^(\d+) live$/, (m) => `${m[1]} уже работает`],
     [/^(\d+) live · (\d+) coming soon$/, (m) => `${m[1]} уже работает · ${m[2]} скоро`],     // NDP Originals
     [/^(.+) is coming soon\.$/, (m) => `${m[1]} скоро будет.`],
     [/^playing · (\d+) tables$/, (m) => `играет · ${ruN(m[1], "стол", "стола", "столов")}`],   // «Кто где»: у себя
