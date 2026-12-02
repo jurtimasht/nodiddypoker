@@ -1518,6 +1518,8 @@ def rush_start(pid, mode, bet, client_seed, lock):
         raise RushError("Unknown mode.")
     if not isinstance(bet, int) or isinstance(bet, bool) or bet < rush.MIN_BET:
         raise RushError(f"The smallest bet is {rush.MIN_BET}.")
+    if bet > rush.BET_CAP:                          # иначе 10^30 падал в базе (OverflowError → 500)
+        raise RushError("That bet is too big.")
     if not isinstance(client_seed, str) or not rush.SEED_RE.fullmatch(client_seed):
         raise RushError("Bad client seed.")
     if not isinstance(lock, str):
@@ -1594,9 +1596,13 @@ def rush_history(pid, limit=20):
     return [rush.proof(dict(r)) | {"t": r["t_end"]} for r in rows]
 
 
-def rush_proof(ref):
-    """Доказательство законченного раунда (или None: такого нет или он ещё идёт — зерно не отдаём)."""
-    r = _rush_row("ref = ? AND status != 'open'", (ref,))
+def rush_proof(ref, pid=None):
+    """Доказательство законченного раунда (или None: такого нет или он ещё идёт — зерно не отдаём).
+    pid — только свой раунд (чужие по номеру не открываются)."""
+    if pid is not None:
+        r = _rush_row("ref = ? AND pid = ? AND status != 'open'", (ref, pid))
+    else:
+        r = _rush_row("ref = ? AND status != 'open'", (ref,))
     return rush.proof(r) if r else None
 
 

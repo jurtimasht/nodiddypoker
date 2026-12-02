@@ -385,8 +385,8 @@ def rush_lobby():
 
 
 async def rush_page(_request):
-    if not RUSH_ON:
-        raise web.HTTPNotFound()
+    if not RUSH_ON:                                 # игра выключена: в лобби, на вкладку NDP Originals (там плитка «Soon»)
+        raise web.HTTPFound("./#originals")
     return page("rush.html")
 
 
@@ -445,8 +445,8 @@ async def api_rush_action(request):
 
 async def api_rush_proof(request):
     """Доказательство законченного раунда (для проверки: verify_hand.py). Идущий раунд — нет (зерно тайное)."""
-    rush_me(request)
-    proof = profiles.rush_proof("rush:" + request.match_info["no"])
+    me = rush_me(request)
+    proof = profiles.rush_proof("rush:" + request.match_info["no"], me["id"])
     if proof is None:
         raise web.HTTPNotFound()
     return web.json_response(proof, headers={"Cache-Control": "private, no-store"})
@@ -1920,11 +1920,19 @@ def wallet_admin_view(pid=None, casino=True):
             "hours": profiles.WALLET["period"] / 3600, "players": players,
             "moves": profiles.wallet_moves(pid, 100, casino), "audit": profiles.wallet_audit(at_tables=paid),
             "casino": CASINO_ON, "bj_audit": bj_audit_cached() if CASINO_ON else None,
-            "rush_audit": profiles.rush_audit() if RUSH_ON else None,
+            "rush_audit": rush_audit_cached() if RUSH_ON else None,
             "slot_audit": slot_audit_cached() if SLOT_ON else None}
 
 
 _bj_audit_cache = [0.0, None]
+_rush_audit_cache = [0.0, None]
+
+
+def rush_audit_cached():
+    """Сверка Diddy Rush пересчитывает все раунды из зёрен — тоже не чаще раза в минуту."""
+    if _rush_audit_cache[1] is None or time.time() - _rush_audit_cache[0] > 60:
+        _rush_audit_cache[:] = [time.time(), profiles.rush_audit()]
+    return _rush_audit_cache[1]
 
 
 def bj_audit_cached():

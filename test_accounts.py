@@ -3211,7 +3211,8 @@ async def rush_server():
         async with TestClient(TestServer(server.make_app())) as c:
             r = await c.post("/api/register", json={"name": "RushOff", "password": "secret12", "invite": "Royal Flush"})
             H = {"X-Profile": (await r.json())["token"]}
-            assert (await c.get("/rush")).status == 404
+            r = await c.get("/rush", allow_redirects=False)            # страница: в лобби на NDP Originals, не голый 404
+            assert r.status == 302 and r.headers["Location"] == "./#originals"
             assert (await c.get("/api/rush", headers=H)).status == 404
             assert (await c.post("/api/rush/start", json={}, headers=H)).status == 404
             assert (await (await c.get("/api/lobby", headers=H)).json())["rush"] is None
@@ -3233,6 +3234,8 @@ async def rush_server():
             assert r.status == 409 and "seed changed" in (await r.json())["error"]
             r = await c.post("/api/rush/start", json={**body, "bet": bal + 1, "lock": st["lock"]}, headers=H)
             assert r.status == 409 and "Not enough" in (await r.json())["error"]
+            r = await c.post("/api/rush/start", json={**body, "bet": 10 ** 30, "lock": st["lock"]}, headers=H)
+            assert r.status == 409 and "too big" in (await r.json())["error"], "нелепая ставка — понятный отказ, не 500"
 
             async def run_to_step_one():
                 """Ставки, пока первый прыжок не окажется удачным (на medium машина на 1-й полосе — 12%)."""
@@ -3261,6 +3264,9 @@ async def rush_server():
             assert P.wallet_get(pid)["balance"] == before + 1110, "забрали один раз"
             proof = await (await c.get(f"/api/rush/proof/{no}", headers=H)).json()
             assert proof["status"] == "won" and rush.check(proof) == []
+            r = await c.post("/api/register", json={"name": "RushOther", "password": "secret12", "invite": "Royal Flush"})
+            H2 = {"X-Profile": (await r.json())["token"]}
+            assert (await c.get(f"/api/rush/proof/{no}", headers=H2)).status == 404, "чужой раунд по номеру не открывается"
             rd = await run_to_step_one()                     # раунд, который «переживёт перезапуск»
         async with TestClient(TestServer(server.make_app())) as c:     # «перезапуск»: раунд ждёт на той же полосе
             st = await (await c.get("/api/rush", headers=H)).json()

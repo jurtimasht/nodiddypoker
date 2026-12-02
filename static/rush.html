@@ -38,8 +38,11 @@
       </div>
       <div class="lbl"><span>Difficulty</span><span class="lblr" id="modeinfo"></span></div>
       <div class="modes" id="modes" role="radiogroup" aria-label="Difficulty"></div>
-      <button type="button" class="play" id="play">Bet</button>
-      <button type="button" class="cash" id="cash" hidden>Cash out</button>
+      <!-- Go и «Забрать» — одним блоком: на телефоне он стоит сразу под дорогой, чтобы обе кнопки были видны без прокрутки -->
+      <div class="acts">
+        <button type="button" class="play" id="play">Bet</button>
+        <button type="button" class="cash" id="cash" hidden>Cash out</button>
+      </div>
       <p class="keys">Space — bet / go · Enter — cash out</p>
       <div class="facts">
         <span class="rtp" title="Return to player: 98% of all bets come back as wins over time.">98% RTP</span>

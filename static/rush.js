@@ -21,6 +21,9 @@ let mode = MODE_NAMES[load(KEY_MODE)] ? load(KEY_MODE) : "medium";
 let busy = false;             // запрос в пути: кнопки не нажимаются второй раз
 let pause = false;            // забег только что кончился: «Go» не превращается сразу в «Bet» (иначе частые нажатия ставят снова)
 const PAUSE_MS = 1200;        // сколько после конца забега кнопка не нажимается
+let impact = null;            // машина ещё едет к Дидди: тут прошлый (открытый) раунд. Красная полоса и «Hit!» — в момент удара
+const IMPACT_MS = 300;        // = длительность .car.crash в rush.css
+const KEY_SEEDS = "poker-rush-seeds";   // {ref: [lock, мой секрет]} — что браузер видел и отправил при ставке (для проверки)
 let clientSeed = newSeed();
 
 function newSeed() {
@@ -100,10 +103,10 @@ function placeDiddy(step, jump) {
   if (jump && !REDUCED) { who.classList.remove("hop"); void who.offsetWidth; who.classList.add("hop"); }
   document.querySelectorAll("#track .lane").forEach((l) => {
     const i = +l.dataset.i;
-    l.classList.toggle("done", i < step || (i === step && round && round.status !== "lost"));
+    l.classList.toggle("done", i < step || (i === step && round && round.status !== "lost" && !impact));
     l.classList.toggle("here", i === step);
     l.classList.toggle("next", round && round.status === "open" && i === step + 1);
-    l.classList.toggle("hit", round && round.status === "lost" && i === step);
+    l.classList.toggle("hit", round && round.status === "lost" && !impact && i === step);
   });
   for (const c of document.querySelectorAll(`#track .lane[data-i="${step}"] .car:not(.crash)`)) c.remove();   // не задавить на безопасной полосе
   follow(step);
@@ -129,7 +132,7 @@ function startCars() {
     if (from > n) return;
     const i = from + Math.floor(Math.random() * Math.min(6, n - from + 1));
     const lane = document.querySelector(`#track .lane[data-i="${i}"]`);
-    if (!lane || lane.querySelector(".car") || lane.classList.contains("done") || lane.classList.contains("here")) return;
+    if (!lane || lane.querySelector(".car") || ["done", "here", "hit"].some((c) => lane.classList.contains(c))) return;
     const car = carEl();
     car.style.animationDuration = `${1.1 + Math.random() * 1.3}s`;
     car.addEventListener("animationend", () => car.remove());
@@ -143,14 +146,21 @@ function carEl(cls) {
   return c;
 }
 
-// машина сбивает Дидди на его полосе
-function crash(step) {
+// машина сбивает Дидди на его полосе и останавливается у него. Полоса краснеет и «Hit!» — только когда доехала
+function crash(step, prev) {
   const lane = document.querySelector(`#track .lane[data-i="${step}"]`);
   if (lane) {
     lane.querySelectorAll(".car").forEach((c) => c.remove());
     lane.append(carEl("crash"));
   }
-  setTimeout(() => $("diddy") && $("diddy").classList.add("flat"), REDUCED ? 0 : 230);
+  impact = REDUCED ? null : prev;
+  const hit = () => {
+    impact = null;
+    if ($("diddy")) $("diddy").classList.add("flat");
+    placeDiddy(step);
+    render();
+  };
+  if (impact) setTimeout(hit, IMPACT_MS); else hit();
 }
 
 // ---------- панель ----------
@@ -164,7 +174,8 @@ function balance() { return S && S.wallet ? S.wallet.balance : 0; }
 
 function renderModes() {
   const box = $("modes");
-  const locked = round && round.status === "open";
+  const v = impact || round;
+  const locked = v && v.status === "open";
   box.replaceChildren(...Object.keys(S.modes).map((m) => {
     const b = el("button", "mode m-" + m + (m === mode ? " on" : ""));
     b.type = "button";
@@ -181,22 +192,23 @@ function renderModes() {
 
 function render() {
   if (!S) return;
-  const open = round && round.status === "open";
+  const view = impact || round;                        // пока машина едет — показываем прошлый (открытый) раунд
+  const open = view && view.status === "open";
   $("bal").replaceChildren(Dw.coinEl(20), D(balance(), { auto: true }));
   $("betdm").replaceChildren(Dw.dmEl());
   $("betmin").textContent = `min ${Dw.fmt(S.min)}`;
   renderModes();
   for (const id of ["bet", "half", "dbl"]) $(id).disabled = open || busy;
-  if (open) $("bet").value = Dw.fmt(round.bet);        // идёт раунд — в поле его ставка (её уже не поменять)
+  if (open) $("bet").value = Dw.fmt(view.bet);         // идёт раунд — в поле его ставка (её уже не поменять)
   const play = $("play"), cash = $("cash");
   if (open) {
-    const t = S.modes[round.mode].table;
-    const next = t[round.step];                        // множитель следующей полосы
+    const t = S.modes[view.mode].table;
+    const next = t[view.step];                         // множитель следующей полосы
     play.className = "play go";
     play.replaceChildren(el("b", "", "Go"), el("span", "", next ? `next ${X(next)}` : ""));
     cash.hidden = false;
-    cash.disabled = busy || round.step < 1;
-    cash.replaceChildren(el("b", "", "Cash out"), round.step ? D(round.cashout) : el("span", "", "hop first"));
+    cash.disabled = busy || !!impact || view.step < 1;
+    cash.replaceChildren(el("b", "", "Cash out"), view.step ? D(view.cashout) : el("span", "", "hop first"));
   } else {
     play.className = "play";
     play.replaceChildren(el("b", "", "Bet"));
@@ -211,10 +223,12 @@ function renderHud() {
   const hud = $("hud");
   if (!round) { hud.replaceChildren(el("span", "hl", `${MODE_NAMES[mode]} · ${laneCount()} lanes`), el("span", "hx", "Place a bet to start")); return; }
   const t = S.modes[round.mode].table;
-  const now = round.step ? t[Math.min(round.step, t.length) - 1] : 100;
+  const lost = round.status === "lost" && !impact;
+  const at = impact ? impact.step : round.step;          // машина ещё едет — множитель прошлой полосы
+  const now = at ? t[Math.min(at, t.length) - 1] : 100;
   const lane = el("span", "hl", `Lane ${Math.min(round.step, t.length)} / ${t.length}`);
-  const mult = el("span", "hx" + (round.status === "lost" ? " lost" : ""), round.status === "lost" ? "Hit!" : X(now));
-  if (round.status !== "lost") mult.dataset.notr = "";
+  const mult = el("span", "hx" + (lost ? " lost" : ""), lost ? "Hit!" : X(now));
+  if (!lost) mult.dataset.notr = "";
   hud.replaceChildren(lane, mult);
 }
 
@@ -281,8 +295,19 @@ async function crashLane(p) {
   for (let lane = 1; lane <= n; lane++) if ((await below(25)) < k) return lane;
   return n + 1;
 }
+function seedsLoad() { try { return JSON.parse(load(KEY_SEEDS) || "{}") || {}; } catch (e) { return {}; } }
+function seedsKeep(ref, lock, seed) {
+  const all = seedsLoad();
+  all[ref] = [lock, seed];
+  const refs = Object.keys(all);
+  for (const r of refs.slice(0, Math.max(0, refs.length - 100))) delete all[r];     // хватит последних 100
+  save(KEY_SEEDS, JSON.stringify(all));
+}
 async function verify(p) {
   if (!Fair.ok()) return { ok: false, text: "Open the site over https to verify here." };
+  const mine = seedsLoad()[p.ref];                 // этот браузер ставил: сверяем с тем, что видел до ставки и отправил
+  if (mine && mine[0] !== p.lock) return { ok: false, text: "✗ The fingerprint differs from the one shown before your bet." };
+  if (mine && mine[1] !== p.client_seed) return { ok: false, text: "✗ Your seed is not the one your browser sent." };
   const lock = Fair.hex(await Fair.H("ndp/rush-lock", Fair.unhex(p.server_seed)));
   if (lock !== p.lock) return { ok: false, text: "✗ The server seed does not match the fingerprint shown before the bet." };
   const lane = await crashLane(p);
@@ -348,8 +373,10 @@ async function bet() {
   if (amount > balance()) { toast("Not enough chips on your balance."); return; }
   setBet(amount);
   $("banner").hidden = true;
+  const sent = { lock: S.lock, seed: clientSeed };
   const r = await act("/start", { mode, bet: amount, client_seed: clientSeed, lock: S.lock });
   if (!r) return;
+  if (r.round && r.round.ref) seedsKeep(r.round.ref, sent.lock, sent.seed);
   clientSeed = newSeed();                         // следующий раунд — новый секрет браузера
   round = r.round;
   buildRoad();
@@ -358,14 +385,16 @@ async function bet() {
 }
 
 async function go() {
+  const prev = round;
   const r = await act("/step", {});
   if (!r) return;
   round = r.round;
+  if (round.status === "lost") impact = prev;     // до удара полоса не красная (placeDiddy смотрит impact)
   placeDiddy(round.step, true);
   if (round.status === "lost") {
     pause = true;                                 // пока машина едет и после — новая ставка не делается
     render();
-    crash(round.step);
+    crash(round.step, prev);
     setTimeout(() => finish(round), REDUCED ? 0 : 650);
   }
   else if (round.status === "won") finish(round);                  // последняя полоса — выигрыш забран сам

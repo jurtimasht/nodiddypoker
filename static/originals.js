@@ -145,6 +145,6 @@ function renderOriginals() {
   ic.innerHTML = `<svg class="gicon" viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">${NICONS.originals(NCOL.originals)}</svg>`;
   head.replaceChildren(ic, "NDP Originals");
   const live = ORIGINALS.filter((g) => g.live()).length;
-  $("ndpocount").textContent = live === ORIGINALS.length ? `${live} live` : `${live} live · ${ORIGINALS.length - live} coming soon`;
+  $("ndpocount").textContent = live === ORIGINALS.length ? `${live} ${live === 1 ? "game" : "games"} live` : `${live} live · ${ORIGINALS.length - live} coming soon`;
   $("ndpogrid").replaceChildren(...ORIGINALS.map(ndpoTile), ndpoMore());
 }

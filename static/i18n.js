@@ -242,7 +242,9 @@
     "✗ You were hit on a different lane than the seeds say.": "✗ Тебя сбили не на той полосе, что выходит из секретов.",
     "✗ The payout does not match the table.": "✗ Выплата не совпадает с таблицей.",
     "Unknown mode.": "Нет такого режима.", "Bad client seed.": "Неверный секрет браузера.", "The server seed changed. Try again.": "Секрет сервера сменился. Попробуй ещё раз.",
-    "Finish your current run first.": "Сначала закончи текущий забег.", "Place a bet first.": "Сначала сделай ставку.",
+    "Finish your current run first.": "Сначала закончи текущий забег.", "That bet is too big.": "Слишком большая ставка.",
+    "✗ The fingerprint differs from the one shown before your bet.": "✗ Отпечаток не тот, что был показан до ставки.",
+    "✗ Your seed is not the one your browser sent.": "✗ Твой секрет не тот, что отправил браузер.", "Place a bet first.": "Сначала сделай ставку.",
     "Cross at least one lane first.": "Сначала перебеги хотя бы одну полосу.", "This run is already over.": "Этот забег уже закончен.",
     "Not enough chips on your balance.": "На балансе не хватает фишек.", "Diddy Rush is closed.": "Diddy Rush закрыт.",
     "Slow down a little.": "Чуть помедленнее.", "Something went wrong. Try again.": "Что-то пошло не так. Попробуй ещё раз.",
@@ -876,6 +878,7 @@
     [/^✓ Fair: no car on any lane\.$/, () => "✓ Честно: машины не было ни на одной полосе."],
     [/^✗ The seeds give a car on lane (\d+), the server said (\d+)\.$/, (m) => `✗ По секретам машина на полосе ${m[1]}, а сервер сказал ${m[2]}.`],
     [/^(\d+) live$/, (m) => `${m[1]} уже работает`],
+    [/^(\d+) games? live$/, (m) => `${ruN(m[1], "игра", "игры", "игр")} ${+m[1] % 10 === 1 && +m[1] % 100 !== 11 ? "работает" : "работают"}`],   // NDP Originals: «2 игры работают»
     [/^(\d+) live · (\d+) coming soon$/, (m) => `${m[1]} уже работает · ${m[2]} скоро`],     // NDP Originals
     [/^(.+) is coming soon\.$/, (m) => `${m[1]} скоро будет.`],
     [/^playing · (\d+) tables$/, (m) => `играет · ${ruN(m[1], "стол", "стола", "столов")}`],   // «Кто где»: у себя
