@@ -36,8 +36,8 @@
         <a class="sub sub-vip" href="#cash/vip" data-sub="vip"><span class="stt">VIP</span><span class="sn" hidden></span></a>
       </div>
       <a href="#aof" data-view="aof" class="nav-aof"><span class="nic" data-ic="aof" aria-hidden="true"></span><span class="nl"><span class="nl-long">All-in or Fold</span><span class="nl-short">AoF</span></span> <span class="n aofn" id="aofcount" title="players at All-in or Fold tables" hidden></span></a>
-      <!-- Казино (блэкджек): пункт есть, только когда казино включено (данные лобби: casino != null) -->
-      <a href="#casino" data-view="casino" class="nav-casino" id="navcasino" hidden><span class="nic" data-ic="casino" aria-hidden="true"></span><span class="nl"><span class="nl-long">Casino</span><span class="nl-short">Casino</span></span> <span class="n csnn" id="casinocount" title="players at the blackjack tables" hidden></span></a>
+      <!-- NDP Originals (казино): пункт есть, только когда казино включено (данные лобби: casino != null) -->
+      <a href="#originals" data-view="originals" class="nav-casino" id="navcasino" hidden><span class="nic" data-ic="originals" aria-hidden="true"></span><span class="nl"><span class="nl-long">NDP Originals</span><span class="nl-short">Originals</span></span> <span class="n csnn" id="casinocount" title="players in NDP Originals" hidden></span></a>
     </nav>
     <span class="spacer"></span>
     <div id="langspot" class="langspot"></div>
@@ -212,13 +212,12 @@
     </section>
   </main>
 
-  <!-- ===== Казино: столы блэкджека (макет дизайнера 2026-12-01), раскладка как у AoF ===== -->
-  <main class="page cash casinop" id="view-casino" hidden>
-    <section class="card rd-cash" id="rd-casino"></section>
-    <section class="card a-list casino-list">
-      <div class="list-head"><h2 class="cp-h csn-h" id="csnphead">Casino</h2></div>
-      <div class="tables" id="csntables"></div>
-      <p class="csn-rules m-only">6 decks · Blackjack pays 3:2 · Dealer stands on soft 17 · Insurance pays 2:1</p>
+  <!-- ===== NDP Originals: игры казино плитками, как витрина у онлайн-казино (бывшая вкладка Casino) ===== -->
+  <main class="page ndpo" id="view-originals" hidden>
+    <section class="ndpo-hero" id="ndpohero"></section>
+    <section class="ndpo-sec">
+      <div class="ndpo-sh"><h2 class="ndpo-h" id="ndpohead">NDP Originals</h2><span class="ndpo-sub" id="ndpocount"></span></div>
+      <div class="ndpo-grid" id="ndpogrid"></div>
     </section>
   </main>
 
@@ -283,6 +282,7 @@
   <script src="static/dialog.js"></script>
   <script src="static/wallet.js"></script>
   <script src="static/lobby.js"></script>
+  <script src="static/originals.js"></script>
   <script src="static/mttinfo.js"></script>
 </body>
 </html>

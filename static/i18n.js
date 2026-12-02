@@ -193,6 +193,13 @@
     // казино: лобби и стол (слова — из таблицы дизайнера; Hit / Stand / Double / Split / Insure — без перевода)
     "Casino": "Казино", "Bets": "Ставки", "Waiting for players": "Ждём игроков", "Between rounds": "Между раундами",
     "6 decks · Blackjack pays 3:2 · Dealer stands on soft 17 · Insurance pays 2:1": "6 колод · блэкджек платит 3:2 · крупье стоит на мягких 17 · страховка 2:1",
+    // NDP Originals — витрина игр казино (название вкладки и игр не переводим)
+    "players in NDP Originals": "игроков в NDP Originals", "Diddy Rush is on the way": "Diddy Rush уже в пути", "New": "Новое",
+    "Our own house games. Play chips only — the house is a bot, the bragging rights are real.":
+      "Наши собственные игры. Только игровые фишки — казино тут бот, а повод похвастаться настоящий.",
+    "Coming soon": "Скоро", "Nobody playing": "Никто не играет", "More originals on the way": "Скоро будут ещё игры",
+    "NDP Originals are closed.": "NDP Originals закрыты.", "98% RTP": "98% RTP",
+    "Return to player: 98% of all bets come back as wins over time.": "Возврат игроку: 98% всех ставок со временем возвращаются выигрышами.",
     "The casino is closed.": "Казино закрыто.", "Dealer": "Крупье", "Place your bets": "Делайте ставки",
     "Shuffling… · new shoe": "Тасуем… · новый башмак", "The table is stopped": "Стол остановлен", "shoe left": "в башмаке", "discards": "сброс",
     "BLACKJACK PAYS 3 TO 2": "БЛЭКДЖЕК ПЛАТИТ 3 К 2", "DEALER STANDS ON SOFT 17 · INSURANCE PAYS 2 TO 1": "КРУПЬЕ СТОИТ НА МЯГКИХ 17 · СТРАХОВКА 2 К 1",
@@ -788,6 +795,8 @@
     [/^(.+) is waiting for an opponent$/, (m) => `${m[1]} ждёт соперника`],
     [/^(.+) is waiting — needs 1 more$/, (m) => `${m[1]} ждёт — нужен ещё 1`],
     [/^(\d+) playing$/, (m) => `${m[1]} играют`],
+    [/^(\d+) live · (\d+) coming soon$/, (m) => `${m[1]} уже работает · ${m[2]} скоро`],     // NDP Originals
+    [/^(.+) is coming soon\.$/, (m) => `${m[1]} скоро будет.`],
     [/^playing · (\d+) tables$/, (m) => `играет · ${ruN(m[1], "стол", "стола", "столов")}`],   // «Кто где»: у себя
     [/^(.+) tables$/, (m) => `${m[1]} — столы`],
     [/^playing · (.+)$/, (m) => `играет · ${T(m[1])}`],

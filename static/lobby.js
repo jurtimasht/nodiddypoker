@@ -147,9 +147,10 @@ function tableRow(t, opts = {}) {
 const short = (n) => n >= 1000 && n % 1000 === 0 ? `${n / 1000}k` : fmt(n);
 
 // ---------- вкладки: Home / Cash game / MTT (адрес #home / #cash / #mtt, работает кнопка «назад») ----------
-const VIEWS = ["home", "cash", "mtt", "aof", "casino"];
+const VIEWS = ["home", "cash", "mtt", "aof", "originals"];
 function currentView() {
-  const v = location.hash.replace("#", "").split("/")[0];        // #mtt/12 — карточка турнира на вкладке MTT
+  let v = location.hash.replace("#", "").split("/")[0];          // #mtt/12 — карточка турнира на вкладке MTT
+  if (v === "casino") v = "originals";                           // старый адрес вкладки Casino (закладки, старые окна стола)
   return VIEWS.includes(v) ? v : "home";
 }
 let lastView = null;
@@ -222,7 +223,7 @@ function render() {
   if (view === "mtt") { placeMttCard(); if (mtt) renderMtt(); loadMtt(); }
   if (view === "cash") { renderCash(); if (Date.now() - mttAt > 30000) loadMtt(); }
   if (view === "aof") { renderAof(); if (Date.now() - mttAt > 30000) loadMtt(); }   // и метка LIVE у MTT в меню
-  if (view === "casino") renderCasino();
+  if (view === "originals") renderOriginals();     // static/originals.js
   if (window.syncMttCard) syncMttCard();
 }
 
@@ -560,7 +561,7 @@ const pageIcon = (info, size) => (info.icon ? gameIcon(info.icon, size) : el("sp
 
 // Левое меню (макет дизайнера 2026-11-30, вариант A): свои значки разделов вместо эмодзи.
 // Подпункты Cash — без значков, только текст и число (решение Саши); значок игры — в заголовке открытой страницы.
-const NCOL = { home: "#b48cff", mtt: "#ff6b81", cash: "#3ee08a", aof: "#ffc94a", casino: "#4ee0c2" };
+const NCOL = { home: "#b48cff", mtt: "#ff6b81", cash: "#3ee08a", aof: "#ffc94a", casino: "#4ee0c2", originals: "#4ee0c2" };
 const NICONS = {
   // Home: домик, на двери — пика
   home: (c) => `<path d="M7 14.5V25.5A2 2 0 0 0 9 27.5H23A2 2 0 0 0 25 25.5V14.5" fill="${CARD_BG}" stroke="${c}" stroke-width="1.7"/>`
@@ -585,6 +586,11 @@ const NICONS = {
     + `<circle cx="22" cy="21.5" r="8.2" fill="${c}"/>`
     + `<circle cx="22" cy="21.5" r="5.9" fill="none" stroke="${INK}" stroke-width="2" stroke-dasharray="2.4 2.7"/>`
     + `<circle cx="22" cy="21.5" r="2.7" fill="${INK}" opacity=".6"/>`,
+  // NDP Originals: плитка игры со вспышкой-звездой (витрина игр казино)
+  originals: (c) => `<rect x="3.5" y="3.5" width="25" height="25" rx="7" fill="${CARD_BG}" stroke="${c}" stroke-width="1.8"/>`
+    + `<path d="${burst(16, 16, 3.6, 9.6, 4, Math.PI / 4)}" fill="${c}"/>`
+    + `<circle cx="16" cy="16" r="2.2" fill="${INK}"/>`
+    + `<path d="${burst(24.6, 7.4, 1.1, 3.4, 4)}" fill="${SPARK}"/>`,
 };
 document.querySelectorAll("#nav .nic[data-ic]").forEach((e) => {
   const k = e.dataset.ic;
@@ -624,57 +630,8 @@ function renderAof() {
   renderQuick();
 }
 
-// ---------- Казино: столы блэкджека (макет дизайнера 2026-12-01) ----------
-const casinoIcon = (size) => {
-  const w = el("span", "gicon-w");
-  w.innerHTML = `<svg class="gicon gi-casino" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true">${NICONS.casino(NCOL.casino)}</svg>`;
-  return w;
-};
-// ставки стола казино: без верхнего предела (max нет) — «от 100» (решение Саши: «dont limit the bets»)
+// ставки стола казино (My tables): без верхнего предела (max нет) — «от 100» (решение Саши: «dont limit the bets»)
 const betRange = (t) => (t.max ? `bets ${short(t.min)} – ${short(t.max)}` : `bets from ${short(t.min)}`);
-const CASINO_RULES = "6 decks · Blackjack pays 3:2 · Dealer stands on soft 17 · Insurance pays 2:1";
-function casinoRow(t) {
-  const n = t.seated.length;
-  const row = el("div", "gt-row csn" + (t.here ? " mine" : "") + (n ? " busy" : " empty"));
-  row.title = `${t.name} · ${betRange(t)}`;
-  const ic = el("span", "gt-ic");
-  ic.append(casinoIcon(34));
-  const bl = el("span", "gt-bl csn-bl");
-  const nm = el("b", "csn-nm", t.name);
-  nm.dataset.notr = "";
-  bl.append(nm, el("span", "csn-bets", t.max ? `${short(t.min)} – ${short(t.max)}` : `from ${short(t.min)}`));
-  const seats = el("span", "gt-seats");
-  seats.append(seatDots(t, 24), el("span", "gt-cnt", `${n}/${t.seats}`),
-    el("span", "csn-st" + (t.playing ? " playing" : ""), t.playing ? `● Round ${t.round}` : n ? "Between rounds" : "Waiting for players"));
-  const go = el("a", "go gt-go", t.here ? "Open" : "Sit");
-  go.href = `casino?c=${encodeURIComponent(t.id)}`;
-  row.append(ic, bl, seats, go);
-  return row;
-}
-function renderCasino() {
-  const list = data.casino;
-  const box = $("rd-casino");
-  if (!list) {                                   // казино выключено (адрес #casino открыли руками)
-    box.replaceChildren(el("p", "csn-rules", "The casino is closed."));
-    $("csntables").replaceChildren();
-    return;
-  }
-  const head = el("div", "rd-chead");
-  const h = el("h2", "cp-h csn-h");
-  h.append(casinoIcon(30), "Casino");
-  head.append(h);
-  const gh = el("div", "gt-head");
-  gh.append(el("span", "", "Game"), el("span", "", "Bets"), el("span", "", "Seats"), el("span", ""));
-  const rows = () => {
-    const l = el("div", "gt-list");
-    list.forEach((t, i) => { if (i) l.append(el("div", "gt-gap")); l.append(casinoRow(t)); });
-    return l;
-  };
-  box.replaceChildren(head, el("div", "csn-grp", "Blackjack"), gh, rows(), el("p", "csn-rules", CASINO_RULES));
-  $("csnphead").replaceChildren(casinoIcon(26), "Casino");
-  $("csntables").replaceChildren(el("div", "csn-grp", "Blackjack"), rows());
-}
-
 // ---------- Cash: и компьютер, и телефон (телефон — 4 вкладки над списком) ----------
 function renderCash() {
   renderCashTable();
