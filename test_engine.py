@@ -1,9 +1,17 @@
 """Проверки правил покера. Запуск: /opt/poker/.venv/bin/python test_engine.py"""
 import json
 import random
+import shutil
+import sys
+import tempfile
 import time
 
 import engine
+
+# Тестам нужна временная папка (база для test_accounts). Диск почти полон — честно падаем сразу, а не посреди прогона
+_free = shutil.disk_usage(tempfile.gettempdir()).free
+if _free < 100 * 2 ** 20:
+    sys.exit(f"STOP: only {_free // 2 ** 20} MB free in {tempfile.gettempdir()} — tests need space for temporary databases.")
 
 REAL_DECK = engine.new_deck
 engine.TIMEBANK_PRE = engine.TIMEBANK_POST = 0   # тайм-чипы проверяем отдельно

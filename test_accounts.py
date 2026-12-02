@@ -5,11 +5,31 @@ import asyncio
 import time
 
 import aiohttp
+import atexit
 import json
 import os
+import shutil
+import sqlite3
 import tempfile
 
-os.environ["POKER_DATA"] = tempfile.mkdtemp(prefix="poker-test-")   # до import profiles/server!
+TEMP_DIRS = []
+
+
+def temp_dir(prefix):
+    """Временная папка теста. В конце прогона — и при падении тоже — удаляется (atexit), чтобы /tmp не забивался:
+    раньше каждый прогон оставлял свою базу, и сотни папок заполнили /tmp до 100 %."""
+    d = tempfile.mkdtemp(prefix=prefix)
+    TEMP_DIRS.append(d)
+    return d
+
+
+@atexit.register
+def _clean_temp_dirs():
+    for d in TEMP_DIRS:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+os.environ["POKER_DATA"] = temp_dir("poker-test-")   # до import profiles/server!
 os.environ.pop("POKER_DEV", None)
 # Столы — из примера в репозитории (9 столов: #1, #2 на 7 мест и Heads-up на 2), а не из настроек сервера
 os.environ["POKER_CONFIG"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.example.json")
@@ -17,6 +37,20 @@ os.environ["POKER_CONFIG"] = os.path.join(os.path.dirname(os.path.abspath(__file
 from aiohttp.test_utils import TestClient, TestServer   # noqa: E402
 
 import server   # noqa: E402
+
+# Ошибки в фоне (такт, сохранения) сервер только печатает и работает дальше. «Диск полон» так прятаться не должен:
+# запоминаем такие ошибки, и в конце прогон падает (main).
+DISK_ERRORS = []
+_log_error = server.log_error
+
+
+def _log_error_watch(where, exc):
+    if isinstance(exc, sqlite3.OperationalError) and ("full" in str(exc) or "disk" in str(exc)):
+        DISK_ERRORS.append(f"{where}: {exc}")
+    _log_error(where, exc)
+
+
+server.log_error = _log_error_watch
 
 OWNER = {"X-Auth-User": "site:sanya"}
 
@@ -265,7 +299,7 @@ def old_database():
     import pathlib
     import sqlite3
     P = server.profiles
-    path = pathlib.Path(tempfile.mkdtemp(prefix="poker-old-")) / "poker.db"
+    path = pathlib.Path(temp_dir("poker-old-")) / "poker.db"
     con = sqlite3.connect(path)
     con.executescript("""
         CREATE TABLE profiles (id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
@@ -2526,7 +2560,7 @@ def rescale_script():
     балансы // 10 со строками «rescale»; сходимость та же; второй запуск — отказ."""
     import shutil, socket, sqlite3, subprocess, sys
     P = server.profiles
-    work = tempfile.mkdtemp(prefix="poker-rescale-")
+    work = temp_dir("poker-rescale-")
     with sqlite3.connect(os.path.join(work, "poker.db")) as dst:
         P.db.backup(dst)
     con = sqlite3.connect(os.path.join(work, "poker.db"))
@@ -3449,6 +3483,7 @@ def main():
     asyncio.run(slot_server())
     asyncio.run(mtt_admin_role())
     asyncio.run(mtt_edit_and_currency())
+    assert not DISK_ERRORS, "база не смогла записать (диск полон?): " + "; ".join(DISK_ERRORS[:3])
     print("accounts ok")
 
 
