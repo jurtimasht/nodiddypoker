@@ -206,9 +206,9 @@ function render() {
   $("aofcount").textContent = atAof;
   // казино: пункт меню — только когда оно включено; число — сколько людей за столами блэкджека
   const casino = data.casino || null;
-  $("navcasino").hidden = !casino && !data.rush;        // NDP Originals: блэкджек или Diddy Rush
+  $("navcasino").hidden = !casino && !data.rush && !data.slot;   // NDP Originals: блэкджек, Diddy Rush или Le Diddy
   // людей, а не мест: у одного человека за столом блэкджека может быть до 3 мест
-  const atCasino = (casino ? new Set(casino.flatMap((t) => t.seated.map((p) => p.name))).size : 0) + (data.rush ? data.rush.playing : 0);
+  const atCasino = (casino ? new Set(casino.flatMap((t) => t.seated.map((p) => p.name))).size : 0) + (data.rush ? data.rush.playing : 0) + (data.slot ? data.slot.playing : 0);
   $("casinocount").hidden = !atCasino;
   $("casinocount").textContent = atCasino;
 

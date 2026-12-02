@@ -1792,7 +1792,7 @@ async def stats_api():
         r = await c.get(f"/api/player/{ann}/stats?kind=cash", headers=H)
         d = await r.json()
         assert r.status == 200 and d["hands"] == 3 and d["stats"]["vpip"] == [2, 3] and d["stats"]["wtsd"] == [0, 0], d
-        assert set(d) == {"id", "name", "avatar", "kind", "period", "since", "hands", "stats", "casino", "rush"}, set(d)   # ни раздач, ни карт
+        assert set(d) == {"id", "name", "avatar", "kind", "period", "since", "hands", "stats", "casino", "rush", "slot"}, set(d)   # ни раздач, ни карт
         assert d["casino"] is None or set(d["casino"]) == {"rounds", "wagered", "net"}       # казино: только итог за всё время
         r = await c.get(f"/api/player/{ann}/stats?kind=mtt&period=7d", headers=H)
         d = await r.json()
@@ -3277,6 +3277,123 @@ async def rush_server():
           "раунд ждёт после перезапуска, доказательство: OK")
 
 
+def slot_store():
+    """Le Diddy в базе: спин — списание, запись и выигрыш одной транзакцией; плохие ставки, чужой отпечаток и нехватка
+    фишек — ничего не записано; каждый способ играть (5) списывает свою цену; сверки сходятся; подделка ловится."""
+    import slot
+    P = server.profiles
+    P.db.execute("INSERT INTO profiles (name, name_key, password, created) VALUES (?, ?, 'x', ?)", ("SlotA", "slota", time.time()))
+    P.db.commit()
+    pid = P.by_name("SlotA")["id"]
+    base = P.wallet_audit()["drift"]
+    seed = lambda: os.urandom(32).hex()          # noqa: E731
+    lock = P.slot_lock(pid)
+    assert lock == P.slot_lock(pid) and len(lock) == 64
+    for bad in [("nope", 100), ("spin", 99), ("spin", True), ("spin", "100"), ("spin", 100.0)]:
+        try:
+            P.slot_spin(pid, bad[0], bad[1], seed(), lock)
+            raise AssertionError(f"ставка {bad} прошла")
+        except P.SlotError:
+            pass
+    for cs, lk in [("zz" * 32, lock), (seed(), "ab" * 32), (seed(), None)]:
+        try:
+            P.slot_spin(pid, "spin", 100, cs, lk)
+            raise AssertionError("плохой секрет или чужой отпечаток")
+        except P.SlotError:
+            pass
+    bal = P.wallet_get(pid)["balance"]
+    try:
+        P.slot_spin(pid, "white", bal // 250 + 1, seed(), lock)
+        raise AssertionError("бонус дороже баланса")
+    except P.WalletShort:
+        pass
+    assert P.wallet_get(pid)["balance"] == bal and P.slot_lock(pid) == lock
+    assert P.db.execute("SELECT COUNT(*) FROM slot_spins").fetchone()[0] == 0
+    spent = won = 0
+    for i in range(60):
+        mode = ["spin", "hunt", "spot", "after", "white"][i % 5] if i < 10 else "spin"
+        before = P.wallet_get(pid)["balance"]
+        row, res = P.slot_spin(pid, mode, 100 + i, seed(), P.slot_lock(pid))
+        assert row["cost"] == (100 + i) * slot.MODES[mode] and row["payout"] == slot.payout(100 + i, res["x100"])
+        assert P.wallet_get(pid)["balance"] == before - row["cost"] + row["payout"]
+        assert (res["bonus"] is not None) == bool(row["bonus"]) and slot.check(P.slot_proof(row["ref"])) == []
+        spent += row["cost"]
+        won += row["payout"]
+    st = P.slot_my_stats(pid)
+    assert st["rounds"] == 60 and st["net"] == won - spent and st["wagered"] == spent
+    assert len(P.slot_history(pid)) == 20 and P.slot_history(pid)[0]["ref"] == row["ref"]
+    assert P.wallet_audit()["journal_ok"] and P.wallet_audit()["drift"] == base
+    assert not P.slot_audit()["bad"]
+    P.db.execute("UPDATE slot_spins SET x100 = x100 + 1 WHERE id = (SELECT MAX(id) FROM slot_spins)")
+    assert P.slot_audit()["bad"], "подделку итога ловит пересчёт из зёрен"
+    P.db.execute("UPDATE slot_spins SET x100 = x100 - 1, payout = payout + 5 WHERE id = (SELECT MAX(id) FROM slot_spins)")
+    assert P.slot_audit()["bad"], "подделку выплаты ловит сверка денег"
+    P.db.execute("UPDATE slot_spins SET payout = payout - 5 WHERE id = (SELECT MAX(id) FROM slot_spins)")
+    P.db.commit()
+    assert not P.slot_audit()["bad"]
+    P.delete_profile(pid)
+    assert not P.slot_audit()["bad"] and P.db.execute("SELECT COUNT(*) FROM slot_next WHERE pid = ?", (pid,)).fetchone()[0] == 0
+    print("Le Diddy в базе: спин одной транзакцией, 5 способов играть, нехватка и плохие ставки без записи, сверки: OK")
+
+
+async def slot_server():
+    """Le Diddy на сервере: выключен — 404 и в лобби None; включён — страница, состояние с таблицей выплат, спин
+    с отпечатком зерна, ответ — весь розыгрыш; пять спинов сразу с одним отпечатком — проходит один; повтор своего
+    спина — тот же розыгрыш, чужого — нет; доказательство проверяется."""
+    import slot
+    P = server.profiles
+    keep = server.SLOT_ON, server.SLOT_CFG, server.WALLET_ON
+    server.fails.clear()
+    try:
+        server.SLOT_ON = False
+        async with TestClient(TestServer(server.make_app())) as c:
+            r = await c.post("/api/register", json={"name": "SlotOff", "password": "secret12", "invite": "Royal Flush"})
+            H = {"X-Profile": (await r.json())["token"]}
+            assert (await c.get("/slot")).status == 404
+            assert (await c.get("/api/slot", headers=H)).status == 404
+            assert (await c.post("/api/slot/spin", json={}, headers=H)).status == 404
+            assert (await (await c.get("/api/lobby", headers=H)).json())["slot"] is None
+        server.SLOT_ON, server.WALLET_ON, server.SLOT_CFG = True, True, {"enabled": True}
+        async with TestClient(TestServer(server.make_app())) as c:
+            r = await c.post("/api/register", json={"name": "SlotOn", "password": "secret12", "invite": "Royal Flush"})
+            H = {"X-Profile": (await r.json())["token"]}
+            r = await c.post("/api/register", json={"name": "SlotOther", "password": "secret12", "invite": "Royal Flush"})
+            H2 = {"X-Profile": (await r.json())["token"]}
+            pid = P.by_name("SlotOn")["id"]
+            assert (await c.get("/slot")).status == 200
+            assert (await c.get("/api/slot")).status == 401
+            st = await (await c.get("/api/slot", headers=H)).json()
+            assert st["rtp"] == 98 and st["min"] == 100 and st["max_x"] == 10_000 and st["modes"]["white"] == 250
+            assert len(st["pay"]["shades"]) == 7 and st["history"] == []
+            assert (await c.post("/api/slot/spin", data="{}", headers=H)).status == 400
+            body = {"mode": "spin", "bet": 100, "client_seed": os.urandom(32).hex(), "lock": "ab" * 32}
+            r = await c.post("/api/slot/spin", json=body, headers=H)
+            assert r.status == 409 and "seed changed" in (await r.json())["error"]
+            bal = P.wallet_get(pid)["balance"]
+            rs = await asyncio.gather(*[c.post("/api/slot/spin", json={**body, "lock": st["lock"]}, headers=H) for _ in range(5)])
+            assert sorted(x.status for x in rs) == [200, 409, 409, 409, 409], "один отпечаток — один спин"
+            j = await next(x for x in rs if x.status == 200).json()
+            assert j["spin"]["base"]["grid"] and j["proof"]["ref"].startswith("slot:") and slot.check(j["proof"]) == []
+            assert j["wallet"]["balance"] == bal - 100 + j["proof"]["payout"] == P.wallet_get(pid)["balance"]
+            assert j["lock"] != st["lock"]
+            r = await c.post("/api/slot/spin", json={"mode": "after", "bet": 100, "client_seed": os.urandom(32).hex(), "lock": j["lock"]}, headers=H)
+            k = await r.json()
+            assert r.status == 200 and k["spin"]["bonus"]["kind"] == "after" and k["proof"]["cost"] == 10_000
+            no = k["proof"]["ref"].split(":")[1]
+            rp = await (await c.get(f"/api/slot/replay/{no}", headers=H)).json()
+            assert rp["spin"] == k["spin"], "повтор — тот же розыгрыш"
+            assert (await c.get(f"/api/slot/replay/{no}", headers=H2)).status == 404, "чужой спин не повторить"
+            assert (await (await c.get(f"/api/slot/proof/{no}", headers=H)).json())["x100"] == k["spin"]["x100"]
+            lob = await (await c.get("/api/lobby", headers=H)).json()
+            assert lob["slot"]["playing"] >= 1
+            stats = await (await c.get(f"/api/player/{pid}/stats?kind=cash", headers=H)).json()
+            assert stats["slot"]["rounds"] == 2
+        assert P.wallet_audit()["journal_ok"] and not P.slot_audit()["bad"]
+    finally:
+        server.SLOT_ON, server.SLOT_CFG, server.WALLET_ON = keep
+    print("Le Diddy на сервере: выключен — 404; спин и покупка бонуса, один отпечаток — один спин, повтор, доказательство: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -3322,6 +3439,8 @@ def main():
     asyncio.run(casino_server())
     rush_store()
     asyncio.run(rush_server())
+    slot_store()
+    asyncio.run(slot_server())
     asyncio.run(mtt_admin_role())
     asyncio.run(mtt_edit_and_currency())
     print("accounts ok")

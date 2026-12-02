@@ -30,6 +30,7 @@ from aiohttp import WSMsgType, web
 
 import blackjack
 import rush
+import slot
 import profiles
 import tournament
 import engine
@@ -446,6 +447,100 @@ async def api_rush_proof(request):
     """Доказательство законченного раунда (для проверки: verify_hand.py). Идущий раунд — нет (зерно тайное)."""
     rush_me(request)
     proof = profiles.rush_proof("rush:" + request.match_info["no"])
+    if proof is None:
+        raise web.HTTPNotFound()
+    return web.json_response(proof, headers={"Cache-Control": "private, no-store"})
+
+
+# ---------- казино: Le Diddy (слот; slot.py, деньги — profiles.slot_*; решения Саши 2026-12-02) ----------
+# Выключатель "slot": {"enabled": false}. Работает только вместе с балансом Đ (wallet). Игра на одного: обычные
+# запросы. Спин (и бонус) решается целиком сразу — браузер получает готовый розыгрыш и проигрывает его.
+SLOT_CFG = cfg.get("slot") if isinstance(cfg.get("slot"), dict) else {}
+SLOT_ON = SLOT_CFG.get("enabled") is True and WALLET_ON
+SLOT_PLAYING_SECS = 120
+_slot_audit_cache = [0.0, None]
+
+
+def slot_lobby():
+    """Le Diddy для лобби (None — выключен): сколько людей крутили за последние 2 минуты."""
+    if not SLOT_ON:
+        return None
+    return {"min": slot.MIN_BET, "playing": profiles.slot_playing(time.time() - SLOT_PLAYING_SECS)}
+
+
+def slot_audit_cached():
+    """Пересчёт спинов — не чаще раза в минуту (страница хозяина обновляется часто)."""
+    if _slot_audit_cache[1] is None or time.time() - _slot_audit_cache[0] > 60:
+        _slot_audit_cache[:] = [time.time(), profiles.slot_audit()]
+    return _slot_audit_cache[1]
+
+
+async def slot_page(_request):
+    if not SLOT_ON:
+        raise web.HTTPNotFound()
+    return page("slot.html")
+
+
+def slot_me(request):
+    if not SLOT_ON:
+        raise web.HTTPNotFound()
+    me = me_from(request)
+    if me is None:
+        raise web.HTTPUnauthorized()
+    return me
+
+
+def slot_state(pid):
+    return {"modes": slot.MODES, "bonuses": slot.BONUSES, "rtp": slot.RTP, "min": slot.MIN_BET, "max_x": slot.MAX_X100 // 100,
+            "pay": {s: [slot.pay_x100(s, n) for n in (5, 6, 7, 8, 9, 11, 13)] for s in slot.PAYERS},
+            "lock": profiles.slot_lock(pid), "wallet": wallet_view(pid),
+            "history": profiles.slot_history(pid), "mine": profiles.slot_my_stats(pid)}
+
+
+async def api_slot(request):
+    """Всё для страницы слота: способы играть и цены, таблица выплат, отпечаток зерна следующего спина, история."""
+    me = slot_me(request)
+    return web.json_response(slot_state(me["id"]), headers={"Cache-Control": "private, no-store"})
+
+
+async def api_slot_spin(request):
+    """Спин или покупка бонуса: {mode, bet, client_seed, lock}. Ответ — весь розыгрыш, баланс, следующий отпечаток."""
+    data = await json_body(request)
+    me = slot_me(request)
+    pid = me["id"]
+    key = f"slot:{pid}"
+    if too_many(key, limit=3000):
+        return err(SLOW_DOWN, 429)
+    failed(key)
+    try:
+        row, res = profiles.slot_spin(pid, data.get("mode"), data.get("bet"), data.get("client_seed"), data.get("lock"))
+    except profiles.SlotError as e:
+        return web.json_response({"error": str(e), **slot_state(pid)}, status=409)
+    except profiles.WalletShort:
+        return web.json_response({"error": "Not enough chips on your balance.", **slot_state(pid)}, status=409)
+    wallet_notes.append((pid, {}))
+    await send_wallet_notes()
+    return web.json_response({"spin": res, "proof": slot.proof(row) | {"t": row["t"], "cost": row["cost"], "bonus": row["bonus"]},
+                              "wallet": wallet_view(pid), "lock": profiles.slot_lock(pid), "mine": profiles.slot_my_stats(pid)},
+                             headers={"Cache-Control": "private, no-store"})
+
+
+async def api_slot_replay(request):
+    """Розыгрыш своего прошлого спина заново (из зёрен) — посмотреть, что было. Чужой — нет."""
+    me = slot_me(request)
+    p = profiles.slot_proof("slot:" + request.match_info["no"])
+    if p is None or profiles.db.execute("SELECT pid FROM slot_spins WHERE ref = ?", (p["ref"],)).fetchone()[0] != me["id"]:
+        raise web.HTTPNotFound()
+    if p.get("rules") != slot.RULES:
+        return err("This spin was played with older rules.", 410)
+    res = slot.play(bytes.fromhex(p["server_seed"]), bytes.fromhex(p["client_seed"]), p["ref"], p["mode"])
+    return web.json_response({"spin": res, "proof": p}, headers={"Cache-Control": "private, no-store"})
+
+
+async def api_slot_proof(request):
+    """Доказательство спина (для проверки: python slot.py proof.json)."""
+    slot_me(request)
+    proof = profiles.slot_proof("slot:" + request.match_info["no"])
     if proof is None:
         raise web.HTTPNotFound()
     return web.json_response(proof, headers={"Cache-Control": "private, no-store"})
@@ -1590,6 +1685,7 @@ def lobby_data(request):
         "wallet": wallet_view(me["id"]),            # баланс Đ (None — выключен)
         "casino": casino_lobby(me["id"]),           # столы блэкджека (None — казино выключено)
         "rush": rush_lobby(),                       # Diddy Rush (None — выключен)
+        "slot": slot_lobby(),                       # Le Diddy (None — выключен)
         "richest": profiles.wallet_richest() if WALLET_ON else None,   # вкладка Richest
         "since": profiles.diddy_since(),
         "news": profiles.news_list(),
@@ -1739,7 +1835,8 @@ async def api_player_stats(request):
                               "since": profiles.hands_since(), **profiles.player_stats_cached(pid, kind, period, since),
                               # казино: итоги видят все (решение Саши 2026-12-01), за всё время
                               "casino": profiles.bj_my_stats(pid) if CASINO_ON else None,
-                              "rush": profiles.rush_my_stats(pid) if RUSH_ON else None},
+                              "rush": profiles.rush_my_stats(pid) if RUSH_ON else None,
+                              "slot": profiles.slot_my_stats(pid) if SLOT_ON else None},
                              headers={"Cache-Control": "private, no-store"})
 
 
@@ -1823,7 +1920,8 @@ def wallet_admin_view(pid=None, casino=True):
             "hours": profiles.WALLET["period"] / 3600, "players": players,
             "moves": profiles.wallet_moves(pid, 100, casino), "audit": profiles.wallet_audit(at_tables=paid),
             "casino": CASINO_ON, "bj_audit": bj_audit_cached() if CASINO_ON else None,
-            "rush_audit": profiles.rush_audit() if RUSH_ON else None}
+            "rush_audit": profiles.rush_audit() if RUSH_ON else None,
+            "slot_audit": slot_audit_cached() if SLOT_ON else None}
 
 
 _bj_audit_cache = [0.0, None]
@@ -2492,6 +2590,11 @@ def make_app():
         web.get("/api/rush", api_rush),
         web.post("/api/rush/{action}", api_rush_action),
         web.get(r"/api/rush/proof/{no:\d{1,12}}", api_rush_proof),
+        web.get("/slot", slot_page),
+        web.get("/api/slot", api_slot),
+        web.post("/api/slot/spin", api_slot_spin),
+        web.get(r"/api/slot/replay/{no:\d{1,12}}", api_slot_replay),
+        web.get(r"/api/slot/proof/{no:\d{1,12}}", api_slot_proof),
         web.get("/static/{name}", static_file),
     ])
     app.cleanup_ctx.append(ticker)

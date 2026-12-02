@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Le Diddy — NoDiddyPoker</title>
+  <link rel="icon" type="image/png" href="static/favicon.png">
+  <meta name="theme-color" content="#0b0812">
+  <link rel="stylesheet" href="static/fonts.css">
+  <link rel="stylesheet" href="static/slot.css">
+</head>
+<body>
+<!-- Le Diddy (NDP Originals): слот 6×5, группы по 5+, каскады, золотые клетки, прожектор, бесплатные спины.
+     Сервер присылает весь розыгрыш сразу (/api/slot/spin), браузер его только показывает. Клик по Spin во время
+     показа — сразу к итогу. На телефоне поле сверху, панель под ним. -->
+<div class="app">
+  <header class="top">
+    <a class="back" href="./#originals">← Lobby</a>
+    <span class="ttl"><span class="logo" id="logo" aria-hidden="true"></span><b data-notr>Le Diddy</b><span class="org">NDP Originals</span></span>
+    <span class="sp"></span>
+    <span class="bal" id="bal" title="Your balance"></span>
+    <button type="button" class="ib" id="paybtn" aria-haspopup="dialog">ℹ Paytable</button>
+    <button type="button" class="ib" id="fairbtn" aria-haspopup="dialog">🛡 Fair</button>
+  </header>
+
+  <main class="game">
+    <section class="stage" id="stage">
+      <div class="title" aria-hidden="true">LE DIDDY</div>
+      <div class="boardwrap">
+        <div class="board" id="board" role="grid" aria-label="Slot grid"></div>
+        <div class="fs" id="fs" hidden></div>
+        <div class="overlay-msg" id="msg" role="status" aria-live="polite" hidden></div>
+      </div>
+      <div class="mascot" id="mascot" aria-hidden="true"></div>
+      <div class="winbar"><span class="wl">Win</span><span class="wv" id="win"></span></div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <div class="lbl"><label for="bet">Bet</label><span class="lblr" id="betmin"></span></div>
+      <div class="betrow">
+        <span class="betdm" id="betdm" aria-hidden="true"></span>
+        <input id="bet" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="Bet amount">
+        <button type="button" class="bx" id="half" title="Half the bet">½</button>
+        <button type="button" class="bx" id="dbl" title="Double the bet">2×</button>
+      </div>
+      <div class="modechip" id="modechip" hidden></div>
+      <button type="button" class="spin" id="spin">Spin</button>
+      <button type="button" class="buy" id="buybtn">Buy bonus</button>
+      <label class="turbo"><input type="checkbox" id="turbo"> Turbo</label>
+      <p class="keys">Space — spin · click during a spin — skip</p>
+      <div class="facts">
+        <span class="rtp" title="Return to player: 98% of all bets come back as wins over time.">98% RTP</span>
+        <span class="maxw" id="maxw"></span>
+        <button type="button" class="pf" id="pfbtn">Provably fair</button>
+      </div>
+      <div class="mine" id="mine"></div>
+    </aside>
+  </main>
+
+  <section class="hist">
+    <h2>Your recent spins</h2>
+    <div class="hlist" id="hlist"></div>
+  </section>
+</div>
+
+<!-- Покупка бонуса: как меню Le Bandit — два режима спинов и два бонуса -->
+<div class="ov" id="buy" hidden>
+  <section class="dlg wide" role="dialog" aria-modal="true" aria-labelledby="buyttl">
+    <button type="button" class="x" data-close aria-label="Close">✕</button>
+    <h2 id="buyttl">Buy bonus</h2>
+    <div class="cards" id="buycards"></div>
+  </section>
+</div>
+
+<!-- Таблица выплат и правила -->
+<div class="ov" id="pay" hidden>
+  <section class="dlg wide" role="dialog" aria-modal="true" aria-labelledby="payttl">
+    <button type="button" class="x" data-close aria-label="Close">✕</button>
+    <h2 id="payttl">Paytable</h2>
+    <div id="paybody"></div>
+  </section>
+</div>
+
+<!-- Честность: отпечаток зерна следующего спина, мой секрет, проверка прошлых спинов -->
+<div class="ov" id="fair" hidden>
+  <section class="dlg" role="dialog" aria-modal="true" aria-labelledby="fairttl">
+    <button type="button" class="x" data-close aria-label="Close">✕</button>
+    <h2 id="fairttl">Provably fair</h2>
+    <!-- текст одной строкой: словарь i18n.js ищет фразу целиком -->
+    <p class="muted">Before you spin, the server locks its secret seed and shows you only its fingerprint. Your browser adds its own secret. Together they decide the whole spin, bonus included. After the spin the server seed is shown, so anyone can replay it with the open rules (python slot.py proof.json).</p>
+    <div class="kv"><span>Next server seed (fingerprint)</span><code id="fairlock" data-notr></code></div>
+    <div class="kv"><span>Your seed for the next spin</span><code id="fairseed" data-notr></code></div>
+    <button type="button" class="sm" id="fairnew">New seed</button>
+    <div class="kv"><span>Last spin</span><div id="fairlast" class="fairlast"></div></div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="static/i18n.js"></script>
+<script src="static/fair.js"></script>
+<script src="static/wallet.js"></script>
+<script src="static/diddy.js"></script>
+<script src="static/slot.js"></script>
+</body>
+</html>

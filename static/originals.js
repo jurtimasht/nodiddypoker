@@ -22,6 +22,19 @@ const NDPO_ART = {
     + ndpoCar(210, 30)
     + ndpoDiddy(96, 128, 1.35)
     + `</svg>`,
+  // Le Diddy: кусок поля слота в золотой раме, большие очки, золотые клетки и фишка; Дидди снизу
+  slot: () => `<svg viewBox="0 0 240 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true">`
+    + `<defs><radialGradient id="ndpo-slot-bg" cx=".5" cy=".35" r=".8"><stop offset="0" stop-color="#7a3fd0"/><stop offset="1" stop-color="#1d0f36"/></radialGradient></defs>`
+    + `<rect width="240" height="320" fill="url(#ndpo-slot-bg)"/>`
+    + `<rect x="18" y="26" width="204" height="170" rx="16" fill="#120a22" stroke="#c8961f" stroke-width="5"/>`
+    + [["shades", "a", "oil"], ["k", "wild", "q"], ["cash", "j", "spot"]].map((row, r) => row.map((sym, c) => {
+      const x = 28 + c * 64, y = 34 + r * 52, gold = (r === 1 && c !== 2) || (r === 0 && c === 1);
+      return (gold ? `<rect x="${x}" y="${y}" width="56" height="48" rx="8" fill="#ffd27a33" stroke="#ffd27a99" stroke-width="2"/>` : "")
+        + `<svg x="${x + 4}" y="${y}" width="48" height="48" viewBox="0 0 100 100">${LD_CARD[sym] ? LD_ART.card(sym) : LD_ART[sym]()}</svg>`;
+    }).join("")).join("")
+    + `<svg x="150" y="150" width="70" height="70" viewBox="0 0 100 100">${LD_ART.chip("gold", "50×")}</svg>`
+    + ndpoDiddy(70, 238, 0.95)
+    + `</svg>`,
   // Blackjack: зелёное сукно, туз и король, стопка фишек
   blackjack: () => `<svg viewBox="0 0 240 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true">`
     + `<defs><radialGradient id="ndpo-felt" cx=".5" cy=".35" r=".75"><stop offset="0" stop-color="#18a888"/><stop offset="1" stop-color="#06392f"/></radialGradient></defs>`
@@ -47,6 +60,8 @@ const NDPO_ART = {
 const ORIGINALS = [
   { id: "rush", name: "Diddy Rush", color: "#ff5a9e", rtp: 98,
     live: () => Boolean(data.rush), href: () => "rush", playing: () => (data.rush ? data.rush.playing : 0) },
+  { id: "slot", name: "Le Diddy", color: "#ffd27a", rtp: 98,
+    live: () => Boolean(data.slot), href: () => "slot", playing: () => (data.slot ? data.slot.playing : 0) },
   { id: "blackjack", name: "Blackjack", color: "#4ee0c2",
     live: () => Boolean(data.casino),
     href: () => { const t = ndpoBjTable(); return t ? `casino?c=${encodeURIComponent(t.id)}` : "#originals"; },
@@ -118,7 +133,7 @@ function ndpoHero() {
 }
 
 function renderOriginals() {
-  if (!data.casino && !data.rush) {              // все игры выключены (адрес #originals открыли руками)
+  if (!data.casino && !data.rush && !data.slot) {              // все игры выключены (адрес #originals открыли руками)
     $("ndpohero").replaceChildren();
     $("ndpogrid").replaceChildren(el("p", "ndpo-closed", "NDP Originals are closed."));
     $("ndpocount").textContent = "";

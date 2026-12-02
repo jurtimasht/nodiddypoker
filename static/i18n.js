@@ -193,6 +193,38 @@
     // казино: лобби и стол (слова — из таблицы дизайнера; Hit / Stand / Double / Split / Insure — без перевода)
     "Casino": "Казино", "Bets": "Ставки", "Waiting for players": "Ждём игроков", "Between rounds": "Между раундами",
     "6 decks · Blackjack pays 3:2 · Dealer stands on soft 17 · Insurance pays 2:1": "6 колод · блэкджек платит 3:2 · крупье стоит на мягких 17 · страховка 2:1",
+    // Le Diddy (слот, NDP Originals). Spin, Wild, Scatter, Bet — без перевода; названия игры и бонусов — тоже
+    "ℹ Paytable": "ℹ Выплаты", "Paytable": "Таблица выплат", "Win": "Выигрыш", "Skip": "Пропустить", "Turbo": "Турбо",
+    "Buy bonus": "Купить бонус", "Space — spin · click during a spin — skip": "Пробел — спин · клик во время спина — пропустить",
+    "Your recent spins": "Твои последние спины", "No spins yet.": "Спинов пока нет.", "Replay": "Повтор",
+    "Hunt spins": "Hunt-спины", "Spotlight spins": "Спины с прожектором", "Activate": "Включить", "Buy": "Купить", "Active": "Включено",
+    "Each spin costs 3× and finds free spins much more often.": "Каждый спин стоит 3× и гораздо чаще даёт бесплатные спины.",
+    "Each spin costs 50× and a spotlight lands every time.": "Каждый спин стоит 50×, и прожектор выпадает каждый раз.",
+    "8 free spins. Gold squares stay until a spotlight uses them.": "8 бесплатных спинов. Золотые клетки ждут прожектора.",
+    "12 free spins. Gold squares stay even after a spotlight.": "12 бесплатных спинов. Золотые клетки остаются и после прожектора.",
+    "Hunt spins · 3× bet": "Hunt-спины · 3× ставки", "Spotlight spins · 50× bet": "Спины с прожектором · 50× ставки",
+    "Back to normal spins": "Обычные спины", "Hunt spin": "Hunt-спин", "Spotlight spin": "Спин с прожектором",
+    "Free spins!": "Бесплатные спины!", "Champagne pop!": "Шампанское!", "Safe!": "Сейф!", "The squares open again": "Клетки открываются снова",
+    "BIG WIN": "БОЛЬШОЙ ВЫИГРЫШ", "MEGA WIN": "МЕГА ВЫИГРЫШ", "DIDDY WIN": "DIDDY ВЫИГРЫШ", "MAX WIN": "МАКС. ВЫИГРЫШ",
+    "Gold chain": "Золотая цепь", "Microphone": "Микрофон", "Baby oil": "Детское масло", "Money stack": "Пачка денег",
+    "Sunglasses": "Очки", "Spotlight": "Прожектор",
+    "Pays for groups of 5 or more of the same symbol touching up, down, left or right, in times your bet. Winning symbols vanish and new ones fall in.":
+      "Платят группы из 5+ одинаковых символов, соседних по горизонтали или вертикали, — во сколько раз больше ставки. Выигравшие символы исчезают, сверху падают новые.",
+    "Wild joins any group.": "Wild подходит к любой группе.", "Every winning square turns gold.": "Каждая выигравшая клетка становится золотой.",
+    "Spotlight: every gold square opens a Đ chip (bronze, silver or gold), a champagne pop or a safe.":
+      "Прожектор: каждая золотая клетка открывает фишку Đ (бронза, серебро или золото), шампанское или сейф.",
+    "Champagne pop multiplies all chips on the board.": "Шампанское умножает все фишки на поле.",
+    "Safe banks the chips and the squares open again.": "Сейф забирает фишки, и клетки открываются снова.",
+    "3 scatters: After Party, 8 free spins, gold stays until a spotlight uses it. 4: White Party, 12 free spins, gold stays for good. 5: Main Stage, 12 free spins with a spotlight every spin.":
+      "3 scatter: After Party, 8 бесплатных спинов, золото ждёт прожектора. 4: White Party, 12 спинов, золото остаётся насовсем. 5: Main Stage, 12 спинов с прожектором на каждом.",
+    "Before you spin, the server locks its secret seed and shows you only its fingerprint. Your browser adds its own secret. Together they decide the whole spin, bonus included. After the spin the server seed is shown, so anyone can replay it with the open rules (python slot.py proof.json).":
+      "До спина сервер запечатывает свой секрет и показывает только его отпечаток. Твой браузер добавляет свой секрет. Вместе они решают весь спин, вместе с бонусом. После спина секрет сервера показывается, и любой может пересчитать спин по открытым правилам (python slot.py proof.json).",
+    "Your seed for the next spin": "Твой секрет для следующего спина", "Last spin": "Последний спин", "Spin": "Spin",
+    "Check the fingerprint": "Проверить отпечаток",
+    "✓ The server seed matches the fingerprint shown before the spin.": "✓ Секрет сервера совпадает с отпечатком, который был до спина.",
+    "✗ The server seed does not match the fingerprint.": "✗ Секрет сервера не совпадает с отпечатком.",
+    "Le Diddy is closed.": "Le Diddy закрыт.", "This spin was played with older rules.": "Этот спин сыгран по старым правилам.",
+    "Slot grid": "Поле слота",
     // Diddy Rush (NDP Originals): страница игры. Bet — покерное слово, без перевода; название игры — тоже
     "Diddy Rush is live — cross for a higher ×": "Diddy Rush уже здесь — беги за большим ×",
     "🛡 Fair": "🛡 Честность", "Difficulty": "Сложность", "Cash out": "Забрать", "Go": "Вперёд", "hop first": "сначала прыгни",
@@ -817,6 +849,16 @@
     [/^(.+) is waiting for an opponent$/, (m) => `${m[1]} ждёт соперника`],
     [/^(.+) is waiting — needs 1 more$/, (m) => `${m[1]} ждёт — нужен ещё 1`],
     [/^(\d+) playing$/, (m) => `${m[1]} играют`],
+    // Le Diddy
+    [/^(\d+) free spins$/, (m) => ruN(m[1], "бесплатный спин", "бесплатных спина", "бесплатных спинов")],
+    [/^Free spin (\d+) \/ (\d+)$/, (m) => `Бесплатный спин ${m[1]} / ${m[2]}`],
+    [/^(\d+) scatters$/, (m) => `${m[1]} scatter`],
+    [/^Max win ([\d,]+)×$/, (m) => `Макс. выигрыш ${m[1]}×`],
+    [/^(\d+)× bet$/, (m) => `${m[1]}× ставки`],
+    [/^(\d+) spins$/, (m) => ruN(m[1], "спин", "спина", "спинов")],
+    [/^1 spin$/, () => "1 спин"],
+    [/^98% return to player for every way to play\. Max win ([\d,]+)× the bet\.$/, (m) => `98% возврата игроку при любом способе игры. Макс. выигрыш ${m[1]}× ставки.`],
+    [/^([\d,]+) spins · bet Đ ([\d,]+)$/, (m) => `${ruN(m[1], "спин", "спина", "спинов")} · ставки Đ ${m[2]}`],
     // Diddy Rush
     [/^(\d+)% · (\d+) lanes$/, (m) => `${m[1]}% · ${ruN(m[2], "полоса", "полосы", "полос")}`],
     [/^(\w+) · (\d+) lanes$/, (m) => `${T(m[1])} · ${ruN(m[2], "полоса", "полосы", "полос")}`],

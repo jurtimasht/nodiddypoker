@@ -28,6 +28,7 @@ from PIL import Image, ImageOps
 
 import blackjack
 import rush
+import slot
 from engine import BADBEAT_EQUITY
 
 DATA = Path(os.environ.get("POKER_DATA") or Path(__file__).resolve().parent / "data")
@@ -219,6 +220,27 @@ CREATE TABLE IF NOT EXISTS rush_rounds (          -- Diddy Rush: open — ста
 );
 CREATE INDEX IF NOT EXISTS rush_rounds_pid ON rush_rounds (pid, id);
 CREATE UNIQUE INDEX IF NOT EXISTS rush_one_open ON rush_rounds (pid) WHERE status = 'open';   -- один открытый раунд на игрока
+CREATE TABLE IF NOT EXISTS slot_next (            -- Le Diddy: зерно сервера для следующего спина (игрок видит только отпечаток)
+    pid         INTEGER PRIMARY KEY,
+    server_seed TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slot_spins (           -- Le Diddy: каждый спин или купленный бонус (весь розыгрыш — из зёрен)
+    id          INTEGER PRIMARY KEY,
+    ref         TEXT NOT NULL UNIQUE,      -- "slot:17": им же подписаны движения в chip_moves
+    pid         INTEGER NOT NULL,
+    mode        TEXT NOT NULL,             -- spin / hunt / spot / after / white
+    bet         INTEGER NOT NULL,
+    cost        INTEGER NOT NULL,          -- сколько списали (ставка × цена режима)
+    server_seed TEXT NOT NULL,
+    lock        TEXT NOT NULL,
+    client_seed TEXT NOT NULL,
+    x100        INTEGER NOT NULL,          -- выигрыш в сотых ставки (до 10 000 ставок)
+    payout      INTEGER NOT NULL,
+    bonus       TEXT NOT NULL DEFAULT '',  -- какой бонус был (after / white / main) или пусто
+    rules       INTEGER NOT NULL,          -- версия правил slot.RULES (пересчитать можно только той же версией)
+    t           REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS slot_spins_pid ON slot_spins (pid, id);
 """
 
 AVATARS.mkdir(parents=True, exist_ok=True)   # у разработчика папки data ещё нет — создаём
@@ -526,6 +548,7 @@ def delete_profile(pid):
             _move(pid, -w["balance"], "owner_reset", "deleted", time.time())
         db.execute("DELETE FROM wallet WHERE pid = ?", (pid,))
     db.execute("DELETE FROM rush_next WHERE pid = ?", (pid,))       # Diddy Rush: неначатое зерно (сыгранные раунды остаются)
+    db.execute("DELETE FROM slot_next WHERE pid = ?", (pid,))       # Le Diddy: то же
     db.execute("DELETE FROM lobby_chat WHERE pid = ?", (pid,))      # его сообщения в чате лобби — тоже
     db.execute("DELETE FROM news WHERE pid = ?", (pid,))            # и автособытия о нём
     db.execute("DELETE FROM hand_players WHERE pid = ?", (pid,))    # его флажки статистики (раздачи остаются, как места в турнирах)
@@ -1036,8 +1059,10 @@ WALLET_REASONS = ("start", "claim", "buyin", "rebuy", "topup", "cashout", "offlo
                   # казино (блэкджек): ставка, доплаты за double / split / страховку, выплата, возврат отменённого раунда
                   "bj_bet", "bj_double", "bj_split", "bj_insurance", "bj_win", "bj_refund",
                   # казино: Diddy Rush — ставка и выигрыш (раунды не отменяются: незаконченный ждёт игрока)
-                  "rush_bet", "rush_win")
-CASINO_REASONS = tuple(r for r in WALLET_REASONS if r.startswith(("bj_", "rush_")))
+                  "rush_bet", "rush_win",
+                  # казино: Le Diddy (слот) — цена спина или бонуса и выигрыш
+                  "slot_bet", "slot_win")
+CASINO_REASONS = tuple(r for r in WALLET_REASONS if r.startswith(("bj_", "rush_", "slot_")))
 WALLET = {"start": 100_000, "claim": 50_000, "period": 3600}     # по умолчанию; на сервере — из config.json
 
 
@@ -1604,5 +1629,102 @@ def rush_audit():
         elif r["payout"] or r["step"] >= r["crash"]:
             wrong = True
         if wrong:
+            bad.append(r["ref"])
+    return {"rounds": n, "bad": bad}
+
+
+# ---------- казино: Le Diddy (слот; slot.py; решения Саши 2026-12-02) ----------
+# Спин (или купленный бонус) решается целиком сразу: списание, запись спина и выигрыш — одной транзакцией.
+# Незаконченного состояния нет: браузер только проигрывает готовый результат (его можно пересчитать из зёрен).
+# В базе — зёрна и итог, а не весь розыгрыш: его даёт slot.play() из зёрен (rules — версия правил slot.RULES).
+class SlotError(Exception):
+    """Спин нельзя сделать: текст — для игрока."""
+
+
+def slot_lock(pid):
+    """Отпечаток зерна следующего спина игрока (как rush_lock)."""
+    row = db.execute("SELECT server_seed FROM slot_next WHERE pid = ?", (pid,)).fetchone()
+    if row is None:
+        seed = slot.new_seed()
+        db.execute("INSERT INTO slot_next (pid, server_seed) VALUES (?, ?)", (pid, seed.hex()))
+        db.commit()
+    else:
+        seed = bytes.fromhex(row["server_seed"])
+    return slot.lock_of(seed).hex()
+
+
+def _slot_row(where, args):
+    row = db.execute(f"SELECT * FROM slot_spins WHERE {where}", args).fetchone()
+    return dict(row) if row else None
+
+
+def slot_spin(pid, mode, bet, client_seed, lock):
+    """Спин: (строка спина, полный результат slot.play). Не хватило фишек — WalletShort, ничего не записано."""
+    if mode not in slot.MODES:
+        raise SlotError("Unknown mode.")
+    if not isinstance(bet, int) or isinstance(bet, bool) or bet < slot.MIN_BET:
+        raise SlotError(f"The smallest bet is {slot.MIN_BET}.")
+    if not isinstance(client_seed, str) or not slot.SEED_RE.fullmatch(client_seed):
+        raise SlotError("Bad client seed.")
+    row = db.execute("SELECT server_seed FROM slot_next WHERE pid = ?", (pid,)).fetchone()
+    if row is None or not isinstance(lock, str) or slot.lock_of(bytes.fromhex(row["server_seed"])).hex() != lock:
+        raise SlotError("The server seed changed. Try again.")
+    seed, now = bytes.fromhex(row["server_seed"]), time.time()
+    cost = slot.cost(bet, mode)
+    try:
+        no = db.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM slot_spins").fetchone()[0]
+        ref = f"slot:{no}"
+        res = slot.play(seed, bytes.fromhex(client_seed), ref, mode)
+        pay = slot.payout(bet, res["x100"])
+        _move(pid, -cost, "slot_bet", ref, now)
+        db.execute("""INSERT INTO slot_spins (id, ref, pid, mode, bet, cost, server_seed, lock, client_seed, x100, payout,
+                      bonus, rules, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (no, ref, pid, mode, bet, cost, seed.hex(), lock, client_seed, res["x100"], pay,
+                    res["bonus"]["kind"] if res["bonus"] else "", slot.RULES, now))
+        if pay:
+            _move(pid, pay, "slot_win", ref, now)
+        db.execute("UPDATE slot_next SET server_seed = ? WHERE pid = ?", (slot.new_seed().hex(), pid))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return _slot_row("id = ?", (no,)), res
+
+
+def slot_history(pid, limit=20):
+    """Свои последние спины, новые первыми (с зёрнами — каждый можно пересчитать)."""
+    rows = db.execute("SELECT * FROM slot_spins WHERE pid = ? ORDER BY id DESC LIMIT ?", (pid, int(limit))).fetchall()
+    return [slot.proof(dict(r)) | {"t": r["t"], "cost": r["cost"], "bonus": r["bonus"]} for r in rows]
+
+
+def slot_proof(ref):
+    r = _slot_row("ref = ?", (ref,))
+    return slot.proof(r) if r else None
+
+
+def slot_my_stats(pid):
+    """Свои цифры Le Diddy: спинов, потрачено, итог, лучший выигрыш."""
+    r = db.execute("""SELECT COUNT(*) AS rounds, COALESCE(SUM(cost), 0) AS wagered, COALESCE(SUM(payout - cost), 0) AS net,
+                      COALESCE(MAX(payout), 0) AS best FROM slot_spins WHERE pid = ?""", (pid,)).fetchone()
+    return {"rounds": r["rounds"], "wagered": r["wagered"], "net": r["net"], "best": r["best"]}
+
+
+def slot_playing(since):
+    """Сколько разных игроков крутили Le Diddy после since (для плитки в лобби)."""
+    return db.execute("SELECT COUNT(DISTINCT pid) FROM slot_spins WHERE t >= ?", (since,)).fetchone()[0]
+
+
+def slot_audit(recompute=500):
+    """Сверка Le Diddy: у каждого спина движения с его ref = выплата − цена; последние recompute спинов (той же версии
+    правил) пересчитываются из зёрен заново (slot.check). Удалённых игроков пропускаем."""
+    sums = {r["ref"]: r["d"] for r in db.execute("""SELECT ref, SUM(delta) AS d FROM chip_moves
+                                                     WHERE reason IN ('slot_bet', 'slot_win') GROUP BY ref""")}
+    bad, n = [], 0
+    for r in db.execute("SELECT ref, pid, cost, payout FROM slot_spins").fetchall():
+        n += 1
+        if by_id(r["pid"]) is not None and sums.get(r["ref"], 0) != r["payout"] - r["cost"]:
+            bad.append(r["ref"])
+    for r in db.execute("SELECT * FROM slot_spins WHERE rules = ? ORDER BY id DESC LIMIT ?", (slot.RULES, int(recompute))).fetchall():
+        if r["ref"] not in bad and slot.check(slot.proof(dict(r))):
             bad.append(r["ref"])
     return {"rounds": n, "bad": bad}

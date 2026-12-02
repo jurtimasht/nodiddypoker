@@ -18,6 +18,9 @@ works from any device). Creating an account needs an invite code; the owner sets
 | `blackjack.py` | Blackjack (casino): rules, payouts and the shared table. No network or database inside. The server runs it at `/casino` and `/ws/casino` only with `"casino": {"enabled": true}` and the wallet on (off by default) |
 | `test_blackjack.py` | Blackjack tests: exact cases and a fuzz of 20,000 rounds with bots (also run from `test_engine.py`) |
 | `rush.py` | Diddy Rush (casino, NDP Originals): multipliers (98% return to player) and the provably fair car lane. No network or money inside. The server runs it at `/rush` and `/api/rush` only with `"rush": {"enabled": true}` and the wallet on (off by default). Optional `"max_win"` caps one payout |
+| `slot.py` | Le Diddy (casino slot, NDP Originals): 6×5 cluster pays, tumbles, gold squares, spotlight reveal, free spins, bonus buys, 98% for every way to play. No network or money inside. Runs at `/slot` and `/api/slot` only with `"slot": {"enabled": true}` and the wallet on. `python slot.py proof.json` replays a spin |
+| `slot_tune.py` | Not part of the site: simulates millions of spins to tune `slot.TUNE` to 98% per mode (`python slot_tune.py big`) |
+| `test_slot.py` | Le Diddy tests: clusters, tumbles, every feature, bonuses, max win, seeds, rough RTP (money and API tests are in `test_accounts.py`) |
 | `test_rush.py` | Diddy Rush tests: multipliers, car lane, proofs (also run from `test_engine.py`; money and API tests are in `test_accounts.py`) |
 | `tournament.py` | Tournaments (MTT): the "tournament director" — seating, blind levels, busts and places, moving players between tables, bots for test tournaments. No network or database inside, so it is fully tested |
 | `test_mtt.py` | Tournament tests: whole tournaments of bots, start to finish (also run at the end of `test_engine.py`) |
@@ -29,7 +32,8 @@ works from any device). Creating an account needs an invite code; the owner sets
 | `static/throwables.js` | Things players throw at each other: drawings and animations |
 | `static/lobby.*` | The lobby page |
 | `static/originals.js` | The lobby's NDP Originals tab: casino games as tiles (Diddy Rush, Blackjack) |
-| `static/rush.*`, `static/diddy.js` | The Diddy Rush page and its drawings (the Diddy figure, cars, plates) |
+| `static/rush.*`, `static/diddy.js` | The Diddy Rush page and the NDP Originals drawings (the Diddy figure, cars, plates, slot symbols) |
+| `static/slot.*` | The Le Diddy slot page: plays back the spin the server already decided |
 | `static/admin.*` | The owner's page `/admin` (tournaments, players, news, invite code, Update site). Others get "not found" |
 | `static/i18n.js` | English / Russian switch: dictionary and patterns for everything on screen |
 | `static/` (rest) | Fonts, logo, images |
@@ -97,6 +101,15 @@ One player, one run: Diddy hops lane by lane, the multiplier grows, a car ends t
 
 **What it does not prove.** The server knows the car lane during the run (it can peek, it can't steer). An unfinished run waits for the
 player: closing the site or a server restart does not end it.
+
+### Le Diddy spin (casino slot)
+
+1. **Lock.** As in Diddy Rush: the page shows `lock = H("ndp/slot-lock", server_seed)` of the player's next seed before the spin.
+2. **Spin.** The browser sends the mode, the bet, a random `client_seed` and the lock it saw. The server plays the whole thing at once
+   (every tumble, reveal and free spin) from `H("ndp/slot", server_seed, client_seed, ref, mode)` → `H("ndp/stream", …, counter)` words,
+   and writes the cost and the win in one transaction. The browser only animates the result.
+3. **Proof** (`"kind": "slot"`) right after the spin: both seeds, the mode, the bet, the win. `python slot.py proof.json` replays it
+   with the open rules (`rules` is the version of the numbers in `slot.py`; a spin can only be replayed by the same version).
 
 ## Run it on your computer
 

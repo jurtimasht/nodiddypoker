@@ -206,6 +206,18 @@
       line.title = "Casino result, all time";
       body.append(line);
     }
+    // казино: итог в Le Diddy (слот) за всё время
+    if (d.slot && d.slot.rounds) {
+      const c = d.slot, n = (v) => Number(v).toLocaleString("en-US");
+      const line = el("div", "ps-casino");
+      const net = el("b", c.net > 0 ? "up" : c.net < 0 ? "down" : "", `${c.net > 0 ? "+" : c.net < 0 ? "−" : ""}Đ ${n(Math.abs(c.net))}`);
+      net.dataset.notr = "";
+      const name = el("span", "", "🎰 Le Diddy");
+      name.dataset.notr = "";
+      line.append(name, el("span", "ps-cn", `${n(c.rounds)} spins · bet Đ ${n(c.wagered)}`), net);
+      line.title = "Casino result, all time";
+      body.append(line);
+    }
 
     // моя заметка о нём (о себе заметок нет)
     if (!self) {

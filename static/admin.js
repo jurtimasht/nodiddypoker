@@ -241,7 +241,9 @@ function renderWallet() {
     + (wal.bj_audit ? (wal.bj_audit.bad.length ? ` ⚠ Blackjack rounds that don't add up: ${wal.bj_audit.bad.join(", ")}.`
       : ` ✓ All ${fmt(wal.bj_audit.rounds)} blackjack rounds recomputed from their cards add up.`) : "")
     + (wal.rush_audit ? (wal.rush_audit.bad.length ? ` ⚠ Diddy Rush runs that don't add up: ${wal.rush_audit.bad.join(", ")}.`
-      : ` ✓ All ${fmt(wal.rush_audit.rounds)} Diddy Rush runs recomputed from their seeds add up.`) : "");
+      : ` ✓ All ${fmt(wal.rush_audit.rounds)} Diddy Rush runs recomputed from their seeds add up.`) : "")
+    + (wal.slot_audit ? (wal.slot_audit.bad.length ? ` ⚠ Le Diddy spins that don't add up: ${wal.slot_audit.bad.join(", ")}.`
+      : ` ✓ All ${fmt(wal.slot_audit.rounds)} Le Diddy spins add up (the last 500 replayed from their seeds).`) : "");
   $("walcasino").hidden = !wal.casino;
   $("walcasino").querySelector("input").checked = walCasino;
   const box = $("walplayers");
