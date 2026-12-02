@@ -19,6 +19,8 @@ let S = null;                 // ответ GET /api/rush: режимы, lock, �
 let round = null;             // мой раунд (open — идёт; won / lost — только что закончился)
 let mode = MODE_NAMES[load(KEY_MODE)] ? load(KEY_MODE) : "medium";
 let busy = false;             // запрос в пути: кнопки не нажимаются второй раз
+let pause = false;            // забег только что кончился: «Go» не превращается сразу в «Bet» (иначе частые нажатия ставят снова)
+const PAUSE_MS = 1200;        // сколько после конца забега кнопка не нажимается
 let clientSeed = newSeed();
 
 function newSeed() {
@@ -200,7 +202,7 @@ function render() {
     play.replaceChildren(el("b", "", "Bet"));
     cash.hidden = true;
   }
-  play.disabled = busy;
+  play.disabled = busy || pause;
   renderHud();
   renderMine();
 }
@@ -340,6 +342,7 @@ async function act(path, body) {
 }
 
 async function bet() {
+  if (pause || busy) return;
   const amount = betValue();
   if (amount < S.min) { toast(`The smallest bet is ${Dw.fmt(S.min)}.`); setBet(S.min); return; }
   if (amount > balance()) { toast("Not enough chips on your balance."); return; }
@@ -359,7 +362,12 @@ async function go() {
   if (!r) return;
   round = r.round;
   placeDiddy(round.step, true);
-  if (round.status === "lost") { crash(round.step); setTimeout(() => finish(round), REDUCED ? 0 : 650); }
+  if (round.status === "lost") {
+    pause = true;                                 // пока машина едет и после — новая ставка не делается
+    render();
+    crash(round.step);
+    setTimeout(() => finish(round), REDUCED ? 0 : 650);
+  }
   else if (round.status === "won") finish(round);                  // последняя полоса — выигрыш забран сам
   else render();
 }
@@ -372,6 +380,8 @@ async function cashout() {
 }
 
 function finish(r) {
+  pause = true;
+  setTimeout(() => { pause = false; render(); }, PAUSE_MS);
   banner(r);
   placeDiddy(r.step);
   if (r.proof) S.history = [r.proof, ...(S.history || []).filter((p) => p.ref !== r.ref)].slice(0, 20);
