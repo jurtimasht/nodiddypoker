@@ -182,7 +182,7 @@ function renderModes() {
 function render() {
   if (!S) return;
   const open = round && round.status === "open";
-  $("bal").replaceChildren(Dw.coinEl(20), D(balance()));
+  $("bal").replaceChildren(Dw.coinEl(20), D(balance(), { auto: true }));
   $("betdm").replaceChildren(Dw.dmEl());
   $("betmin").textContent = `min ${Dw.fmt(S.min)}`;
   renderModes();

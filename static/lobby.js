@@ -1621,7 +1621,7 @@ function renderBalance() {
   }
   const glow = performance.now() < walGlow ? " glow" : "";
   const head = el("div", "bal-head"), txt = el("div", "bal-txt");
-  txt.append(el("span", "k", "Balance"), Dw.dAmt(wal.balance, { cls: "big" + glow }), Dw.dAmt(wal.balance, { short: true, cls: "mid" + glow }));
+  txt.append(el("span", "k", "Balance"), Dw.dAmt(wal.balance, { auto: true, cls: "big" + glow }), Dw.dAmt(wal.balance, { short: true, cls: "mid" + glow }));
   head.append(Dw.coinEl(34), txt);
   const lg = collectBtn(false), sm = collectBtn(true);
   lg.classList.add("lg");

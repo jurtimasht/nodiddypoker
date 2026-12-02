@@ -14,7 +14,8 @@
   // 1,485,000 → 1.48M; 485,000 → 485k; 12,400 → 12.4k (вниз, без округления вверх)
   function dShort(n) {
     const cut = (x) => String(Math.floor(x * 100 + 1e-9) / 100);
-    return n >= 1e6 ? cut(n / 1e6) + "M" : n >= 1e4 ? cut(n / 1e3) + "k" : fmt(n);
+    // 1.25T / 6.68B / 3.5M / 12.3k — большие суммы влезают в плашки и табло
+    return n >= 1e12 ? cut(n / 1e12) + "T" : n >= 1e9 ? cut(n / 1e9) + "B" : n >= 1e6 ? cut(n / 1e6) + "M" : n >= 1e4 ? cut(n / 1e3) + "k" : fmt(n);
   }
   function dmEl() { const s = span("dm"); s.innerHTML = DM; return s; }
   function coinEl(size) { const s = span("coin"); s.innerHTML = coinSvg(size); return s; }
@@ -23,7 +24,10 @@
     const s = span("damt" + (opt.cls ? " " + opt.cls : ""));
     s.dataset.notr = "";
     if (opt.plus) s.append("+");                          // «+Đ 500,000»
-    s.append(dmEl(), opt.short ? dShort(n) : fmt(n));
+    // auto: целиком до 100M, дальше — коротко (полная сумма — во всплывающей подсказке)
+    const sh = opt.short || (opt.auto && n >= 1e8);
+    if (sh) s.title = fmt(n);
+    s.append(dmEl(), sh ? dShort(n) : fmt(n));
     return s;
   }
   const mmss = (sec) => `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;

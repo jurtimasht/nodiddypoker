@@ -208,7 +208,7 @@ function renderTop() {
   t.append(nm, el("small", "", state.max ? `bets ${short(state.min)} – ${short(state.max)}` : `bets from ${short(state.min)}`));
   document.title = `${state.name || "Blackjack"} — NoDiddyPoker`;
   const b = $("bal");
-  b.replaceChildren(Dw.coinEl(32), D(balance || 0));
+  b.replaceChildren(Dw.coinEl(32), Dw.dAmt(balance || 0, { auto: true }));
 }
 
 // ---------- стол ----------
