@@ -1777,6 +1777,8 @@ if __name__ == "__main__":
     test_blackjack.main()
     import test_rush                             # казино: Diddy Rush (множители, полоса машины, доказательство)
     test_rush.main()
+    import test_slot                             # казино: Le Diddy (группы, каскады, бонусы, честность, RTP)
+    test_slot.main()
     import test_mtt                              # турниры: турниры ботов от начала до конца
     test_mtt.main()
     import test_accounts                         # аккаунты: вход, пароли, код приглашения

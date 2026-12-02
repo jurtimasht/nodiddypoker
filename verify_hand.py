@@ -3,6 +3,7 @@
 The file comes from the site: History -> a hand -> Fair shuffle -> Download proof.
 A blackjack shoe proof ("kind": "bj-shoe") is checked too: the whole 312-card shoe and every card dealt from it.
 A Diddy Rush run ("kind": "rush", from the game's Fair window) too: the lane of the car and the payout.
+A Le Diddy spin ("kind": "slot"): the fingerprint here; the whole spin is replayed by `python slot.py proof.json`.
 Written separately from the site's own code (fair.py, static/fair.js) on purpose and needs nothing but Python.
 The protocol is described in README.md, "Provably fair shuffle"."""
 import hashlib
@@ -176,6 +177,11 @@ def verify(proof):
         return verify_shoe(proof)
     if proof.get("v") == 1 and proof.get("kind") == "rush":
         return verify_rush(proof)
+    if proof.get("v") == 1 and proof.get("kind") == "slot":
+        seed = bytes.fromhex(proof["server_seed"])
+        return [("the server seed fits the fingerprint", digest("ndp/slot-lock", seed).hex() == proof["lock"],
+                 "the fingerprint was shown before the spin"),
+                ("the spin itself", None, "a slot spin has too many rules to repeat here: run python slot.py proof.json")]
     if proof.get("v") != 1:
         return [("format", False, "unknown proof version")]
     sid, root = bytes.fromhex(proof["id"]), bytes.fromhex(proof["root"])
