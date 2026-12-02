@@ -2,6 +2,7 @@
 
 The file comes from the site: History -> a hand -> Fair shuffle -> Download proof.
 A blackjack shoe proof ("kind": "bj-shoe") is checked too: the whole 312-card shoe and every card dealt from it.
+A Diddy Rush run ("kind": "rush", from the game's Fair window) too: the lane of the car and the payout.
 Written separately from the site's own code (fair.py, static/fair.js) on purpose and needs nothing but Python.
 The protocol is described in README.md, "Provably fair shuffle"."""
 import hashlib
@@ -122,10 +123,59 @@ def verify_shoe(proof):
     return results
 
 
+# Diddy Rush: mode -> (chance of a car on each lane, out of 25; number of lanes). Return to player is 98%.
+RUSH_MODES = {"easy": (1, 24), "medium": (3, 22), "hard": (5, 20), "diddy": (10, 15)}
+
+
+def rush_car_lane(server_seed, client_seed, ref, mode):
+    """The first lane where a number 0..24 from the seeds is below the mode's chance (lanes + 1: no car at all)."""
+    chance, lanes = RUSH_MODES[mode]
+    combined = digest("ndp/rush", server_seed, client_seed, ref, mode)
+    buffer, counter = [], 0
+    for lane in range(1, lanes + 1):
+        while True:
+            if not buffer:
+                block = digest("ndp/stream", combined, counter.to_bytes(4, "big"))
+                counter += 1
+                buffer = [int.from_bytes(block[i:i + 4], "big") for i in range(0, 32, 4)]
+            x = buffer.pop(0)
+            if x < (1 << 32) // 25 * 25:
+                break
+        if x % 25 < chance:
+            return lane
+    return lanes + 1
+
+
+def rush_multiplier_x100(mode, lanes_crossed):
+    """0.98 / (1 - chance/25) ** lanes, rounded down to hundredths, in integers only."""
+    chance, _ = RUSH_MODES[mode]
+    return (98 * 25 ** lanes_crossed) // ((25 - chance) ** lanes_crossed)
+
+
+def verify_rush(proof):
+    server_seed = bytes.fromhex(proof["server_seed"])
+    results = [("the server seed fits the fingerprint", digest("ndp/rush-lock", server_seed).hex() == proof["lock"],
+                "the fingerprint was shown before the bet")]
+    lane = rush_car_lane(server_seed, bytes.fromhex(proof["client_seed"]), proof["ref"], proof["mode"])
+    lanes = RUSH_MODES[proof["mode"]][1]
+    results.append(("the seeds give this car lane", lane == proof["crash"],
+                    "no car on any lane" if lane > lanes else f"car on lane {lane}"))
+    step, bet, paid = proof["step"], proof["bet"], proof["payout"]
+    if proof["status"] == "lost":
+        results.append(("hit on that lane, nothing paid", step == lane and paid == 0, f"lane {step}"))
+    else:
+        want = bet * rush_multiplier_x100(proof["mode"], step) // 100
+        results.append(("cashed out before the car at the table multiplier", 1 <= step < lane and 0 < paid <= want,
+                        f"{step} lanes, paid {paid} of {want}"))
+    return results
+
+
 def verify(proof):
     """List of (what was checked, True / False / None if it can't be checked, details)."""
     if proof.get("v") == 1 and proof.get("kind") == "bj-shoe":
         return verify_shoe(proof)
+    if proof.get("v") == 1 and proof.get("kind") == "rush":
+        return verify_rush(proof)
     if proof.get("v") != 1:
         return [("format", False, "unknown proof version")]
     sid, root = bytes.fromhex(proof["id"]), bytes.fromhex(proof["root"])
