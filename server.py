@@ -476,8 +476,8 @@ def slot_audit_cached():
 
 
 async def slot_page(_request):
-    if not SLOT_ON:
-        raise web.HTTPNotFound()
+    if not SLOT_ON:                                 # игра выключена: в лобби, на вкладку NDP Originals (как у Rush)
+        raise web.HTTPFound("./#originals")
     return page("slot.html")
 
 
@@ -505,8 +505,8 @@ async def api_slot(request):
 
 async def api_slot_spin(request):
     """Спин или покупка бонуса: {mode, bet, client_seed, lock}. Ответ — весь розыгрыш, баланс, следующий отпечаток."""
+    me = slot_me(request)                           # сначала вход: без него — 401, даже с пустым телом
     data = await json_body(request)
-    me = slot_me(request)
     pid = me["id"]
     key = f"slot:{pid}"
     if too_many(key, limit=3000):
@@ -528,8 +528,12 @@ async def api_slot_spin(request):
 async def api_slot_replay(request):
     """Розыгрыш своего прошлого спина заново (из зёрен) — посмотреть, что было. Чужой — нет."""
     me = slot_me(request)
-    p = profiles.slot_proof("slot:" + request.match_info["no"])
-    if p is None or profiles.db.execute("SELECT pid FROM slot_spins WHERE ref = ?", (p["ref"],)).fetchone()[0] != me["id"]:
+    key = f"slotreplay:{me['id']}"
+    if too_many(key, limit=600):                    # каждый повтор пересчитывает спин: не больше 600 за 10 минут
+        return err(SLOW_DOWN, 429)
+    failed(key)
+    p = profiles.slot_proof("slot:" + request.match_info["no"], me["id"])
+    if p is None:
         raise web.HTTPNotFound()
     if p.get("rules") != slot.RULES:
         return err("This spin was played with older rules.", 410)
@@ -538,9 +542,9 @@ async def api_slot_replay(request):
 
 
 async def api_slot_proof(request):
-    """Доказательство спина (для проверки: python slot.py proof.json)."""
-    slot_me(request)
-    proof = profiles.slot_proof("slot:" + request.match_info["no"])
+    """Доказательство своего спина (для проверки: python slot.py proof.json). Чужие по номеру — 404."""
+    me = slot_me(request)
+    proof = profiles.slot_proof("slot:" + request.match_info["no"], me["id"])
     if proof is None:
         raise web.HTTPNotFound()
     return web.json_response(proof, headers={"Cache-Control": "private, no-store"})

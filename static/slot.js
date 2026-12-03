@@ -5,6 +5,7 @@
 "use strict";
 const KEY_PROFILE = "poker-profile";
 const KEY_BET = "poker-slot-bet", KEY_TURBO = "poker-slot-turbo";
+const KEY_SEEDS = "poker-slot-seeds";   // {ref: [lock, мой секрет]} — что браузер видел и отправил при спине (для проверки)
 const load = (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* приватное окно */ } };
 const $ = (id) => document.getElementById(id);
@@ -113,12 +114,29 @@ function renderWin(bump) {
   v.replaceChildren(winX100 ? D(chipsFor(winBet, winX100)) : "—");
   if (bump && !skip) { v.classList.remove("bump"); void v.offsetWidth; v.classList.add("bump"); }
 }
-function floatText(i, text, cls) {
+// Выигрыш группы — сумма в Đ над группой (не на символах): по центру группы, над её верхней клеткой.
+function floatWin(cells, x100, big) {
   if (skip || REDUCED) return;
-  const f = el("div", "float " + (cls || ""), text);
+  const b = board(), box = b.getBoundingClientRect();
+  let l = Infinity, r = -Infinity, t = Infinity, bt = -Infinity;
+  for (const i of cells) {
+    const c = cell(i).getBoundingClientRect();
+    l = Math.min(l, c.left); r = Math.max(r, c.right); t = Math.min(t, c.top); bt = Math.max(bt, c.bottom);
+  }
+  const f = el("div", "float" + (big ? " big" : ""));
   f.dataset.notr = "";
-  cell(i).append(f);
-  setTimeout(() => f.remove(), 1100);
+  f.append("+", D(chipsFor(winBet, x100)));
+  const x = ((l + r) / 2 - box.left) / box.width * 100;
+  f.style.left = `${Math.min(84, Math.max(16, x))}%`;
+  let top = Math.max(0, t - box.top) / box.height * 100;
+  if (top < 14) {                                       // над группой места нет: под ней (если она не во всю высоту)
+    const bot = (bt - box.top) / box.height * 100;
+    if (bot < 84) top = bot;
+    f.classList.add("low");
+  }
+  f.style.top = `${top}%`;
+  b.append(f);
+  setTimeout(() => f.remove(), 1300);
 }
 function message(html, ms) {
   const m = $("msg");
@@ -139,7 +157,7 @@ async function playSpin(rec, carried) {
     const cells = new Set();
     for (const [sym, cs, x] of t.wins) {
       cs.forEach((i) => { cells.add(i); cell(i).classList.add("win"); });
-      floatText(cs[Math.floor(cs.length / 2)], `+${ldX(x)}`);
+      floatWin(cs, x);
       addWin(x);
     }
     await wait(620);
@@ -175,7 +193,7 @@ async function playSpin(rec, carried) {
       }
       await wait(450);
       if (round.mult > 1) { message([el("b", "", `×${round.mult}`), el("span", "", "Champagne pop!")], 700); await wait(700); }
-      if (round.x100) { floatText(g[0], `+${ldX(round.x100)}`, "big"); addWin(round.x100); }
+      if (round.x100) { floatWin(g, round.x100, true); addWin(round.x100); }
       await wait(650);
       if (k + 1 < rec.reveal.length) {
         await message([el("b", "", "Safe!"), el("span", "", "The squares open again")], 750);
@@ -270,6 +288,8 @@ function renderMine() {
 }
 
 // ---------- меню покупки ----------
+// «Купить» (100× и 250× ставки) не списывает сразу: на карточке появляется «Купить за Đ…?» — «Купить» / «Отмена».
+let buyAsk = null;
 function renderBuy() {
   const bet = betValue();
   const cards = [
@@ -284,14 +304,29 @@ function renderBuy() {
     art.innerHTML = m === "hunt" ? ldSymbol("bag") : m === "spot" ? ldSymbol("spot") : ldSymbol("wild");
     const price = el("div", "price");
     price.append(D(bet * S.modes[m]), el("span", "pm", `${S.modes[m]}× bet`));
+    c.append(el("h3", "", name), art, el("p", "", text), price);
+    if (buyAsk === m) {
+      const ask = el("p", "ask");
+      ask.append("Buy for ", D(bet * S.modes[m]), "?");
+      const yes = el("button", "go buyit", "Buy"), no = el("button", "go no", "Cancel");
+      yes.type = no.type = "button";
+      yes.onclick = () => { buyAsk = null; $("buy").hidden = true; spin(m, bet); };
+      no.onclick = () => { buyAsk = null; renderBuy(); };
+      const row = el("div", "confirm");
+      row.append(no, yes);
+      setTimeout(() => row.scrollIntoView({ block: "nearest" }), 0);    // низкий экран: окно прокручивается к «Купить»
+      c.classList.add("asking");
+      c.append(ask, row);
+      return c;
+    }
     const b = el("button", "go " + (btn === "Buy" ? "buyit" : "act"), mode === m ? "Active" : btn);
     b.type = "button";
     b.onclick = () => {
+      if (btn === "Buy") { buyAsk = m; renderBuy(); return; }
       $("buy").hidden = true;
-      if (btn === "Buy") spin(m);
-      else { mode = mode === m ? "spin" : m; render(); }
+      mode = mode === m ? "spin" : m; render();
     };
-    c.append(el("h3", "", name), art, el("p", "", text), price, b);
+    c.append(b);
     return c;
   }));
 }
@@ -357,11 +392,27 @@ async function replay(p) {
   try { r = await api(`/replay/${p.ref.split(":")[1]}`); } catch (e) { toast(e.message); return; }
   if (r.error) { toast(r.error); return; }
   playing = true; skip = false; render();
+  const st = $("stage").getBoundingClientRect();
+  if (st.top < 0 || st.bottom > innerHeight) {          // поле за краем экрана: сначала к нему, потом повтор
+    $("stage").scrollIntoView({ behavior: REDUCED ? "auto" : "smooth", block: "start" });
+    await new Promise((ok) => setTimeout(ok, REDUCED ? 0 : 450));
+  }
   await playResult(r.spin, p.bet);
   playing = false; render();
 }
+function seedsLoad() { try { return JSON.parse(load(KEY_SEEDS) || "{}") || {}; } catch (e) { return {}; } }
+function seedsKeep(ref, lock, seed) {
+  const all = seedsLoad();
+  all[ref] = [lock, seed];
+  const refs = Object.keys(all);
+  for (const r of refs.slice(0, Math.max(0, refs.length - 100))) delete all[r];     // хватит последних 100
+  save(KEY_SEEDS, JSON.stringify(all));
+}
 async function verifyLock(p) {
   if (!Fair.ok()) return "Open the site over https to verify here.";
+  const mine = seedsLoad()[p.ref];                   // этот браузер крутил: сверяем с тем, что видел до спина и отправил
+  if (mine && mine[0] !== p.lock) return "✗ The fingerprint differs from the one shown before your spin.";
+  if (mine && mine[1] !== p.client_seed) return "✗ Your seed is not the one your browser sent.";
   const lock = Fair.hex(await Fair.H("ndp/slot-lock", Fair.unhex(p.server_seed)));
   return lock === p.lock ? "✓ The server seed matches the fingerprint shown before the spin." : "✗ The server seed does not match the fingerprint.";
 }
@@ -382,9 +433,9 @@ function renderFair() {
 }
 
 // ---------- спин ----------
-async function spin(buyMode) {
+async function spin(buyMode, buyBet) {
   if (playing) { skip = true; return; }
-  const m = buyMode || mode, bet = betValue();
+  const m = buyMode || mode, bet = buyBet || betValue();
   if (bet < S.min) { toast(`The smallest bet is ${Dw.fmt(S.min)}.`); setBet(S.min); return; }
   const cost = bet * S.modes[m];
   if (cost > balance()) { toast("Not enough chips on your balance."); return; }
@@ -393,8 +444,9 @@ async function spin(buyMode) {
   shownBalance = balance() - cost;
   render();
   let r;
+  const sent = { lock: S.lock, seed: clientSeed };
   try {
-    r = await api("/spin", { mode: m, bet, client_seed: clientSeed, lock: S.lock });
+    r = await api("/spin", { mode: m, bet, client_seed: sent.seed, lock: sent.lock });
   } catch (e) {
     if (e.message !== "login") toast(e.message);
     playing = false; shownBalance = null; render();
@@ -406,6 +458,7 @@ async function spin(buyMode) {
     playing = false; shownBalance = null; render();
     return;
   }
+  if (r.proof && r.proof.ref) seedsKeep(r.proof.ref, sent.lock, sent.seed);
   clientSeed = newSeed();
   S.lock = r.lock;
   await playResult(r.spin, bet);
@@ -450,7 +503,7 @@ $("spin").onclick = () => spin();
 $("stage").addEventListener("click", () => { if (playing) skip = true; });
 $("turbo").onchange = () => { turbo = $("turbo").checked; save(KEY_TURBO, turbo ? "1" : ""); };
 const open = (id, fill) => { fill(); $(id).hidden = false; $(id).querySelector("[data-close]").focus(); };
-$("buybtn").onclick = () => open("buy", renderBuy);
+$("buybtn").onclick = () => { buyAsk = null; open("buy", renderBuy); };
 $("paybtn").onclick = () => open("pay", renderPay);
 $("fairbtn").onclick = () => open("fair", renderFair);
 $("pfbtn").onclick = () => open("fair", renderFair);

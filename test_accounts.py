@@ -3329,7 +3329,7 @@ def slot_store():
     seed = lambda: os.urandom(32).hex()          # noqa: E731
     lock = P.slot_lock(pid)
     assert lock == P.slot_lock(pid) and len(lock) == 64
-    for bad in [("nope", 100), ("spin", 99), ("spin", True), ("spin", "100"), ("spin", 100.0)]:
+    for bad in [("nope", 100), ("spin", 99), ("spin", True), ("spin", "100"), ("spin", 100.0), ("spin", 10**30), ("white", 10**12 + 1)]:
         try:
             P.slot_spin(pid, bad[0], bad[1], seed(), lock)
             raise AssertionError(f"ставка {bad} прошла")
@@ -3389,7 +3389,8 @@ async def slot_server():
         async with TestClient(TestServer(server.make_app())) as c:
             r = await c.post("/api/register", json={"name": "SlotOff", "password": "secret12", "invite": "Royal Flush"})
             H = {"X-Profile": (await r.json())["token"]}
-            assert (await c.get("/slot")).status == 404
+            r = await c.get("/slot", allow_redirects=False)
+            assert r.status == 302 and r.headers["Location"] == "./#originals", "выключен — в лобби, на NDP Originals"
             assert (await c.get("/api/slot", headers=H)).status == 404
             assert (await c.post("/api/slot/spin", json={}, headers=H)).status == 404
             assert (await (await c.get("/api/lobby", headers=H)).json())["slot"] is None
@@ -3406,6 +3407,9 @@ async def slot_server():
             assert st["rtp"] == 98 and st["min"] == 100 and st["max_x"] == 10_000 and st["modes"]["white"] == 250
             assert len(st["pay"]["shades"]) == 7 and st["history"] == []
             assert (await c.post("/api/slot/spin", data="{}", headers=H)).status == 400
+            assert (await c.post("/api/slot/spin", data="")).status == 401, "без входа — 401, даже с пустым телом"
+            r = await c.post("/api/slot/spin", json={"mode": "spin", "bet": 10**30, "client_seed": os.urandom(32).hex(), "lock": st["lock"]}, headers=H)
+            assert r.status == 409 and "too big" in (await r.json())["error"], "огромная ставка — понятный отказ, не 500"
             body = {"mode": "spin", "bet": 100, "client_seed": os.urandom(32).hex(), "lock": "ab" * 32}
             r = await c.post("/api/slot/spin", json=body, headers=H)
             assert r.status == 409 and "seed changed" in (await r.json())["error"]
@@ -3424,6 +3428,10 @@ async def slot_server():
             assert rp["spin"] == k["spin"], "повтор — тот же розыгрыш"
             assert (await c.get(f"/api/slot/replay/{no}", headers=H2)).status == 404, "чужой спин не повторить"
             assert (await (await c.get(f"/api/slot/proof/{no}", headers=H)).json())["x100"] == k["spin"]["x100"]
+            assert (await c.get(f"/api/slot/proof/{no}", headers=H2)).status == 404, "чужое доказательство по номеру — нет"
+            server.fails[f"slotreplay:{pid}"] = [time.time()] * 600
+            assert (await c.get(f"/api/slot/replay/{no}", headers=H)).status == 429, "повторы — не чаще 600 за 10 минут"
+            server.fails.pop(f"slotreplay:{pid}")
             lob = await (await c.get("/api/lobby", headers=H)).json()
             assert lob["slot"]["playing"] >= 1
             stats = await (await c.get(f"/api/player/{pid}/stats?kind=cash", headers=H)).json()

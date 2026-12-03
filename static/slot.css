@@ -62,10 +62,15 @@ button:disabled { cursor: not-allowed; }
 .cell .rev { position: absolute; inset: 4%; z-index: 2; opacity: 0; transform: rotateY(90deg); }
 .cell .rev.on { opacity: 1; transform: none; transition: transform .25s, opacity .2s; }
 .cell .rev svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 4px 6px #000a); }
-.cell .float { position: absolute; left: 50%; top: 40%; z-index: 5; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
-  font: 900 15px var(--font-display); color: #8ff0b8; text-shadow: 0 2px 0 #000, 0 0 10px #000; animation: rise 1.1s ease-out forwards; }
-.cell .float.big { font-size: 22px; color: var(--gold); }
-@keyframes rise { to { transform: translate(-50%, -160%); opacity: 0; } }
+/* выигрыш группы: сумма в Đ над группой, на тёмной плашке (символы под ней видно) */
+.board .float { position: absolute; z-index: 5; --dy: -100%; transform: translate(-50%, var(--dy)); display: flex; align-items: center; gap: 1px;
+  padding: 2px 10px; border-radius: 999px; background: #0b0614e0; border: 1px solid #3ee08a99; white-space: nowrap; pointer-events: none;
+  font: 900 21px/1.2 var(--font-display); color: #8ff0b8; text-shadow: 0 2px 0 #000; box-shadow: 0 6px 16px #000a; animation: rise 1.3s ease-out forwards; }
+.board .float.low { --dy: 10%; }                       /* группа у верхнего края: плашка под группой (или внутри поля) */
+.board .float.big { font-size: 26px; color: var(--gold); border-color: #ffd27aaa; }
+.board .float .dm { color: inherit; }
+@keyframes rise { 0% { transform: translate(-50%, var(--dy)) scale(.7); opacity: 0; } 12% { transform: translate(-50%, var(--dy)); opacity: 1; }
+  75% { opacity: 1; } to { transform: translate(-50%, calc(var(--dy) - 70%)); opacity: 0; } }
 .fs { position: absolute; left: 50%; top: -6px; transform: translate(-50%, -100%); padding: 4px 14px; border-radius: 999px; background: #ff3b5c;
   font: 900 14px var(--font-display); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; box-shadow: 0 6px 16px #0008; }
 .overlay-msg { position: absolute; left: 50%; top: 50%; z-index: 10; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 4px;
@@ -113,13 +118,13 @@ button:disabled { cursor: not-allowed; }
 .buy { min-height: 48px; border-radius: 12px; border: 1px solid #ffd27a77; background: #ffd27a14; color: #ffe6a3; font: 800 15px var(--font-display); text-transform: uppercase; letter-spacing: .04em; }
 .buy:hover:not(:disabled) { background: #ffd27a26; }
 .buy:disabled { opacity: .45; }
-.turbo { display: flex; align-items: center; gap: 8px; min-height: 36px; color: #cfc6e4; font: 700 13px var(--font-display); cursor: pointer; }
-.turbo input { width: 18px; height: 18px; accent-color: #9d6bff; }
+.turbo { display: flex; align-items: center; gap: 10px; min-height: 44px; color: #cfc6e4; font: 700 13px var(--font-display); cursor: pointer; }
+.turbo input { width: 20px; height: 20px; accent-color: #9d6bff; }
 .keys { margin: 0; color: #6f6788; font-size: 12px; text-align: center; }
 .facts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .rtp, .maxw { padding: 3px 9px; border-radius: 7px; background: #ffd27a1f; border: 1px solid #ffd27a55; color: #ffe6a3; font: 800 12px var(--font-display); letter-spacing: .04em; }
 .maxw { background: #ffffff0a; border-color: #ffffff22; color: #cfc6e4; }
-.pf { padding: 3px 9px; border-radius: 7px; border: 1px solid #3ee08a55; background: #3ee08a14; color: #8ff0b8; font: 700 12px var(--font-display); min-height: 28px; }
+.pf { padding: 3px 9px; border-radius: 7px; border: 1px solid #3ee08a55; background: #3ee08a14; color: #8ff0b8; font: 700 12px var(--font-display); min-height: 44px; padding: 0 12px; border-radius: 10px; }
 .mine { display: flex; flex-wrap: wrap; gap: 0 4px; color: var(--muted); font: 600 13px var(--font-display); }
 .mine .up { color: #8ff0b8; } .mine .down { color: #ff9aac; }
 
@@ -135,7 +140,7 @@ button:disabled { cursor: not-allowed; }
 .hb { padding: 1px 7px; border-radius: 6px; background: #ff5a9e26; color: #ffb3d1; font: 800 11px var(--font-display); font-style: normal; }
 .hc { color: #ff9aac; }
 .hr { color: #8ff0b8; font-weight: 800; } .hx { color: var(--muted); font-weight: 600; }
-.vf, .sm { display: inline-grid; place-items: center; min-height: 36px; padding: 0 12px; border-radius: 9px; border: 1px solid #ffffff1c; background: #ffffff0a;
+.vf, .sm { display: inline-grid; place-items: center; min-height: 44px; padding: 0 12px; border-radius: 9px; border: 1px solid #ffffff1c; background: #ffffff0a;
   font: 700 13px var(--font-display); color: var(--ink); text-decoration: none; }
 .vf:hover, .sm:hover { border-color: #9d6bff; }
 .vres { font: 700 13px var(--font-display); color: #8ff0b8; }
@@ -158,6 +163,11 @@ button:disabled { cursor: not-allowed; }
 .card .go { width: 100%; min-height: 46px; border: 0; border-radius: 11px; font: 900 16px var(--font-display); text-transform: uppercase; color: #fff; }
 .card .go.act { background: linear-gradient(135deg, #ff8a3d, #e8402a); }
 .card .go.buyit { background: linear-gradient(135deg, #3ee08a, #11a85f); color: #06210f; }
+/* второй шаг покупки: «Купить за Đ…?» — «Отмена» / «Купить» */
+.card.asking { border-color: #3ee08a99; background: #3ee08a0d; }
+.card .ask { margin: 0; text-align: center; color: var(--ink); font: 800 15px var(--font-display); }
+.confirm { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; }
+.card .go.no { background: #ffffff14; color: var(--ink); border: 1px solid #ffffff26; }
 .ptab { width: 100%; border-collapse: collapse; font: 700 13px var(--font-display); font-variant-numeric: tabular-nums; }
 .ptab th { color: var(--muted); font-size: 12px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .ptab td { padding: 3px 4px; text-align: center; border-bottom: 1px solid #ffffff0a; }
@@ -193,6 +203,36 @@ button:disabled { cursor: not-allowed; }
   .hm { grid-area: m; } .hr { grid-area: r; justify-self: end; } .hc { grid-area: c; } .hrow .vf { grid-area: v; justify-self: end; min-height: 44px; }
   .ptab { font-size: 11px; } .ptab .psym svg { width: 30px; height: 30px; }
 }
+/* телефон боком (низкий экран): поле слева во всю высоту, «Выигрыш» под ним, справа узкая панель — без прокрутки */
+@media (max-height: 500px) and (orientation: landscape) {
+  .app { padding: 0 max(10px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  .top { height: 52px; min-height: 0; flex-wrap: nowrap; gap: 8px; padding: 4px 0; }
+  .ttl b { font-size: 16px; } .ttl .org { display: none; }
+  .bal { font-size: 14px; padding: 0 10px 0 4px; }
+  .ib { padding: 0 10px; }
+  .game { --gh: calc(100vh - 60px); grid-template-columns: minmax(0, 1fr) 236px; border-radius: 14px; height: var(--gh); min-height: 290px; }
+  @supports (height: 100dvh) { .game { --gh: calc(100dvh - 60px - env(safe-area-inset-bottom)); } }
+  .stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px; }
+  .title, .mascot { display: none; }
+  .boardwrap { width: calc((max(var(--gh), 290px) - 50px) * 1.2); max-width: 100%; }
+  .board { gap: 3px; padding: 5px; border-width: 3px; border-radius: 12px; }
+  .cell { border-radius: 7px; }
+  .fs { top: 6px; z-index: 6; transform: translate(-50%, 0); padding: 3px 10px; font-size: 11px; }
+  .winbar { padding: 1px 14px; } .winbar .wv { font-size: 20px; }
+  .board .float { font-size: 17px; padding: 1px 8px; } .board .float.big { font-size: 20px; }
+  .overlay-msg { min-width: 160px; padding: 10px 16px; } .overlay-msg b { font-size: 24px; }
+  .panel { border-top: 0; border-left: 1px solid #ffffff10; padding: 10px; gap: 8px; align-content: center; overflow: auto; }
+  .lbl, .keys, .facts, .mine { display: none; }
+  .betrow { height: 50px; padding: 2px 3px 2px 10px; }
+  .betrow input { font-size: 16px; }
+  .betrow .bx { width: 44px; }
+  .spin { min-height: 58px; }
+  .buy { min-height: 44px; font-size: 14px; }
+  .modechip .off { width: 44px; height: 44px; }
+  .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .card { padding: 10px; gap: 6px; } .card .cart { width: 48px; height: 48px; } .card p { font-size: 12px; }
+  .dlg { padding: 16px; max-height: calc(100vh - 16px); } .ov { padding: 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .cell .sym.drop, .cell.win .sym, .overlay-msg, .cell .float { animation: none; }
+  .cell .sym.drop, .cell.win .sym, .overlay-msg, .board .float { animation: none; }
 }

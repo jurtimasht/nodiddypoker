@@ -220,7 +220,9 @@
     "Before you spin, the server locks its secret seed and shows you only its fingerprint. Your browser adds its own secret. Together they decide the whole spin, bonus included. After the spin the server seed is shown, so anyone can replay it with the open rules (python slot.py proof.json).":
       "До спина сервер запечатывает свой секрет и показывает только его отпечаток. Твой браузер добавляет свой секрет. Вместе они решают весь спин, вместе с бонусом. После спина секрет сервера показывается, и любой может пересчитать спин по открытым правилам (python slot.py proof.json).",
     "Your seed for the next spin": "Твой секрет для следующего спина", "Last spin": "Последний спин", "Spin": "Spin",
-    "Check the fingerprint": "Проверить отпечаток",
+    "Check the fingerprint": "Проверить отпечаток", "Buy for": "Купить за",
+    "Next server seed for the spin (fingerprint)": "Секрет сервера для следующего спина (отпечаток)",
+    "✗ The fingerprint differs from the one shown before your spin.": "✗ Отпечаток не тот, что был показан до спина.",
     "✓ The server seed matches the fingerprint shown before the spin.": "✓ Секрет сервера совпадает с отпечатком, который был до спина.",
     "✗ The server seed does not match the fingerprint.": "✗ Секрет сервера не совпадает с отпечатком.",
     "Le Diddy is closed.": "Le Diddy закрыт.", "This spin was played with older rules.": "Этот спин сыгран по старым правилам.",
@@ -879,7 +881,7 @@
     [/^✗ The seeds give a car on lane (\d+), the server said (\d+)\.$/, (m) => `✗ По секретам машина на полосе ${m[1]}, а сервер сказал ${m[2]}.`],
     [/^(\d+) live$/, (m) => `${m[1]} уже работает`],
     [/^(\d+) games? live$/, (m) => `${ruN(m[1], "игра", "игры", "игр")} ${+m[1] % 10 === 1 && +m[1] % 100 !== 11 ? "работает" : "работают"}`],   // NDP Originals: «2 игры работают»
-    [/^(\d+) live · (\d+) coming soon$/, (m) => `${m[1]} уже работает · ${m[2]} скоро`],     // NDP Originals
+    [/^(\d+) live · (\d+) coming soon$/, (m) => `${m[1]} уже ${+m[1] % 10 === 1 && +m[1] % 100 !== 11 ? "работает" : "работают"} · ${m[2]} скоро`],     // NDP Originals: «2 уже работают»
     [/^(.+) is coming soon\.$/, (m) => `${m[1]} скоро будет.`],
     [/^playing · (\d+) tables$/, (m) => `играет · ${ruN(m[1], "стол", "стола", "столов")}`],   // «Кто где»: у себя
     [/^(.+) tables$/, (m) => `${m[1]} — столы`],

@@ -1670,6 +1670,8 @@ def slot_spin(pid, mode, bet, client_seed, lock):
         raise SlotError("Unknown mode.")
     if not isinstance(bet, int) or isinstance(bet, bool) or bet < slot.MIN_BET:
         raise SlotError(f"The smallest bet is {slot.MIN_BET}.")
+    if bet > slot.BET_CAP:                          # иначе 10^30 падал в базе (OverflowError → 500)
+        raise SlotError("That bet is too big.")
     if not isinstance(client_seed, str) or not slot.SEED_RE.fullmatch(client_seed):
         raise SlotError("Bad client seed.")
     row = db.execute("SELECT server_seed FROM slot_next WHERE pid = ?", (pid,)).fetchone()
@@ -1703,8 +1705,9 @@ def slot_history(pid, limit=20):
     return [slot.proof(dict(r)) | {"t": r["t"], "cost": r["cost"], "bonus": r["bonus"]} for r in rows]
 
 
-def slot_proof(ref):
-    r = _slot_row("ref = ?", (ref,))
+def slot_proof(ref, pid=None):
+    """Доказательство спина. pid — только свой (чужие по номеру не открываются)."""
+    r = _slot_row("ref = ? AND pid = ?", (ref, pid)) if pid is not None else _slot_row("ref = ?", (ref,))
     return slot.proof(r) if r else None
 
 
