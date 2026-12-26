@@ -35,7 +35,7 @@
         <a class="sub sub-bomb" href="#cash/bomb" data-sub="bomb"><span class="stt">Bomb Pot</span><span class="sn" hidden></span></a>
         <a class="sub sub-vip" href="#cash/vip" data-sub="vip"><span class="stt">VIP</span><span class="sn" hidden></span></a>
       </div>
-      <a href="#aof" data-view="aof" class="nav-aof"><span class="nic" data-ic="aof" aria-hidden="true"></span><span class="nl"><span class="nl-long">All-in or Fold</span><span class="nl-short">AoF</span></span> <span class="n aofn" id="aofcount" title="players at All-in or Fold tables" hidden></span></a>
+      <a href="#aof" data-view="aof" class="nav-aof" id="navaof" hidden><span class="nic" data-ic="aof" aria-hidden="true"></span><span class="nl"><span class="nl-long">All-in or Fold</span><span class="nl-short">AoF</span></span> <span class="n aofn" id="aofcount" title="players at All-in or Fold tables" hidden></span></a>
       <!-- NDP Originals (казино): пункт есть, когда включено казино или Diddy Rush (данные лобби: casino / rush != null) -->
       <a href="#originals" data-view="originals" class="nav-casino" id="navcasino" hidden><span class="nic" data-ic="originals" aria-hidden="true"></span><span class="nl"><span class="nl-long">NDP Originals</span><span class="nl-short">Originals</span></span> <span class="n csnn" id="casinocount" title="players in NDP Originals" hidden></span></a>
     </nav>
@@ -113,20 +113,22 @@
       <span class="rd-sub" id="greetonline"></span>
     </div>
 
+    <!-- Переделка сайта (решение Саши 2026-12-26): Home пустой — приветствие, баланс и мои столы. Карточки ниже спрятаны (hidden),
+         их код в lobby.js работает как раньше: чтобы вернуть карточку, убери hidden. -->
     <!-- колонка 1: «Сейчас» (турнир + мои столы) и турниры -->
     <div class="rd-col" id="rd-c1">
-      <section class="card rd-now" aria-label="Now">
-        <div class="rd-nowtop" id="rd-nowtop"></div>
+      <section class="card rd-now" id="rd-now" aria-label="Now">
+        <div class="rd-nowtop" id="rd-nowtop" hidden></div>
         <div class="rd-mytables" id="rd-mytables"></div>
       </section>
-      <section class="card rd-tours">
+      <section class="card rd-tours" hidden>
         <div class="head"><h2>Tournaments</h2><a class="more" href="#mtt">All →</a></div>
         <div id="rd-tours"></div>
       </section>
     </div>
 
     <!-- колонка 2: чат и новости -->
-    <div class="rd-col" id="rd-c2">
+    <div class="rd-col" id="rd-c2" hidden>
     <!-- 3. Общий чат лобби. Телефон: свёрнут, в строке — последнее сообщение -->
     <details class="card a-chat lchat fold" open id="lchat">
       <summary class="head"><h2>Lobby chat</h2><span class="peek" id="chatpeek"></span><span class="muted small">everyone sees it</span><span class="chev">▼</span></summary>
@@ -149,7 +151,7 @@
     </div>
 
     <!-- колонка 3: лидеры и онлайн -->
-    <div class="rd-col" id="rd-c3">
+    <div class="rd-col" id="rd-c3" hidden>
     <!-- 5. Лидеры: компьютер — 5, «Full table» — все; телефон — свёрнуто -->
     <details class="card a-leaders leaders fold" open>
       <summary class="head"><h2>Diddy leaderboard</h2><span class="peek" id="leaderspeek"></span><span class="muted small" id="since"></span><span class="chev">▼</span></summary>

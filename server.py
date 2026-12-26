@@ -56,9 +56,13 @@ LOGIN_WAIT = 3                 # сколько секунд ждать «hello�
 MSG_PER_SECOND = 20            # сообщений в секунду с одной вкладки; лишние отбрасываем (живой игрок шлёт 1–2)
 
 cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+# Казино (NDP Originals), All-in or Fold и баланс Đ убраны с сайта (решение Саши 2026-12-26, переделка сайта). Код и данные
+# (в том числе суммы игроков) целы: вернуть — PARKED = False. Настройку живого сайта менять не нужно.
+# Тесты включают их через POKER_SHOW_PARKED=1.
+PARKED = os.environ.get("POKER_SHOW_PARKED") != "1"
 # Баланс игровых фишек Đ (кошелёк): выключатель "wallet": true/false (по умолчанию выключен). Выключен — столы
 # бесплатные, как раньше. Сумма старта, сколько и раз в сколько часов можно забрать — тоже в настройке.
-WALLET_ON = cfg.get("wallet") is True
+WALLET_ON = cfg.get("wallet") is True and not PARKED
 # Админы турниров (решение Саши): id игроков, которым можно ТОЛЬКО пульт турниров (/mtt-admin).
 # Всё остальное хозяйское (баланс, новости, приглашения, игроки, обновление сайта) — по-прежнему только хозяину.
 MTT_ADMINS = frozenset(x for x in (cfg.get("mtt_admins") or []) if isinstance(x, int) and not isinstance(x, bool))
@@ -69,6 +73,8 @@ TABLE_CFG = cfg.get("tables") or [{"id": "main", "name": "Main", "small_blind": 
                                    "big_blind": cfg["big_blind"], "min_buyin": cfg["min_buyin"]}]
 TABLES = {}
 for tc in TABLE_CFG:
+    if PARKED and tc.get("aof"):
+        continue                           # фишки, оставшиеся за таким столом, вернёт на баланс restore_cash
     try:
         t = Table(tc["id"], tc["small_blind"], tc["big_blind"], tc["min_buyin"],
                   tc.get("max_buyin", cfg.get("max_buyin", 1_000_000)), tc.get("turn_seconds", cfg.get("turn_seconds", 10)),

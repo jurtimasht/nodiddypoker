@@ -151,6 +151,8 @@ const VIEWS = ["home", "cash", "mtt", "aof", "originals"];
 function currentView() {
   let v = location.hash.replace("#", "").split("/")[0];          // #mtt/12 — карточка турнира на вкладке MTT
   if (v === "casino") v = "originals";                           // старый адрес вкладки Casino (закладки, старые окна стола)
+  if (v === "aof" && data && data.tables && !aofTables().length) v = "home";      // AoF и казино убраны с сайта (PARKED в server.py)
+  if (v === "originals" && data && !data.casino && !data.rush && !data.slot) v = "home";
   return VIEWS.includes(v) ? v : "home";
 }
 let lastView = null;
@@ -202,6 +204,7 @@ function render() {
   $("navsub").classList.toggle("open", view === "cash");
   document.querySelector('#nav a[data-view="cash"]').href = "#cash/" + currentCashPage();
   const atAof = aofTables().reduce((s, t) => s + t.seated.length, 0);
+  $("navaof").hidden = !aofTables().length;                // пункт меню — только когда такие столы есть
   $("aofcount").hidden = !atAof;
   $("aofcount").textContent = atAof;
   // казино: пункт меню — только когда оно включено; число — сколько людей за столами блэкджека
@@ -1438,6 +1441,7 @@ function renderHome() {
     renderQuick();                                     // адрес стола для новой ссылки Quick seat
   }
   hint.hidden = !$("seatbar").hidden;
+  $("rd-now").hidden = $("seatbar").hidden;            // Home пустой: карточка видна, только когда я за столом
   // 2. «Tournaments»: все открытые + 3 последних итога
   const rows = [];
   const row = (st, stTxt, id, name, right) => {

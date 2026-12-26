@@ -692,10 +692,13 @@ def diddy_since():
 
 
 def reset_stats():
+    """Вся статистика — с нуля. Счётчики обнуляем, а цифры из раздач и лидеры турниров считаются с новой даты stats_since:
+    сами раздачи, итоги турниров и балансы Đ остаются в базе."""
     db.execute("""UPDATE stats SET hands = 0, wins = 0, profit = 0, best_pot = 0, last = 0,
                   diddy = 0, badbeats = 0, sickest = 0""")
     db.execute("UPDATE settings SET value = ? WHERE key IN ('stats_since', 'diddy_since')", (str(time.time()),))
     db.commit()
+    _stats_cache.clear()
 
 
 # ---------- общий чат лобби ----------
@@ -941,14 +944,15 @@ def player_stats(pid, kind, since_t=0):
     (бомб-пот задирает WTSD, а префлоп-цифр у него нет). Возвращает {hands, stats: {ключ: [действие, возможность]}}."""
     cols = sorted({c for pair in STAT_KEYS.values() for c in pair})
     row = db.execute(f"SELECT COUNT(*) AS n, {', '.join(f'SUM({c}) AS {c}' for c in cols)} FROM hand_players "
-                     "WHERE pid = ? AND kind = ? AND test = 0 AND bomb = 0 AND t >= ?", (pid, kind, since_t)).fetchone()
+                     "WHERE pid = ? AND kind = ? AND test = 0 AND bomb = 0 AND t >= ?",
+                     (pid, kind, max(since_t, stats_since()))).fetchone()
     return {"hands": row["n"], "stats": {k: [row[a] or 0, row[b] or 0] for k, (a, b) in STAT_KEYS.items()}}
 
 
 def hands_since():
     """С какого времени копятся раздачи (окно пишет «с <дата>»); None — пока ни одной."""
     row = db.execute("SELECT t FROM hands ORDER BY id LIMIT 1").fetchone()      # первая по номеру — без обхода всей таблицы
-    return row[0] if row else None
+    return max(row[0], stats_since()) if row else None
 
 
 # ---------- личные заметки об игроках (шаг 6): только автору ----------
@@ -1042,8 +1046,10 @@ def mtt_leaderboard():
     rows = db.execute("""SELECT r.pid, p.name, p.avatar, SUM(r.points) AS points, SUM(r.trophy) AS trophies,
                                 COUNT(*) AS played, MIN(r.place) AS best, SUM(r.prize) AS won, SUM(r.prize - r.paid) AS profit
                          FROM mtt_results r JOIN profiles p ON p.id = r.pid
-                         WHERE r.test = 0 AND r.pid IS NOT NULL
-                         GROUP BY r.pid ORDER BY profit DESC, won DESC, trophies DESC, best ASC""").fetchall()
+                         LEFT JOIN tournaments t ON t.id = r.tid
+                         WHERE r.test = 0 AND r.pid IS NOT NULL AND COALESCE(t.ended, t.created, ?) >= ?
+                         GROUP BY r.pid ORDER BY profit DESC, won DESC, trophies DESC, best ASC""",
+                      (time.time(), stats_since())).fetchall()
     return [{"id": r["pid"], "name": r["name"], "avatar": avatar_url(r["avatar"]), "points": r["points"],
              "trophies": r["trophies"], "played": r["played"], "best": r["best"], "won": r["won"], "profit": r["profit"]}
             for r in rows]

@@ -6,6 +6,8 @@ accounts, photos, a Diddy leaderboard (who cracked the biggest all-in favourites
 Live at `https://alexandertarakanov.app/poker/`. Everyone has their own account (nickname + password,
 works from any device). Creating an account needs an invite code; the owner sets it in the lobby.
 
+> Parked since 2026-12-26 (site redesign): the casino, All-in or Fold and the chip balance are off whatever the config says (`PARKED` in `server.py`), and the Home cards are hidden in `static/lobby.html`. Code and data are kept. Run with `POKER_SHOW_PARKED=1` to see them.
+
 ## What is where
 
 | File | What it does |

@@ -36,6 +36,7 @@ os.environ["POKER_CONFIG"] = os.path.join(os.path.dirname(os.path.abspath(__file
 
 from aiohttp.test_utils import TestClient, TestServer   # noqa: E402
 
+os.environ["POKER_SHOW_PARKED"] = "1"      # казино, AoF и баланс на сайте убраны (PARKED), но их код проверяем дальше
 import server   # noqa: E402
 
 # Ошибки в фоне (такт, сохранения) сервер только печатает и работает дальше. «Диск полон» так прятаться не должен:
@@ -3442,6 +3443,71 @@ async def slot_server():
     print("Le Diddy на сервере: выключен — 404; спин и покупка бонуса, один отпечаток — один спин, повтор, доказательство: OK")
 
 
+def parked_games():
+    """Казино, AoF и баланс Đ убраны с сайта (PARKED): даже если в настройке живого сайта они включены."""
+    import subprocess, sys
+    conf = json.load(open(os.environ["POKER_CONFIG"], encoding="utf-8"))
+    conf.update(wallet=True, casino={"enabled": True}, rush={"enabled": True}, slot={"enabled": True})
+    d = temp_dir("poker-parked-")
+    path = os.path.join(d, "config.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(conf, f)
+    code = ("import server as s; s.casino_setup(); "
+            "print(s.WALLET_ON, s.CASINO_ON, s.RUSH_ON, s.SLOT_ON, len(s.CASINO), sum(t.aof for t in s.TABLES.values()), len(s.TABLES))")
+    env = {**os.environ, "POKER_CONFIG": path, "POKER_DATA": d}
+    cash = sum(not t.get("aof") for t in conf["tables"])
+    for show, want in (("", f"False False False False 0 0 {cash}"), ("1", f"True True True True 1 {len(conf['tables']) - cash} {len(conf['tables'])}")):
+        out = subprocess.run([sys.executable, "-c", code], env={**env, "POKER_SHOW_PARKED": show}, capture_output=True, text=True,
+                             cwd=os.path.dirname(os.path.abspath(__file__)))
+        assert out.returncode == 0 and out.stdout.split("\n")[-2] == want, (show, out.stdout, out.stderr[-500:])
+    print("казино, AoF и баланс убраны с сайта и возвращаются одним выключателем: OK")
+
+
+def stats_reset():
+    """Сброс статистики: цифры игрока, счётчики и лидеры турниров — с нуля; раздачи, итоги и баланс остаются."""
+    P = server.profiles
+    asyncio.run(P.register("ResetMe", "secret12", None, owner=True))
+    pid, now = P.by_name("ResetMe")["id"], time.time()
+
+    def hand(t):
+        hid = P.db.execute("INSERT INTO hands (t, kind, tid, test, tbl, no, game, seats, dealt, bomb, boards, bb, v, raw) "
+                           "VALUES (?, 'cash', NULL, 0, '1', 1, 'nlhe', 7, 2, 0, 1, 10, 1, x'00')", (t,)).lastrowid
+        cols = [r[1] for r in P.db.execute("PRAGMA table_info(hand_players)")]
+        val = {"hand_id": hid, "pid": pid, "t": t, "kind": "cash", "game": "nlhe", "pos": "BTN"}
+        P.db.execute(f"INSERT INTO hand_players ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", [val.get(c, 0) for c in cols])
+        P.db.commit()
+
+    def cup(name):
+        tid = P.mtt_create(name, {}, status="draft")
+        P.mtt_record_results(tid, [{"pid": pid, "name": "ResetMe", "place": 1, "points": 5, "trophy": 1, "rebuys": 0,
+                                    "prize": 1000, "paid": 500}])
+        P.mtt_update(tid, status="finished")
+        return tid
+    hand(now)
+    old = cup("Before reset")
+    P.db.execute("INSERT INTO stats (pid, hands, wins, profit) VALUES (?, 5, 2, 300) "
+                 "ON CONFLICT(pid) DO UPDATE SET hands = 5, wins = 2, profit = 300", (pid,))
+    P.db.commit()
+    balance = P.wallet_get(pid)
+    hands = P.db.execute("SELECT COUNT(*) FROM hands").fetchone()[0]
+    assert P.player_stats_cached(pid, "cash", "all", 0)["hands"] == 1
+    assert [x for x in P.mtt_leaderboard() if x["id"] == pid]
+    time.sleep(0.01)
+    P.reset_stats()
+    assert P.player_stats_cached(pid, "cash", "all", 0)["hands"] == 0, "и память цифр тоже сброшена"
+    assert P.player_stats(pid, "cash", now - 3600)["hands"] == 0
+    assert not P.mtt_leaderboard() and P.hands_since() == P.stats_since()
+    assert tuple(P.db.execute("SELECT hands, wins, profit FROM stats WHERE pid = ?", (pid,)).fetchone()) == (0, 0, 0)
+    assert P.db.execute("SELECT COUNT(*) FROM hands").fetchone()[0] == hands and P.mtt_results(old), "история остаётся"
+    assert P.wallet_get(pid) == balance, "баланс не меняется"
+    time.sleep(0.01)
+    hand(time.time())
+    cup("After reset")
+    assert P.player_stats(pid, "cash")["hands"] == 1
+    assert [x["played"] for x in P.mtt_leaderboard() if x["id"] == pid] == [1]
+    print("сброс статистики: всё с нуля, раздачи, итоги турниров и балансы на месте: OK")
+
+
 def main():
     asyncio.run(run())
     asyncio.run(health())
@@ -3491,6 +3557,8 @@ def main():
     asyncio.run(slot_server())
     asyncio.run(mtt_admin_role())
     asyncio.run(mtt_edit_and_currency())
+    parked_games()
+    stats_reset()                                # последним: сбрасывает статистику всей тестовой базы
     assert not DISK_ERRORS, "база не смогла записать (диск полон?): " + "; ".join(DISK_ERRORS[:3])
     print("accounts ok")
 
